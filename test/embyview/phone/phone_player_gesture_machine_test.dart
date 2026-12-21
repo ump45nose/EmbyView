@@ -315,4 +315,77 @@ void main() {
       expect(g.phase, S.idle);
     }
   });
+
+  test('W4.6 安全区外起手（顶边、底边、左右边缘）不触发亮度或音量，也不误触单击', () {
+    const safeArea = PlayerVerticalSafeArea(
+      top: 72, // statusBar 24 + 48
+      bottom: 96,
+      left: 40, // systemGesture 24 + 16
+      right: 40,
+    );
+    const outPoints = [
+      P(200, 10), // 顶边下拉通知栏区域
+      P(200, 72), // 刚好等于 top 边界
+      P(660, 310), // 底边进度条/底栏区域 (390 - 96 = 294)
+      P(30, 195), // 左边缘手势区
+      P(810, 195), // 右边缘手势区
+    ];
+    for (final start in outPoints) {
+      final g = machine();
+      expect(g.down(1, start, 0), A.capture);
+      expect(
+        g.move(
+          1,
+          P(start.x, start.y + 40),
+          width: 844,
+          height: 390,
+          safeArea: safeArea,
+        ),
+        A.none,
+      );
+      expect(g.phase, S.idle);
+      expect(g.up(1, P(start.x, start.y + 40), 100, width: 844), A.none);
+    }
+  });
+
+  test('W4.6 竖向判定阈值：位移须 > 24dp 且 dy > 2 * dx，面板打开时阻止', () {
+    const safeArea = PlayerVerticalSafeArea(
+      top: 72,
+      bottom: 96,
+      left: 40,
+      right: 40,
+    );
+    const start = P(200, 195);
+
+    // 1. 位移 22dp (<= 24dp) 不触发，继续滑到 30dp 后触发亮度
+    final g1 = machine();
+    expect(g1.down(1, start, 0), A.capture);
+    expect(
+      g1.move(1, const P(200, 173), width: 844, height: 390, safeArea: safeArea),
+      A.none,
+    );
+    expect(
+      g1.move(1, const P(200, 165), width: 844, height: 390, safeArea: safeArea),
+      A.startBrightness,
+    );
+
+    // 2. 斜拖 dy=30, dx=18 (dy <= 2*dx) 不触发亮度，松手也不误触单击
+    final g2 = machine();
+    expect(g2.down(1, start, 0), A.capture);
+    expect(
+      g2.move(1, const P(218, 165), width: 844, height: 390, safeArea: safeArea),
+      A.none,
+    );
+    expect(g2.up(1, const P(218, 165), 100, width: 844), A.none);
+
+    // 3. 抽屉/面板打开时，安全区内竖拖也不触发
+    final g3 = machine();
+    g3.panelOpenChanged(true);
+    expect(g3.down(1, const P(660, 195), 0), A.capture);
+    expect(
+      g3.move(1, const P(660, 150), width: 844, height: 390, safeArea: safeArea),
+      A.none,
+    );
+    expect(g3.phase, S.idle);
+  });
 }

@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
@@ -59,6 +61,74 @@ String formatEndClock(DateTime now, Duration remaining) {
   final hh = end.hour.toString().padLeft(2, '0');
   final mm = end.minute.toString().padLeft(2, '0');
   return '$hh:$mm 结束';
+}
+
+final RegExp _kLossyGbkChapterPattern = RegExp(r'绗\?\s*\d+\s*绔\?');
+final RegExp _kLossyGbkMojibakePattern = RegExp(
+  r'[\u4E00-\u9FFF]\?[\dA-Za-z]|[\u4E00-\u9FFF]\?.*[\u4E00-\u9FFF]\?',
+);
+final RegExp _kNumberedZhChapterPattern = RegExp(r'^第\s*\d+\s*章$');
+
+bool _isLatin1MojibakeCandidate(String s) {
+  var hasUtf8Pair = false;
+  final units = s.codeUnits;
+  for (var i = 0; i < units.length; i++) {
+    final u = units[i];
+    if (u > 0xFF) return false;
+    if (u >= 0xC2 && u <= 0xF4 && i + 1 < units.length) {
+      final next = units[i + 1];
+      if (next >= 0x80 && next <= 0xBF) {
+        hasUtf8Pair = true;
+      }
+    }
+  }
+  return hasUtf8Pair;
+}
+
+bool _hasUnrecoverableGarbling(String s) {
+  for (final u in s.codeUnits) {
+    if (u == 0xFFFD || u < 0x20 || (u >= 0x80 && u <= 0x9F)) {
+      return true;
+    }
+  }
+  if (_kLossyGbkChapterPattern.hasMatch(s)) return true;
+  if (_kLossyGbkMojibakePattern.hasMatch(s)) return true;
+  return false;
+}
+
+/// Cleans a raw Emby chapter name:
+/// - Restores reversible UTF-8-decoded-as-Latin-1 mojibake.
+/// - Returns `null` for empty or unrecoverable garbled names (e.g. U+FFFD,
+///   C0/C1 control chars, or lossy UTF-8-decoded-as-GBK mojibake like
+///   `绗?01 绔?`) so callers can fall back to `第 N 章`.
+String? sanitizeChapterName(String? raw) {
+  if (raw == null) return null;
+  // Decode Latin-1 mojibake BEFORE trimming so UTF-8 trailing bytes like 0xA0
+  // (e.g. '章' = E7 AB A0, where 0xA0 is Latin-1 NBSP) are not stripped by trim().
+  if (_isLatin1MojibakeCandidate(raw)) {
+    final bytes = Uint8List.fromList(raw.codeUnits);
+    try {
+      final decoded = utf8.decode(bytes, allowMalformed: false).trim();
+      if (decoded.isNotEmpty && !_hasUnrecoverableGarbling(decoded)) {
+        return decoded;
+      }
+    } catch (_) {}
+  }
+
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  if (_hasUnrecoverableGarbling(trimmed)) return null;
+  return trimmed;
+}
+
+/// Formats a chapter label for the chapter drawer.
+/// Restores recoverable mojibake; falls back to `第 N 章` when empty or
+/// unrecoverably garbled.
+String formatChapterDrawerLabel(String? raw, int index) {
+  final clean = sanitizeChapterName(raw);
+  if (clean == null) return '第 ${index + 1} 章';
+  if (_kNumberedZhChapterPattern.hasMatch(clean)) return clean;
+  return '${index + 1} · $clean';
 }
 
 /// Pure presentation descriptor for a button in the phone player bottom bar.
@@ -147,27 +217,7 @@ class PhonePlayerGlass extends StatelessWidget {
           width: 1,
         ),
       ),
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          if (blurOn)
-            const Positioned(
-              top: 0,
-              left: 8,
-              right: 8,
-              height: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Color.fromRGBO(255, 255, 255, 0.14),
-                ),
-              ),
-            ),
-          if (padding != null)
-            Padding(padding: padding!, child: child)
-          else
-            child,
-        ],
-      ),
+      child: padding != null ? Padding(padding: padding!, child: child) : child,
     );
     final clipped = ClipRRect(
       borderRadius: radius,
@@ -244,38 +294,15 @@ class PhonePlayerTopBar extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(leftPad, 12, rightPad, 0),
       child: Row(
         children: [
-          Semantics(
-            button: true,
+          _PhoneIconActionButton(
+            key: const Key('phone_player_back'),
+            icon: EvIcons.left,
             label: '返回',
-            child: PhonePressScale(
-              pressedScale: 0.92,
-              child: GestureDetector(
-                key: const Key('phone_player_back'),
-                behavior: HitTestBehavior.opaque,
-                onTap: onBack,
-                child: const SizedBox(
-                  width: 44,
-                  height: 44,
-                  child: Center(
-                    child: PhonePlayerGlass(
-                      width: 40,
-                      height: 40,
-                      borderRadius: 20,
-                      child: Center(
-                        child: EvIcon(
-                          EvIcons.left,
-                          size: 20,
-                          color: Color(0xFFF5F5F7),
-                          forcePaper: false,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            iconSize: 26,
+            hitSize: 48,
+            onTap: onBack,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
@@ -335,30 +362,13 @@ class PhonePlayerLockButton extends StatelessWidget {
       top: 0,
       bottom: 0,
       child: Center(
-        child: Semantics(
-          button: true,
+        child: _PhoneIconActionButton(
+          key: const Key('phone_player_lock'),
+          icon: EvIcons.lock,
           label: '锁定',
-          child: PhonePressScale(
-            pressedScale: 0.92,
-            child: GestureDetector(
-              key: const Key('phone_player_lock'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onLock,
-              child: const PhonePlayerGlass(
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                child: Center(
-                  child: EvIcon(
-                    EvIcons.lock,
-                    size: 22,
-                    color: Color(0xFFFFFFFF),
-                    forcePaper: false,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          iconSize: 26,
+          hitSize: 48,
+          onTap: onLock,
         ),
       ),
     );
@@ -692,31 +702,31 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
               key: const Key('phone_player_center_controls'),
               mainAxisSize: MainAxisSize.min,
               children: [
-                _CenterCircleButton(
+                _PhoneIconActionButton(
                   key: const Key('phone_player_back10'),
                   icon: EvIcons.back10,
                   label: '后退 10 秒',
-                  size: 56,
-                  iconSize: 26,
+                  iconSize: 36,
+                  hitSize: 56,
                   onTap: onSeekBack10,
                 ),
                 const SizedBox(width: centerGap),
-                _CenterCircleButton(
+                _PhoneIconActionButton(
                   key: const Key('phone_player_play_pause'),
                   icon: isPlaying ? EvIcons.pause : EvIcons.play,
                   label: isPlaying ? '暂停' : '播放',
-                  size: 72,
-                  iconSize: 32,
-                  morphTrigger: isPlaying,
+                  iconSize: 48,
+                  hitSize: 64,
+                  crossfade: true,
                   onTap: onTogglePlayPause,
                 ),
                 const SizedBox(width: centerGap),
-                _CenterCircleButton(
+                _PhoneIconActionButton(
                   key: const Key('phone_player_fwd10'),
                   icon: EvIcons.fwd10,
                   label: '前进 10 秒',
-                  size: 56,
-                  iconSize: 26,
+                  iconSize: 36,
+                  hitSize: 56,
                   onTap: onSeekForward10,
                 ),
               ],
@@ -983,57 +993,228 @@ class _CenterControlsFadeSlotState extends State<_CenterControlsFadeSlot>
   }
 }
 
-class _CenterCircleButton extends StatelessWidget {
-  const _CenterCircleButton({
+/// Soft drop-shadowed vector icon (`0 1dp 6dp rgba(0,0,0,.55)`) for bare
+/// icon-only player controls so white glyphs stay crisp over bright frames.
+class PhonePlayerShadowedIcon extends StatelessWidget {
+  const PhonePlayerShadowedIcon({
     super.key,
     required this.icon,
-    required this.label,
     required this.size,
-    required this.iconSize,
-    this.morphTrigger,
-    this.onTap,
+    this.color = const Color(0xFFFFFFFF),
   });
 
   final EvIconData icon;
-  final String label;
   final double size;
-  final double iconSize;
-  final Object? morphTrigger;
-  final VoidCallback? onTap;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    Widget glyph = EvIcon(
-      icon,
-      size: iconSize,
-      color: const Color(0xFFFFFFFF),
-      forcePaper: false,
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        Transform.translate(
+          offset: const Offset(0, 1),
+          child: ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: 3.0, sigmaY: 3.0),
+            child: EvIcon(
+              icon,
+              size: size,
+              color: const Color.fromRGBO(0, 0, 0, 0.55),
+              forcePaper: false,
+            ),
+          ),
+        ),
+        EvIcon(
+          icon,
+          size: size,
+          color: color,
+          forcePaper: false,
+        ),
+      ],
     );
-    if (morphTrigger != null) {
-      glyph = PhoneMorphTransition(
-        trigger: morphTrigger,
-        fromScale: 0.4,
-        fromAngleRadians: -math.pi / 2,
+  }
+}
+
+/// Bare white icon action button (no circular glass fill/border) with:
+/// - Transparent hit target >= 48dp;
+/// - Press scale 0.88 (120ms) + spring rebound on release;
+/// - 250ms white 12% circular ripple expanding from the tap-down point, no
+///   residual background;
+/// - Optional 150ms crossfade + slight scale when [icon] swaps (play/pause).
+class _PhoneIconActionButton extends StatefulWidget {
+  const _PhoneIconActionButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.iconSize,
+    required this.hitSize,
+    this.crossfade = false,
+    this.onTap,
+  }) : assert(hitSize >= 48.0);
+
+  final EvIconData icon;
+  final String label;
+  final double iconSize;
+  final double hitSize;
+  final bool crossfade;
+  final VoidCallback? onTap;
+
+  @override
+  State<_PhoneIconActionButton> createState() => _PhoneIconActionButtonState();
+}
+
+class _PhoneIconActionButtonState extends State<_PhoneIconActionButton>
+    with TickerProviderStateMixin {
+  late final AnimationController _scaleCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 120),
+    reverseDuration: const Duration(milliseconds: 220),
+  );
+  late final AnimationController _rippleCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 250),
+  );
+  Offset _rippleOrigin = Offset.zero;
+
+  @override
+  void dispose() {
+    _scaleCtrl.dispose();
+    _rippleCtrl.dispose();
+    super.dispose();
+  }
+
+  void _handleTapDown(TapDownDetails details) {
+    if (widget.onTap == null) return;
+    _rippleOrigin = details.localPosition;
+    if (PhoneMotion.isDisabled(context)) return;
+    _scaleCtrl.animateTo(
+      1.0,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+    );
+    _rippleCtrl.forward(from: 0.0);
+  }
+
+  void _handleRelease() {
+    if (PhoneMotion.isDisabled(context)) {
+      _scaleCtrl.value = 0.0;
+      return;
+    }
+    _scaleCtrl.animateTo(
+      0.0,
+      duration: const Duration(milliseconds: 220),
+      curve: EvCurves.spring,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disabled = PhoneMotion.isDisabled(context);
+    Widget glyph = PhonePlayerShadowedIcon(
+      key: ValueKey<String>(widget.icon.key),
+      icon: widget.icon,
+      size: widget.iconSize,
+    );
+    if (widget.crossfade) {
+      glyph = AnimatedSwitcher(
+        duration: disabled ? Duration.zero : const Duration(milliseconds: 150),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: (child, animation) {
+          final scale = Tween<double>(begin: 0.86, end: 1.0).animate(animation);
+          return FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(scale: scale, child: child),
+          );
+        },
         child: glyph,
       );
     }
+
     return Semantics(
       button: true,
-      label: label,
-      child: PhonePressScale(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: PhonePlayerGlass(
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-            child: Center(child: glyph),
+      label: widget.label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: _handleTapDown,
+        onTapUp: (_) => _handleRelease(),
+        onTapCancel: _handleRelease,
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: widget.hitSize,
+          height: widget.hitSize,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _rippleCtrl,
+                    builder: (_, _) {
+                      if (!_rippleCtrl.isAnimating &&
+                          _rippleCtrl.value == 0.0) {
+                        return const SizedBox.shrink();
+                      }
+                      if (_rippleCtrl.isCompleted) {
+                        return const SizedBox.shrink();
+                      }
+                      return CustomPaint(
+                        painter: _PressRipplePainter(
+                          origin: _rippleOrigin,
+                          progress: _rippleCtrl.value,
+                          maxRadius: widget.hitSize * 0.65,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              AnimatedBuilder(
+                animation: _scaleCtrl,
+                child: glyph,
+                builder: (_, child) {
+                  final scale = 1.0 - 0.12 * _scaleCtrl.value;
+                  return Transform.scale(scale: scale, child: child);
+                },
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+class _PressRipplePainter extends CustomPainter {
+  const _PressRipplePainter({
+    required this.origin,
+    required this.progress,
+    required this.maxRadius,
+  });
+
+  final Offset origin;
+  final double progress;
+  final double maxRadius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = Curves.easeOut.transform(progress.clamp(0.0, 1.0));
+    final opacity = (0.12 * (1.0 - t)).clamp(0.0, 0.12);
+    if (opacity <= 0.001) return;
+    final radius = 8.0 + (maxRadius - 8.0) * t;
+    final paint = Paint()
+      ..color = Color.fromRGBO(255, 255, 255, opacity)
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(origin, radius, paint);
+  }
+
+  @override
+  bool shouldRepaint(_PressRipplePainter oldDelegate) =>
+      oldDelegate.origin != origin ||
+      oldDelegate.progress != progress ||
+      oldDelegate.maxRadius != maxRadius;
 }
 
 /// Left / right frosted seek-feedback bubbles mirroring `.seekfx` (`proto.css:1182`,
@@ -1584,8 +1765,10 @@ class PhonePlayerSeekOverlay extends StatelessWidget {
       }
     }
     if (index < 0) return null;
-    final name = chapters[index].name?.trim() ?? '';
-    return name.isNotEmpty ? '第 ${index + 1} 章 · $name' : '第 ${index + 1} 章';
+    final name = sanitizeChapterName(chapters[index].name);
+    if (name == null) return '第 ${index + 1} 章';
+    if (_kNumberedZhChapterPattern.hasMatch(name)) return name;
+    return '第 ${index + 1} 章 · $name';
   }
 
   @override

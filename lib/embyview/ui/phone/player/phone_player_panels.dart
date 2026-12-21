@@ -14,9 +14,8 @@ import '../kit/phone_metrics.dart';
 import '../kit/phone_motion.dart';
 import 'phone_player_controls.dart';
 
-const Color _kSurfaceGlassBg = Color.fromRGBO(26, 26, 31, 0.82);
 const Color _kSurfaceSolidBg = Color.fromRGBO(24, 24, 29, 0.96);
-const Color _kSurfaceBorder = Color.fromRGBO(255, 255, 255, 0.12);
+const Color _kSurfaceBorder = Color.fromRGBO(255, 255, 255, 0.08);
 const Color _kWarmAccent = Color(0xFFF3B48F);
 const List<BoxShadow> _kPopupShadow = [
   BoxShadow(
@@ -95,16 +94,30 @@ class _PopupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(borderRadius);
     final card = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {},
-      child: PhonePlayerGlass(
-        borderRadius: borderRadius,
-        padding: padding,
-        color: _kSurfaceGlassBg,
-        solidColor: _kSurfaceSolidBg,
-        shadows: _kPopupShadow,
-        child: child,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: _kPopupShadow,
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: _kSurfaceSolidBg,
+              borderRadius: radius,
+              border: Border.all(
+                color: _kSurfaceBorder,
+                width: 1,
+              ),
+            ),
+            child: child,
+          ),
+        ),
       ),
     );
     if (PhoneMotion.isDisabled(context)) return card;
@@ -1371,8 +1384,30 @@ class PhonePlayerEpisodesDrawer extends StatelessWidget {
   }
 }
 
+/// Computes the horizontal scroll offset that places [activeIndex] centered
+/// within a viewport of [viewportWidth], clamped to `[0, maxScrollExtent]`.
+double computeCenteredChapterOffset({
+  required int activeIndex,
+  required int itemCount,
+  required double viewportWidth,
+  double cardWidth = 172.0,
+  double gap = 12.0,
+}) {
+  if (itemCount <= 0 ||
+      activeIndex < 0 ||
+      activeIndex >= itemCount ||
+      viewportWidth <= 0) {
+    return 0.0;
+  }
+  final totalWidth = itemCount * cardWidth + (itemCount - 1) * gap;
+  final maxExtent = math.max(0.0, totalWidth - viewportWidth);
+  final itemCenter = activeIndex * (cardWidth + gap) + cardWidth / 2.0;
+  return (itemCenter - viewportWidth / 2.0).clamp(0.0, maxExtent);
+}
+
 /// Floating horizontal Chapters drawer above progress bar (`playA:p-chap`).
-class PhonePlayerChaptersDrawer extends StatelessWidget {
+/// Centers [activeChapterIndex] in the visible area on open without animation.
+class PhonePlayerChaptersDrawer extends StatefulWidget {
   const PhonePlayerChaptersDrawer({
     super.key,
     required this.chapters,
@@ -1387,11 +1422,52 @@ class PhonePlayerChaptersDrawer extends StatelessWidget {
   final ValueChanged<ChapterMark>? onSeekChapter;
 
   @override
+  State<PhonePlayerChaptersDrawer> createState() =>
+      _PhonePlayerChaptersDrawerState();
+}
+
+class _PhonePlayerChaptersDrawerState extends State<PhonePlayerChaptersDrawer> {
+  static const double _cardWidth = 172.0;
+  static const double _gap = 12.0;
+
+  ScrollController? _scrollController;
+  double _lastViewportWidth = 0.0;
+
+  ScrollController _ensureController(double viewportWidth) {
+    final existing = _scrollController;
+    if (existing != null) {
+      if ((viewportWidth - _lastViewportWidth).abs() > 1.0 &&
+          viewportWidth > 0) {
+        _lastViewportWidth = viewportWidth;
+      }
+      return existing;
+    }
+    _lastViewportWidth = viewportWidth;
+    final initialOffset = computeCenteredChapterOffset(
+      activeIndex: widget.activeChapterIndex,
+      itemCount: widget.chapters.length,
+      viewportWidth: viewportWidth,
+      cardWidth: _cardWidth,
+      gap: _gap,
+    );
+    final controller = ScrollController(initialScrollOffset: initialOffset);
+    _scrollController = controller;
+    return controller;
+  }
+
+  @override
+  void dispose() {
+    _scrollController?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final pad = MediaQuery.paddingOf(context);
     final horizPad = math.max(36.0, math.max(pad.left, pad.right) + 8.0);
     final bottomOffset = math.max(6.0, pad.bottom + 4.0) + 74.0;
+    final chapters = widget.chapters;
 
     return Positioned(
       left: horizPad,
@@ -1413,102 +1489,111 @@ class PhonePlayerChaptersDrawer extends StatelessWidget {
                     ),
                   ),
                 )
-              : ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: chapters.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (_, i) {
-                    final ch = chapters[i];
-                    final active = i == activeChapterIndex;
-                    final chName = ch.name?.trim() ?? '';
-                    final label =
-                        chName.isNotEmpty ? '${i + 1} · $chName' : '章节 ${i + 1}';
-                    final thumb = ch.thumbnail?.image ?? fallbackBackdrop;
-                    return GestureDetector(
-                      key: Key('phone_chapter_card_$i'),
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => onSeekChapter?.call(ch),
-                      child: SizedBox(
-                        width: 172,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              width: 172,
-                              height: 96,
-                              clipBehavior: Clip.antiAlias,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF1C1C21),
-                                borderRadius: BorderRadius.circular(10),
-                                border: active
-                                    ? Border.all(
-                                        color: const Color(0xFFFFFFFF),
-                                        width: 2,
-                                      )
-                                    : null,
-                              ),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  if (thumb != null)
-                                    Image(
-                                      image: thumb,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) =>
-                                          const ColoredBox(
-                                        color: Color(0xFF1C1C21),
-                                      ),
-                                    ),
-                                  Positioned(
-                                    left: 6,
-                                    bottom: 6,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color.fromRGBO(
-                                          0,
-                                          0,
-                                          0,
-                                          0.68,
-                                        ),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        formatPlayerTime(ch.start),
-                                        style: theme
-                                            .bodyStyle(
-                                              14,
-                                              fontWeight: FontWeight.w500,
-                                              color: const Color(0xFFF5F5F7),
-                                            )
-                                            .copyWith(
-                                              fontFeatures:
-                                                  PhoneMetrics.tabularNums,
-                                            ),
-                                      ),
-                                    ),
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final controller = _ensureController(constraints.maxWidth);
+                    return ListView.separated(
+                      key: const Key('phone_player_chapters_list'),
+                      controller: controller,
+                      scrollDirection: Axis.horizontal,
+                      itemCount: chapters.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: _gap),
+                      itemBuilder: (_, i) {
+                        final ch = chapters[i];
+                        final active = i == widget.activeChapterIndex;
+                        final label = formatChapterDrawerLabel(ch.name, i);
+                        final thumb =
+                            ch.thumbnail?.image ?? widget.fallbackBackdrop;
+                        return GestureDetector(
+                          key: Key('phone_chapter_card_$i'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => widget.onSeekChapter?.call(ch),
+                          child: SizedBox(
+                            width: _cardWidth,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: _cardWidth,
+                                  height: 96,
+                                  clipBehavior: Clip.antiAlias,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1C1C21),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: active
+                                        ? Border.all(
+                                            color: const Color(0xFFFFFFFF),
+                                            width: 2,
+                                          )
+                                        : null,
                                   ),
-                                ],
-                              ),
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (thumb != null)
+                                        Image(
+                                          image: thumb,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) =>
+                                              const ColoredBox(
+                                            color: Color(0xFF1C1C21),
+                                          ),
+                                        ),
+                                      Positioned(
+                                        left: 6,
+                                        bottom: 6,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color.fromRGBO(
+                                              0,
+                                              0,
+                                              0,
+                                              0.68,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            formatPlayerTime(ch.start),
+                                            style: theme
+                                                .bodyStyle(
+                                                  14,
+                                                  fontWeight: FontWeight.w500,
+                                                  color:
+                                                      const Color(0xFFF5F5F7),
+                                                )
+                                                .copyWith(
+                                                  fontFeatures: PhoneMetrics
+                                                      .tabularNums,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.bodyStyle(
+                                    14,
+                                    fontWeight: active
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: const Color(0xFFF5F5F7),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.bodyStyle(
-                                14,
-                                fontWeight:
-                                    active ? FontWeight.w600 : FontWeight.w400,
-                                color: const Color(0xFFF5F5F7),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     );
                   },
                 ),

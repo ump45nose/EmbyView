@@ -32,23 +32,57 @@ enum PlayerGestureAction {
   endLevel,
 }
 
+/// Inset bounds defining the safe region where vertical brightness/volume
+/// gestures may begin.
+class PlayerVerticalSafeArea {
+  const PlayerVerticalSafeArea({
+    required this.top,
+    required this.bottom,
+    required this.left,
+    required this.right,
+  });
+
+  final double top;
+  final double bottom;
+  final double left;
+  final double right;
+
+  bool contains(
+    Point<double> p, {
+    required double width,
+    required double height,
+  }) {
+    return p.y > top &&
+        p.y < height - bottom &&
+        p.x > left &&
+        p.x < width - right;
+  }
+}
+
 /// One pointer owns the gesture until release. Coordinates are player-local,
 /// times are monotonic milliseconds. Only [PlayerGesturePhase.waiting] owns a double-tap window.
 class PlayerGestureMachine {
   PlayerGestureMachine({
     required this.doubleTapSlop,
     required this.touchSlop,
+    this.verticalSlop = 24.0,
     required this._locked,
     required this._seekable,
-  });
+    bool panelOpen = false,
+  }) {
+    _panelOpen = panelOpen;
+  }
 
   static const window = Duration(milliseconds: 260);
   final double doubleTapSlop;
   final double touchSlop;
+  final double verticalSlop;
   bool _locked;
   bool _seekable;
+  late bool _panelOpen;
   bool _inPip = false;
   bool _disposed = false;
+  bool _slopExceeded = false;
   PlayerGesturePhase _phase = PlayerGesturePhase.idle;
   PlayerGesturePhase get phase => _phase;
   bool get scrubbing =>
@@ -98,6 +132,8 @@ class PlayerGestureMachine {
     int pointer,
     Point<double> at, {
     required double width,
+    double? height,
+    PlayerVerticalSafeArea? safeArea,
   }) {
     if (_pointer != pointer) return PlayerGestureAction.none;
     switch (_phase) {
@@ -115,31 +151,50 @@ class PlayerGestureMachine {
       case PlayerGesturePhase.pressed:
       case PlayerGesturePhase.second:
         final start = _origin!;
-        if (start.distanceTo(at) <= touchSlop) return PlayerGestureAction.none;
+        final dist = start.distanceTo(at);
+        if (dist <= touchSlop) return PlayerGestureAction.none;
+        final dx = (at.x - start.x).abs();
+        final dy = (at.y - start.y).abs();
         final bar = _bar;
-        final horizontal = (at.x - start.x).abs() >= (at.y - start.y).abs();
-        // End the tap before considering any blocked drag or choosing an axis.
-        _reset();
-        if (_locked || (!_seekable && (bar != null || horizontal))) {
-          return PlayerGestureAction.none;
-        }
-        _pointer = pointer;
-        if (bar != null) {
-          _bar = bar;
-          _phase = PlayerGesturePhase.bar;
-          return PlayerGestureAction.startBar;
-        }
-        _initialDragDelta = horizontal ? at.x - start.x : at.y - start.y;
-        if (horizontal) {
+        final horizontal = dx >= dy;
+        if (bar != null || horizontal) {
+          // End the tap before considering any blocked drag or choosing an axis.
+          _reset();
+          if (_locked || !_seekable) {
+            return PlayerGestureAction.none;
+          }
+          _pointer = pointer;
+          if (bar != null) {
+            _bar = bar;
+            _phase = PlayerGesturePhase.bar;
+            return PlayerGestureAction.startBar;
+          }
+          _initialDragDelta = at.x - start.x;
           _phase = PlayerGesturePhase.horizontal;
           return PlayerGestureAction.startHorizontal;
         }
-        if (start.x < width / 2) {
-          _phase = PlayerGesturePhase.brightness;
-          return PlayerGestureAction.startBrightness;
+        // Vertical candidate: once touchSlop is crossed, this pointer is no
+        // longer a tap even if it never satisfies the stricter vertical gate.
+        _slopExceeded = true;
+        final inSafeArea = safeArea == null ||
+            height == null ||
+            safeArea.contains(start, width: width, height: height);
+        if (_locked || _panelOpen || !inSafeArea) {
+          _reset();
+          return PlayerGestureAction.none;
         }
-        _phase = PlayerGesturePhase.volume;
-        return PlayerGestureAction.startVolume;
+        if (dist > verticalSlop && dy > dx * 2.0) {
+          _reset();
+          _pointer = pointer;
+          _initialDragDelta = at.y - start.y;
+          if (start.x < width / 2) {
+            _phase = PlayerGesturePhase.brightness;
+            return PlayerGestureAction.startBrightness;
+          }
+          _phase = PlayerGesturePhase.volume;
+          return PlayerGestureAction.startVolume;
+        }
+        return PlayerGestureAction.none;
     }
   }
 
@@ -151,14 +206,17 @@ class PlayerGestureMachine {
   }) {
     if (_pointer != pointer) return PlayerGestureAction.none;
     final previous = _phase;
+    final slopExceeded = _slopExceeded;
     _reset();
     switch (previous) {
       case PlayerGesturePhase.pressed:
+        if (slopExceeded) return PlayerGestureAction.none;
         _phase = PlayerGesturePhase.waiting;
         _origin = at;
         _firstUp = ms;
         return PlayerGestureAction.toggle;
       case PlayerGesturePhase.second:
+        if (slopExceeded) return PlayerGestureAction.none;
         if (_locked) return PlayerGestureAction.revert;
         return at.x < width / 2
             ? PlayerGestureAction.revertBack
@@ -197,6 +255,16 @@ class PlayerGestureMachine {
     return _reset();
   }
 
+  PlayerGestureAction panelOpenChanged(bool panelOpen) {
+    _panelOpen = panelOpen;
+    if (panelOpen &&
+        (_phase == PlayerGesturePhase.brightness ||
+            _phase == PlayerGesturePhase.volume)) {
+      return _reset();
+    }
+    return PlayerGestureAction.none;
+  }
+
   // Buffering changes playback feedback only. Keep the pointer and deadline.
   PlayerGestureAction bufferingChanged(bool buffering) =>
       PlayerGestureAction.none;
@@ -220,6 +288,7 @@ class PlayerGestureMachine {
     _firstUp = null;
     _bar = null;
     _initialDragDelta = 0;
+    _slopExceeded = false;
     return action;
   }
 }

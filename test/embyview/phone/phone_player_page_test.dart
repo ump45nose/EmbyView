@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,10 +9,13 @@ import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_controls.dart';
+import 'package:moonfin/embyview/ui/phone/player/phone_player_gestures.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
+import 'package:moonfin/embyview/ui/phone/player/phone_player_panels.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_system_bridge.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_player_previews.dart';
 import 'package:moonfin/embyview/ui/phone/preview/phone_preview.dart';
@@ -370,6 +374,7 @@ PlaybackSnapshot _playingSnapshot({
   String? selectedSubtitleId = 'sub_zh',
   String? secondarySubtitleId,
   String? selectedAudioId = 'aud_en',
+  List<ChapterMark>? chapters,
 }) {
   return PlaybackSnapshot(
     generation: generation,
@@ -394,6 +399,7 @@ PlaybackSnapshot _playingSnapshot({
     selectedAudioId: selectedAudioId,
     selectedSubtitleId: selectedSubtitleId,
     secondarySubtitleId: secondarySubtitleId,
+    chapters: chapters ?? const [],
     audioTracks: const [
       PlaybackTrack(
         id: 'aud_en',
@@ -2074,7 +2080,7 @@ void main() {
     await session.close();
   });
 
-  testWidgets('W4.2 毛玻璃开/关两态：开态底栏岛、弹层与缓冲胶囊带 BackdropFilter，关态为高不透明实底无 BackdropFilter', (
+  testWidgets('W4.6 控件无圆底毛玻璃、弹层实底无毛玻璃，缓冲胶囊随毛玻璃开关切换', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(844, 390);
@@ -2107,21 +2113,25 @@ void main() {
     );
     await tester.pump();
 
-    // 中心播放键与返回键均带毛玻璃 BackdropFilter
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('phone_player_play_pause')),
-        matching: find.byType(BackdropFilter),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('phone_player_back')),
-        matching: find.byType(BackdropFilter),
-      ),
-      findsOneWidget,
-    );
+    // W4.6: 中心播放键、快退/快进、返回、锁定只用白色图标，不带圆底毛玻璃
+    for (final key in const [
+      Key('phone_player_play_pause'),
+      Key('phone_player_back10'),
+      Key('phone_player_fwd10'),
+      Key('phone_player_back'),
+      Key('phone_player_lock'),
+    ]) {
+      final finder = find.byKey(key);
+      expect(finder, findsOneWidget);
+      expect(
+        find.descendant(of: finder, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
+      final size = tester.getSize(finder);
+      expect(size.width, greaterThanOrEqualTo(48.0));
+      expect(size.height, greaterThanOrEqualTo(48.0));
+    }
+
     // 播中缓冲卡片使用 GPU 隔离的 RotationTransition + RepaintBoundary + BackdropFilter
     final loadingCard = find.byKey(const Key('phone_player_loading'));
     expect(loadingCard, findsOneWidget);
@@ -2137,7 +2147,7 @@ void main() {
       findsOneWidget,
     );
 
-    // 打开字幕弹层 -> 也带 BackdropFilter
+    // 打开字幕弹层 -> W4.6 保留实底面板（无 BackdropFilter）
     await tester.tap(find.byKey(const Key('phone_player_cc')));
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.byKey(const Key('phone_player_subtitle_popup')), findsOneWidget);
@@ -2146,7 +2156,7 @@ void main() {
         of: find.byKey(const Key('phone_player_subtitle_popup')),
         matching: find.byType(BackdropFilter),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     await tester.pumpWidget(const SizedBox.shrink());
     await sessionOn.close();
@@ -2794,7 +2804,14 @@ void main() {
         final changes = brightness
             ? platform.brightnessChanges
             : platform.volumeChanges;
-        expect(changes.single, closeTo(0.5 + 100 / (390 * 0.65), 0.0001));
+        if (brightness) {
+          expect(changes.single, closeTo(0.5 + 100 / (390 * 0.65), 0.0001));
+        } else {
+          // 15 档离散吸附：起点 8/15 (0.5 -> round 8) 或 7/15，按步长吸附到 1/15 格
+          final snapped = changes.single * 15;
+          expect((snapped - snapped.round()).abs(), lessThan(0.0001));
+          expect(changes.single, greaterThan(0.8));
+        }
         expect(
           brightness ? platform.volumeChanges : platform.brightnessChanges,
           isEmpty,
@@ -2966,5 +2983,209 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
+  });
+
+  group('W4.6 手机播放器重做与章节修复', () {
+    test('音量档位吸附与三档喇叭图标（静音/低/高）', () {
+      const state = PhoneVolumeState(current: 7, max: 15);
+      expect(state.steps, 15);
+      expect(state.snapIndex(0.0), 0);
+      expect(state.snapIndex(1.0), 15);
+      expect(state.snapIndex(0.5), 8); // 7.5 -> 8
+      expect(state.snapFraction(0.5), closeTo(8 / 15, 0.0001));
+      expect(state.snapIndex(1 / 15 + 0.01), 1);
+
+      expect(phoneVolumeIconForLevel(0.0), EvIcons.mute);
+      expect(phoneVolumeIconForLevel(0.25), kPhoneVolLowIcon);
+      expect(phoneVolumeIconForLevel(0.5), EvIcons.vol);
+      expect(phoneVolumeIconForLevel(1.0), EvIcons.vol);
+    });
+
+    test('章节名还原（UTF-8 误作 Latin-1）与不可还原乱码（绗?01 绔? / U+FFFD）兜底「第 N 章」', () {
+      // 可还原：UTF-8 字节被当成 Latin-1 解码
+      final latin1Mojibake = String.fromCharCodes(
+        utf8.encode('第 01 章'),
+      );
+      expect(sanitizeChapterName(latin1Mojibake), '第 01 章');
+      expect(formatChapterDrawerLabel(latin1Mojibake, 0), '第 01 章');
+
+      final latin1Title = String.fromCharCodes(utf8.encode('序幕'));
+      expect(sanitizeChapterName(latin1Title), '序幕');
+      expect(formatChapterDrawerLabel(latin1Title, 0), '1 · 序幕');
+
+      // 不可还原：实测 Emby 库的 UTF-8 误作 GBK 损毁乱码
+      expect(sanitizeChapterName('绗?01 绔?'), isNull);
+      expect(formatChapterDrawerLabel('绗?01 绔?', 0), '第 1 章');
+      expect(formatChapterDrawerLabel('绗?05 绔?', 4), '第 5 章');
+
+      // 不可还原：U+FFFD 替换符、空字符串
+      expect(sanitizeChapterName('章节\uFFFD1'), isNull);
+      expect(formatChapterDrawerLabel('章节\uFFFD1', 2), '第 3 章');
+      expect(formatChapterDrawerLabel('', 6), '第 7 章');
+
+      // 正常章节名保留（含英文问句、欧洲重音、正常中文）
+      expect(formatChapterDrawerLabel('Chapter 01', 0), '1 · Chapter 01');
+      expect(
+        formatChapterDrawerLabel('How bad do you want to be in the seven?', 11),
+        '12 · How bad do you want to be in the seven?',
+      );
+      expect(formatChapterDrawerLabel('Café de Flore', 1), '2 · Café de Flore');
+      expect(
+        formatChapterDrawerLabel('咖啡雪茄惊呆扶贫贾总', 0),
+        '1 · 咖啡雪茄惊呆扶贫贾总',
+      );
+    });
+
+    test('章节抽屉居中偏移计算', () {
+      // 20 章，每张卡 172 + 12 = 184，视口 740
+      expect(
+        computeCenteredChapterOffset(
+          activeIndex: 0,
+          itemCount: 20,
+          viewportWidth: 740,
+        ),
+        0.0,
+      );
+      // 第 10 章（index=9）：center = 9*184 + 86 = 1742，居中偏移 = 1742 - 370 = 1372
+      expect(
+        computeCenteredChapterOffset(
+          activeIndex: 9,
+          itemCount: 20,
+          viewportWidth: 740,
+        ),
+        closeTo(1372.0, 0.01),
+      );
+      // 最后一章（index=19）不超过 maxExtent
+      final totalWidth = 20 * 172.0 + 19 * 12.0;
+      expect(
+        computeCenteredChapterOffset(
+          activeIndex: 19,
+          itemCount: 20,
+          viewportWidth: 740,
+        ),
+        closeTo(totalWidth - 740.0, 0.01),
+      );
+    });
+
+    testWidgets('打开章节抽屉自动居中定位到当前章节（无动画）且乱码兜底显示「第 N 章」', (tester) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final chapters = List<ChapterMark>.generate(
+        20,
+        (i) => ChapterMark(
+          index: i,
+          start: Duration(minutes: i * 5),
+          name: '绗?${(i + 1).toString().padLeft(2, '0')} 绔?',
+        ),
+      );
+      final session = _FakePlaybackSession(
+        _playingSnapshot(
+          position: const Duration(minutes: 47), // 第 10 章 (index 9, 45:00)
+          duration: const Duration(minutes: 100),
+          chapters: chapters,
+        ),
+      );
+      final services = EmbyViewServices(
+        preferences: FakePreferences(),
+        accounts: FakeAccounts(),
+      );
+
+      await tester.pumpWidget(
+        wrapLandscape(
+          PhonePlayerPage(
+            session: session,
+            services: services,
+            platformBridge: _FakePlatformBridge(),
+            platformCoordinator: PhonePlayerPlatformCoordinator(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('phone_player_chapters')));
+      await tester.pump();
+
+      expect(find.byKey(const Key('phone_player_chapters_drawer')), findsOneWidget);
+      // 当前第 10 章（index 9）应已在首帧立即可见，且乱码被兜底为「第 10 章」
+      final activeCard = find.byKey(const Key('phone_chapter_card_9'));
+      expect(activeCard, findsOneWidget);
+      expect(find.text('第 10 章'), findsOneWidget);
+      expect(find.textContaining('绗?'), findsNothing);
+
+      // 当前章节卡片位于抽屉可视区域中央附近
+      final drawerRect = tester.getRect(
+        find.byKey(const Key('phone_player_chapters_list')),
+      );
+      final cardRect = tester.getRect(activeCard);
+      expect(
+        (cardRect.center.dx - drawerRect.center.dx).abs(),
+        lessThan(2.0),
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('顶边下拉不触发亮度/音量；安全区内竖拖显示细胶囊且不显示数字', (tester) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final platform = _FakePlatformBridge();
+      final session = _FakePlaybackSession(_playingSnapshot());
+      final services = EmbyViewServices(
+        preferences: FakePreferences(),
+        accounts: FakeAccounts(),
+      );
+
+      await tester.pumpWidget(
+        wrapLandscape(
+          PhonePlayerPage(
+            session: session,
+            services: services,
+            platformBridge: platform,
+            platformCoordinator: PhonePlayerPlatformCoordinator(),
+            initialControlsVisible: false,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 1. 从屏幕顶边 y=10 下拉 100dp -> 不触发亮度或音量
+      final topPull = await tester.startGesture(const Offset(200, 10));
+      await topPull.moveBy(const Offset(0, 100));
+      await topPull.up();
+      await tester.pump();
+      expect(platform.brightnessChanges, isEmpty);
+      expect(platform.volumeChanges, isEmpty);
+      expect(find.byKey(const Key('phone_player_brightness_bar')), findsNothing);
+      expect(find.byKey(const Key('phone_player_volume_bar')), findsNothing);
+
+      // 2. 安全区内左侧竖拖 -> 触发亮度提示条，不显示百分比数字
+      final leftDrag = await tester.startGesture(const Offset(200, 200));
+      await leftDrag.moveBy(const Offset(0, -60));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(platform.brightnessChanges, isNotEmpty);
+      expect(
+        find.byKey(const Key('phone_player_brightness_bar')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('%'), findsNothing);
+      await leftDrag.up();
+      // 松手 600ms 内仍保持可见，600ms 后经 250ms 淡出消失
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.byKey(const Key('phone_player_brightness_bar')),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(milliseconds: 150)); // 650ms: 触发淡出
+      await tester.pump(const Duration(milliseconds: 300)); // 淡出完成
+      expect(find.byKey(const Key('phone_player_brightness_bar')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
   });
 }

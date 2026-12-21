@@ -498,6 +498,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     }
 
     private var embyLearningSpeech: EmbyLearningSpeechChannel? = null
+    private var phonePlayerHardware: PhonePlayerHardwareChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -541,6 +542,10 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         } else null
         engineHandedToActivity = flutterEngine
         PhoneDownloadChannel.register(this, flutterEngine)
+        phonePlayerHardware?.dispose()
+        phonePlayerHardware = PhonePlayerHardwareChannel(this).also {
+            it.register(flutterEngine)
+        }
         installEmbySmbChannel(flutterEngine)
         embyLearningSpeech?.close()
         embyLearningSpeech = EmbyLearningSpeechChannel(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -1159,6 +1164,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     // Gamepad API -- goes through GameInputRouter, captured here at the top
     // of the dispatch chain before any view sees it.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (phonePlayerHardware?.onKeyEvent(event) == true) return true
         if (layeredTvPlayback && event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                 event.downTime != tvPlayerBackDownTime) {
@@ -1535,6 +1541,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         tvSurfaceHost = null
         embyLearningSpeech?.close()
         embyLearningSpeech = null
+        phonePlayerHardware?.dispose()
+        phonePlayerHardware = null
         discoveryMulticastLock?.let { if (it.isHeld) it.release() }
         val shouldTerminateProcess = isFinishing && !isChangingConfigurations
         // Process-wide InputManager registration: without this the listener
