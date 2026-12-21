@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dedicated Android 12+ splash icon (288dp transparent canvas with a centered
+     192dp circular terracotta disc + EvAppIcon hand-drawn play mark).
+     Matches PhoneLaunchSplashOverlay.systemSplashCanvasDp (288dp) and
+     systemSplashCircleDp (192dp) pixel-for-pixel regardless of whether the OEM
+     launcher applies a circular splash mask. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <!-- 192dp circle on 288dp canvas -> diameter = 1024 * 2/3 = 682.667, radius = 341.333 -->
+    <path
+        android:fillColor="#D97757"
+        android:pathData="M 512,170.667 A 341.333,341.333 0 1,0 512,853.333 A 341.333,341.333 0 1,0 512,170.667 Z" />
+    <!-- Play triangle paper highlight fill -->
+    <path
+        android:fillColor="#FAF9F5"
+        android:pathData="M 475.631,421.917 C 535.326,451.728 590.689,488.021 640.937,529.892 C 581.034,561.363 537.869,617.816 476.403,645.892 C 460.292,571.557 471.609,496.835 469.67,425.635 Z" />
+    <!-- Hand-drawn outer ring -->
+    <path
+        android:pathData="M 577.889,318.816 C 598.213,334.509 677.003,371.66 699.83,412.974 C 722.657,454.288 727.488,520.99 714.85,566.699 C 702.213,612.408 663.697,660.847 624.004,687.229 C 584.312,713.61 523.259,732.019 476.696,724.989 C 430.134,717.96 373.639,683.023 344.631,645.05 C 315.622,607.078 297.678,544.057 302.645,497.154 C 307.612,450.251 339.115,395.135 374.43,363.633 C 409.746,332.132 467.718,307.945 514.537,308.144 C 561.356,308.343 631.875,355.38 655.343,364.827"
+        android:strokeColor="#141413"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="32.5" />
+    <!-- Hand-drawn play triangle -->
+    <path
+        android:pathData="M 459.105,404.209 C 509.051,447.816 571.096,473.79 618.812,517.768 C 560.953,549.157 509.196,589.809 451.197,623.902 C 456.87,551.337 462.124,478.766 455.031,371.004"
+        android:strokeColor="#141413"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="32.5" />
+    <!-- Top-right sparkle plus -->
+    <path
+        android:pathData="M 708.211,266.407 C 712.227,291.343 702.802,316.061 705.186,344.276"
+        android:strokeColor="#141413"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="32.5" />
+    <path
+        android:pathData="M 677.171,310.211 C 698.656,306.88 720.675,311.776 740.168,307.777"
+        android:strokeColor="#141413"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="32.5" />
+</vector>
