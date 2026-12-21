@@ -363,6 +363,28 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
     } catch (_) {}
   }
 
+  Future<double> _getVolumeViaPlugin() async {
+    if (!_isMobile) return 0.5;
+    try {
+      if (_activeImmersiveClaim != null) {
+        VolumeController.instance.showSystemUI = false;
+      }
+      return (await VolumeController.instance.getVolume()).clamp(0.0, 1.0);
+    } catch (_) {
+      return 0.5;
+    }
+  }
+
+  Future<void> _setVolumeViaPlugin(double level) async {
+    if (!_isMobile) return;
+    try {
+      if (_activeImmersiveClaim != null) {
+        VolumeController.instance.showSystemUI = false;
+      }
+      await VolumeController.instance.setVolume(level.clamp(0.0, 1.0));
+    } catch (_) {}
+  }
+
   @override
   Future<PhoneVolumeState> getVolumeState() async {
     if (_isAndroid) {
@@ -380,8 +402,11 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
           }
         }
       } catch (_) {}
+      // Channel missing or returned invalid payload: fall back once without recursing.
+      return const PhoneVolumeState(current: 7, max: 15);
     }
-    return super.getVolumeState();
+    final frac = await _getVolumeViaPlugin();
+    return PhoneVolumeState(current: (frac * 15).round(), max: 15);
   }
 
   @override
@@ -397,10 +422,11 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
           'setVolumeIndex',
           {'index': index},
         );
-        return;
       } catch (_) {}
+      return;
     }
-    await super.setVolumeIndex(index, min: min, max: max);
+    final span = (max - min) > 0 ? (max - min) : 1;
+    await _setVolumeViaPlugin(((index - min) / span).clamp(0.0, 1.0));
   }
 
   @override
@@ -408,15 +434,7 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
     if (_isAndroid) {
       return (await getVolumeState()).fraction;
     }
-    if (!_isMobile) return 0.5;
-    try {
-      if (_activeImmersiveClaim != null) {
-        VolumeController.instance.showSystemUI = false;
-      }
-      return (await VolumeController.instance.getVolume()).clamp(0.0, 1.0);
-    } catch (_) {
-      return 0.5;
-    }
+    return _getVolumeViaPlugin();
   }
 
   @override
@@ -430,13 +448,7 @@ class DefaultPhonePlayerPlatformBridge extends PhonePlayerPlatformBridge {
       );
       return;
     }
-    if (!_isMobile) return;
-    try {
-      if (_activeImmersiveClaim != null) {
-        VolumeController.instance.showSystemUI = false;
-      }
-      await VolumeController.instance.setVolume(level.clamp(0.0, 1.0));
-    } catch (_) {}
+    await _setVolumeViaPlugin(level);
   }
 
   @override
@@ -922,6 +934,12 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     super.dispose();
   }
 
+  bool get _isPlayerForegroundRoute =>
+      !_settingsSubpageOpen &&
+      !_inPip &&
+      !_exiting &&
+      (_playerRoute?.isCurrent ?? true);
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
@@ -943,7 +961,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       }
       _appInBackground = false;
       _cancelBackgroundIdleTimer();
-      unawaited(widget.platformBridge.setInterceptVolumeKeys(true));
+      if (_isPlayerForegroundRoute) {
+        unawaited(widget.platformBridge.setInterceptVolumeKeys(true));
+      }
       unawaited(_loadInitialLevels());
       unawaited(_refreshNetworkOnResume());
     }
@@ -1343,6 +1363,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       await SystemChrome.setPreferredOrientations(const [
         DeviceOrientation.portraitUp,
       ]);
+    } catch (_) {}
+    try {
       await widget.platformBridge.showBarsForSubpage();
     } catch (_) {}
     if (!mounted) return;
@@ -3045,7 +3067,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     duration: duration,
                     currentVolume: _volume,
                     volumeState: _volumeState,
+                    readVolumeState: () => _volumeState,
                     currentBrightness: _brightness,
+                    readBrightness: () => _brightness,
                     onTap: _handleScreenTap,
                     onRevertTap: _revertScreenTap,
                     onPointerDown: () => unawaited(_loadInitialLevels()),

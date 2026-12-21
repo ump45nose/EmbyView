@@ -355,7 +355,9 @@ class PhonePlayerGestureLayer extends StatefulWidget {
     required this.duration,
     required this.currentVolume,
     this.volumeState,
+    this.readVolumeState,
     required this.currentBrightness,
+    this.readBrightness,
     required this.onTap,
     this.onRevertTap,
     this.onPointerDown,
@@ -379,7 +381,15 @@ class PhonePlayerGestureLayer extends StatefulWidget {
   final Duration duration;
   final double currentVolume;
   final PhoneVolumeState? volumeState;
+
+  /// Optional live getter so a vertical drag that starts shortly after
+  /// [onPointerDown] immediately uses freshly fetched hardware volume without
+  /// waiting for a widget rebuild.
+  final PhoneVolumeState? Function()? readVolumeState;
   final double currentBrightness;
+
+  /// Optional live getter for freshly fetched window/system brightness.
+  final double Function()? readBrightness;
   final VoidCallback onTap;
 
   /// Called when a second tap lands within the double-tap window, reverting
@@ -617,12 +627,16 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
             action == PlayerGestureAction.startVolume;
         final brightness = action == PlayerGestureAction.startBrightness ||
             action == PlayerGestureAction.brightness;
+        final latestVolumeState =
+            widget.readVolumeState?.call() ?? widget.volumeState;
+        final latestBrightness =
+            widget.readBrightness?.call() ?? widget.currentBrightness;
         if (starting) {
           _barHudTimer?.cancel();
           _lastAppliedVolumeIndex = null;
           _verticalLevel = brightness
-              ? widget.currentBrightness
-              : (widget.volumeState?.fraction ?? widget.currentVolume);
+              ? latestBrightness
+              : (latestVolumeState?.fraction ?? widget.currentVolume);
         }
         final dy = starting ? _machine.initialDragDelta : event.localDelta.dy;
         _verticalLevel =
@@ -631,7 +645,7 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
           widget.onBrightnessChanged(_verticalLevel);
           _emitHud(brightnessLevel: _verticalLevel);
         } else {
-          final base = widget.volumeState ??
+          final base = latestVolumeState ??
               PhoneVolumeState(
                 current: (widget.currentVolume * 15).round(),
                 max: 15,
@@ -688,8 +702,14 @@ class PhonePlayerGestureLayerState extends State<PhonePlayerGestureLayer> {
     final padding = MediaQuery.paddingOf(context);
     final gestureInsets = MediaQuery.systemGestureInsetsOf(context);
     final safeArea = PlayerVerticalSafeArea(
-      top: math.max(viewPadding.top, padding.top) + 48.0,
-      bottom: 96.0,
+      top: math.max(
+        math.max(viewPadding.top, padding.top) + 48.0,
+        gestureInsets.top,
+      ),
+      bottom: math.max(
+        math.max(viewPadding.bottom, padding.bottom) + 96.0,
+        gestureInsets.bottom,
+      ),
       left: gestureInsets.left + 16.0,
       right: gestureInsets.right + 16.0,
     );

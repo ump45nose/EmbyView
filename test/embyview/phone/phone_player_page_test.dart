@@ -1,11 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
+import 'package:moonfin/embyview/contracts/preferences.dart'
+    show MobileNetworkPlaybackPolicy;
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/entry.dart';
@@ -25,6 +30,14 @@ import 'shared_test_helpers.dart';
 class _WifiNetwork implements PhoneNetworkMonitor {
   @override
   Future<PhoneNetworkKind> currentNetwork() async => PhoneNetworkKind.wifi;
+
+  @override
+  Stream<PhoneNetworkKind> get onNetworkChanged => const Stream.empty();
+}
+
+class _CellularNetwork implements PhoneNetworkMonitor {
+  @override
+  Future<PhoneNetworkKind> currentNetwork() async => PhoneNetworkKind.cellular;
 
   @override
   Stream<PhoneNetworkKind> get onNetworkChanged => const Stream.empty();
@@ -88,6 +101,18 @@ class _FakePlatformBridge extends PhonePlayerPlatformBridge {
       _savedShowSystemUI = null;
     }
     events.add('exit:done');
+  }
+
+  final List<bool> interceptVolumeKeyCalls = [];
+
+  @override
+  Future<void> setInterceptVolumeKeys(bool enabled) async {
+    interceptVolumeKeyCalls.add(enabled);
+  }
+
+  @override
+  Future<void> showBarsForSubpage() async {
+    interceptVolumeKeyCalls.add(false);
   }
 
   @override
@@ -2805,7 +2830,10 @@ void main() {
             ? platform.brightnessChanges
             : platform.volumeChanges;
         if (brightness) {
-          expect(changes.single, closeTo(0.5 + 100 / (390 * 0.65), 0.0001));
+          expect(
+            changes.single,
+            closeTo(platform.initialBrightness + 100 / (390 * 0.65), 0.0001),
+          );
         } else {
           // 15 档离散吸附：起点 8/15 (0.5 -> round 8) 或 7/15，按步长吸附到 1/15 格
           final snapped = changes.single * 15;
@@ -3036,16 +3064,20 @@ void main() {
         );
       }
 
-      // 不可还原：实测 Emby 库的 UTF-8 误作 GBK 损毁乱码
+      // 不可还原：实测 Emby 库的 UTF-8 误作 GBK 损毁乱码与其他问号乱码
       expect(sanitizeChapterName('绗?01 绔?'), isNull);
       expect(formatChapterDrawerLabel('绗?01 绔?', 0), '第 1 章');
       expect(formatChapterDrawerLabel('绗?05 绔?', 4), '第 5 章');
+      expect(formatChapterDrawerLabel('鑺?01 绔?', 0), '第 1 章');
+      expect(formatChapterDrawerLabel('章节??', 1), '第 2 章');
 
       // 不可还原：U+FFFD 替换符
       expect(sanitizeChapterName('章节\uFFFD1'), isNull);
       expect(formatChapterDrawerLabel('章节\uFFFD1', 2), '第 3 章');
 
-      // 真实章节名保留（显示「N · 名字」）
+      // 真实章节名保留（含半角问号正常句子，显示「N · 名字」）
+      expect(formatChapterDrawerLabel('你是谁?你在哪?', 0), '1 · 你是谁?你在哪?');
+      expect(formatChapterDrawerLabel('What?', 0), '1 · What?');
       expect(
         formatChapterDrawerLabel('Opening Titles', 0),
         '1 · Opening Titles',
@@ -3208,6 +3240,216 @@ void main() {
       await tester.pump(const Duration(milliseconds: 150)); // 650ms: 触发淡出
       await tester.pump(const Duration(milliseconds: 300)); // 淡出完成
       expect(find.byKey(const Key('phone_player_brightness_bar')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('W4.6-R2 Android 音量通道持续缺失时读写不递归且各只发一次请求', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      const channel = MethodChannel('embyview/phone_player_hardware');
+      final calls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        throw MissingPluginException('no handler for ${call.method}');
+      });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+
+      const bridge = DefaultPhonePlayerPlatformBridge();
+
+      final state = await bridge.getVolumeState();
+      expect(state.max, 15);
+      expect(calls, ['getVolumeState']);
+
+      calls.clear();
+      final vol = await bridge.getVolume();
+      expect(vol, inInclusiveRange(0.0, 1.0));
+      expect(calls, ['getVolumeState']);
+
+      calls.clear();
+      await bridge.setVolumeIndex(10, min: 0, max: 15);
+      expect(calls, ['setVolumeIndex']);
+
+      calls.clear();
+      await bridge.setVolume(0.6);
+      expect(calls, ['getVolumeState', 'setVolumeIndex']);
+    });
+
+    testWidgets('W4.6-R2 设置页打开时退后台再回前台不重新接管音量键', (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (_) async => null);
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      final prefs = FakePreferences();
+      await prefs.update(
+        prefs.current.copyWith(
+          mobileNetworkPlaybackPolicy: MobileNetworkPlaybackPolicy.original,
+        ),
+      );
+      final platform = _FakePlatformBridge();
+      final session = _FakePlaybackSession(_playingSnapshot());
+      final services = EmbyViewServices(
+        preferences: prefs,
+        accounts: FakeAccounts(),
+        sessionId: 's1',
+      );
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(size: Size(844, 390)),
+            child: Navigator(
+              onGenerateRoute: (_) => PageRouteBuilder<void>(
+                pageBuilder: (_, _, _) => PhonePlayerPage(
+                  session: session,
+                  services: services,
+                  platformBridge: platform,
+                  platformCoordinator: PhonePlayerPlatformCoordinator(),
+                  networkMonitor: _CellularNetwork(),
+                  cellPillDuration: const Duration(seconds: 30),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // 从播放器点「去设置」打开移动网络设置子页
+      await tester.tap(find.byKey(const Key('phone_cell_pill_change')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(session.pauseCalls, 1, reason: 'pauseCalls=${session.pauseCalls}, calls=${platform.interceptVolumeKeyCalls}');
+      expect(platform.interceptVolumeKeyCalls, contains(false));
+      expect(find.text('只在 Wi-Fi 播放'), findsOneWidget);
+      expect(platform.interceptVolumeKeyCalls.last, isFalse);
+
+      // 退后台再回前台 -> 设置页仍在最前面，不应重新开启音量键拦截
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(platform.interceptVolumeKeyCalls.last, isFalse);
+
+      // 返回播放页后，退后台再回前台应正常恢复音量键拦截
+      Navigator.of(tester.element(find.text('只在 Wi-Fi 播放'))).pop();
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(platform.interceptVolumeKeyCalls.last, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('W4.6-R2 系统手势区超过固定留白（上下 64/112）时不触发亮度或音量', (tester) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final platform = _FakePlatformBridge();
+      final session = _FakePlaybackSession(_playingSnapshot());
+      final services = EmbyViewServices(
+        preferences: FakePreferences(),
+        accounts: FakeAccounts(),
+      );
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(844, 390),
+            systemGestureInsets: EdgeInsets.only(top: 64, bottom: 112),
+          ),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: PhonePlayerPage(
+              session: session,
+              services: services,
+              platformBridge: platform,
+              platformCoordinator: PhonePlayerPlatformCoordinator(),
+              initialControlsVisible: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 左侧 y=55（在上方 64dp 系统手势区内）下拉 70 -> 不触发亮度
+      final topGesture = await tester.startGesture(const Offset(200, 55));
+      await topGesture.moveBy(const Offset(0, 70));
+      await topGesture.up();
+      await tester.pump();
+      expect(platform.brightnessChanges, isEmpty);
+
+      // 右侧 y=288（在下方 112dp 系统手势区内，390-112=278）上拉 70 -> 不触发音量
+      final bottomGesture = await tester.startGesture(const Offset(660, 288));
+      await bottomGesture.moveBy(const Offset(0, -70));
+      await bottomGesture.up();
+      await tester.pump();
+      expect(platform.volumeChanges, isEmpty);
+
+      // 安全区内 y=195 上拉 70 -> 正常触发音量
+      final midGesture = await tester.startGesture(const Offset(660, 195));
+      await midGesture.moveBy(const Offset(0, -70));
+      await midGesture.up();
+      await tester.pump();
+      expect(platform.volumeChanges, isNotEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('W4.6-R2 起手拖动音量直接使用按下时刚读到的最新音量作为起点', (tester) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final platform = _FakePlatformBridge();
+      final session = _FakePlaybackSession(_playingSnapshot());
+      final services = EmbyViewServices(
+        preferences: FakePreferences(),
+        accounts: FakeAccounts(),
+      );
+
+      await tester.pumpWidget(
+        wrapLandscape(
+          PhonePlayerPage(
+            session: session,
+            services: services,
+            platformBridge: platform,
+            platformCoordinator: PhonePlayerPlatformCoordinator(),
+            initialControlsVisible: false,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 模拟外部把系统音量调到 0（未触发页面 rebuild）
+      platform.volume = 0.0;
+
+      // 按下屏幕触发重新读取音量，等待 40ms 后上滑 30dp
+      final finger = await tester.startGesture(const Offset(660, 200));
+      await tester.pump(const Duration(milliseconds: 40));
+      await finger.moveBy(const Offset(0, -30));
+      await finger.up();
+      await tester.pump();
+
+      // 起点为 0.0，上滑 30 / (390 * 0.65) ≈ 0.118 -> 吸附到 2/15 ≈ 0.1333（而非旧 0.5 起的 ~0.6）
+      expect(platform.volumeChanges, isNotEmpty);
+      expect(platform.volumeChanges.last, closeTo(2 / 15, 0.01));
 
       await tester.pumpWidget(const SizedBox.shrink());
       await session.close();
