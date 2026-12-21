@@ -41,29 +41,23 @@ class EvPlayerToast extends StatelessWidget {
           width: 1,
         ),
       ),
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          const Positioned(left: 16, right: 16, top: 0, height: 1, child: ColoredBox(color: Color(0x24FFFFFF))),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: scale.rem(1.0), vertical: scale.rem(0.5625)),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  EvIcon(icon!, size: scale.rem(1.0625), color: resolvedIconColor, forcePaper: false),
-                  SizedBox(width: scale.rem(0.5)),
-                ],
-                Flexible(
-                  child: Text(
-                    message, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
-                    style: theme.bodyStyle(scale.font(0.875), fontWeight: FontWeight.w500, color: fgColor),
-                  ),
-                ),
-              ],
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: scale.rem(1.0), vertical: scale.rem(0.5625)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              EvIcon(icon!, size: scale.rem(1.0625), color: resolvedIconColor, forcePaper: false),
+              SizedBox(width: scale.rem(0.5)),
+            ],
+            Flexible(
+              child: Text(
+                message, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                style: theme.bodyStyle(scale.font(0.875), fontWeight: FontWeight.w500, color: fgColor),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
     final surface = DecoratedBox(

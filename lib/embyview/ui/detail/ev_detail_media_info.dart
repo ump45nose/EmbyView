@@ -281,14 +281,7 @@ class _EvDetailMediaInfoSectionState extends State<EvDetailMediaInfoSection>
         boxShadow: t.isPaper ? t.cardShadow : null,
       ),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          if (!t.isPaper && t.glassEdge.a > 0)
-            Positioned(
-              left: 1, right: 1, top: 0, height: 1,
-              child: IgnorePointer(child: ColoredBox(color: t.glassEdge)),
-            ),
-          Padding(
+      child: Padding(
             padding: EdgeInsets.symmetric(horizontal: s.rem(1.0), vertical: s.rem(0.75)),
             child: Wrap(
               spacing: s.rem(0.75),
@@ -348,8 +341,6 @@ class _EvDetailMediaInfoSectionState extends State<EvDetailMediaInfoSection>
               ],
             ),
           ),
-        ],
-      ),
     );
   }
 
@@ -501,14 +492,7 @@ class _EvDetailMediaInfoSectionState extends State<EvDetailMediaInfoSection>
         boxShadow: t.isPaper ? t.cardShadow : null,
       ),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          if (!t.isPaper && t.glassEdge.a > 0)
-            Positioned(
-              left: 1, right: 1, top: 0, height: 1,
-              child: IgnorePointer(child: ColoredBox(color: t.glassEdge)),
-            ),
-          Padding(
+      child: Padding(
             padding: EdgeInsets.symmetric(horizontal: s.rem(1.125), vertical: s.rem(0.375)),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -537,8 +521,6 @@ class _EvDetailMediaInfoSectionState extends State<EvDetailMediaInfoSection>
               ],
             ),
           ),
-        ],
-      ),
     );
   }
 }
@@ -683,14 +665,7 @@ class _EvMediaTrackCardState extends State<_EvMediaTrackCard> {
             boxShadow: shadows,
           ),
           clipBehavior: Clip.antiAlias,
-          child: Stack(
-            children: [
-              if (!isPaper && t.glassEdge.a > 0)
-                Positioned(
-                  left: 1, right: 1, top: 0, height: 1,
-                  child: IgnorePointer(child: ColoredBox(color: t.glassEdge)),
-                ),
-              Padding(
+          child: Padding(
                 padding: EdgeInsets.all(s.rem(1.0)),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -754,8 +729,6 @@ class _EvMediaTrackCardState extends State<_EvMediaTrackCard> {
                   ],
                 ),
               ),
-            ],
-          ),
         ),
       ),
     );

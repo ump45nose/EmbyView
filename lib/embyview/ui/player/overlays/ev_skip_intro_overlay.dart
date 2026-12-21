@@ -112,68 +112,55 @@ class _EvSkipIntroOverlayState extends State<EvSkipIntroOverlay>
           width: 1,
         ),
       ),
-      child: Stack(
-        fit: StackFit.passthrough,
-        alignment: Alignment.center,
-        children: [
-          if (pal.glassEdgeTop.a > 0)
-            Positioned(
-              left: 14,
-              right: 14,
-              top: 0,
-              height: 1,
-              child: IgnorePointer(
-                      child: ColoredBox(color: pal.glassEdgeTop),
-                    ),
-                  ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    EvIcon(
-                      EvIcons.next,
-                      size: scale.rem(1.125),
-                      color: pal.ink,
-                      forcePaper: false,
-                    ),
-                    SizedBox(width: scale.rem(0.5)),
-                    Text(
-                      '跳过片头',
-                      maxLines: 1,
-                      softWrap: false,
-                      style: theme.bodyStyle(
-                        scale.font(0.9375),
-                        fontWeight: FontWeight.w600,
-                        color: pal.ink,
-                      ),
-                    ),
-                    SizedBox(width: scale.rem(0.625)),
-                    Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: scale.rem(0.45),
-                        vertical: scale.rem(0.15),
-                      ),
-                      decoration: BoxDecoration(
-                        color: pal.fill,
-                        borderRadius: BorderRadius.circular(scale.rem(0.375)),
-                        border: Border.all(
-                          color: pal.ink.withValues(alpha: 0.28),
-                          width: 1,
-                        ),
-                      ),
-                      child: Text(
-                        '⏎',
-                        style: theme.bodyStyle(
-                          scale.font(0.75),
-                          fontWeight: FontWeight.w600,
-                          color: pal.ink2,
-                          height: 1.0,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+      child: Center(
+        widthFactor: 1,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            EvIcon(
+              EvIcons.next,
+              size: scale.rem(1.125),
+              color: pal.ink,
+              forcePaper: false,
             ),
+            SizedBox(width: scale.rem(0.5)),
+            Text(
+              '跳过片头',
+              maxLines: 1,
+              softWrap: false,
+              style: theme.bodyStyle(
+                scale.font(0.9375),
+                fontWeight: FontWeight.w600,
+                color: pal.ink,
+              ),
+            ),
+            SizedBox(width: scale.rem(0.625)),
+            Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: scale.rem(0.45),
+                vertical: scale.rem(0.15),
+              ),
+              decoration: BoxDecoration(
+                color: pal.fill,
+                borderRadius: BorderRadius.circular(scale.rem(0.375)),
+                border: Border.all(
+                  color: pal.ink.withValues(alpha: 0.28),
+                  width: 1,
+                ),
+              ),
+              child: Text(
+                '⏎',
+                style: theme.bodyStyle(
+                  scale.font(0.75),
+                  fontWeight: FontWeight.w600,
+                  color: pal.ink2,
+                  height: 1.0,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
     final pill = DecoratedBox(
       decoration: BoxDecoration(

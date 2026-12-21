@@ -9,7 +9,7 @@ import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Top-right technical playback statistics popover anchored below the player
 /// tech pill. Expands with a spring scale + fade motion and supports both
-/// Cinema (frosted dark glass + 1px top highlight) and Paper (`#FAF9F5` + fine
+/// Cinema (frosted dark glass + 1px border) and Paper (`#FAF9F5` + fine
 /// `#E8E6DC` border) themes.
 class EvPlaybackStatsPopover extends StatefulWidget {
   const EvPlaybackStatsPopover({
@@ -223,110 +223,97 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
 
     final sections = _buildSections(t, s, ink, sub);
 
-    final inner = Stack(
-      children: [
-        const Positioned(
-          left: 1,
-          right: 1,
-          top: 0,
-          height: 1,
-          child: IgnorePointer(
-            child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.18)),
-          ),
-        ),
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxH),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  s.rem(1.0),
-                  s.rem(0.875),
-                  s.rem(0.75),
-                  s.rem(0.75),
+    final inner = ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxH),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              s.rem(1.0),
+              s.rem(0.875),
+              s.rem(0.75),
+              s.rem(0.75),
+            ),
+            child: Row(
+              children: [
+                EvIcon(
+                  EvIcons.info,
+                  size: s.rem(1.0),
+                  color: ink,
                 ),
-                child: Row(
-                  children: [
-                    EvIcon(
-                      EvIcons.info,
-                      size: s.rem(1.0),
+                SizedBox(width: s.rem(0.45)),
+                Expanded(
+                  child: Text(
+                    '播放统计信息',
+                    style: t.bodyStyle(
+                      s.font(0.9375),
+                      fontWeight: FontWeight.w700,
                       color: ink,
                     ),
-                    SizedBox(width: s.rem(0.45)),
-                    Expanded(
-                      child: Text(
-                        '播放统计信息',
-                        style: t.bodyStyle(
-                          s.font(0.9375),
-                          fontWeight: FontWeight.w700,
-                          color: ink,
-                        ),
-                      ),
-                    ),
-                    EvInteractive(
-                      key: const Key('ev_stats_popover_close'),
-                      label: '关闭播放统计信息',
-                      tooltip: '关闭',
-                      onTap: widget.onClose,
-                      builder: (_, hovered, focused) => Container(
-                        width: s.rem(1.875),
-                        height: s.rem(1.875),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: hovered
-                              ? const Color.fromRGBO(255, 255, 255, 0.12)
-                              : evTransparent,
-                          border: focused
-                              ? Border.all(color: t.focusColor, width: 1.5)
-                              : null,
-                        ),
-                        child: EvIcon(EvIcons.x, size: s.rem(0.875), color: sub),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(height: 1, color: divider),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    s.rem(1.0),
-                    s.rem(0.75),
-                    s.rem(1.0),
-                    s.rem(0.9375),
                   ),
-                  child: sections.isEmpty
-                      ? Padding(
-                          key: const Key('ev_stats_empty'),
-                          padding: EdgeInsets.symmetric(vertical: s.rem(0.75)),
-                          child: Text(
-                            '暂无详细播放统计信息',
-                            style: t.bodyStyle(s.font(0.875), color: sub),
-                          ),
-                        )
-                      : Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (var i = 0; i < sections.length; i++) ...[
-                              if (i > 0) ...[
-                                SizedBox(height: s.rem(0.6875)),
-                                Container(height: 1, color: divider),
-                                SizedBox(height: s.rem(0.6875)),
-                              ],
-                              sections[i],
-                            ],
-                          ],
-                        ),
                 ),
-              ),
-            ],
+                EvInteractive(
+                  key: const Key('ev_stats_popover_close'),
+                  label: '关闭播放统计信息',
+                  tooltip: '关闭',
+                  onTap: widget.onClose,
+                  builder: (_, hovered, focused) => Container(
+                    width: s.rem(1.875),
+                    height: s.rem(1.875),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: hovered
+                          ? const Color.fromRGBO(255, 255, 255, 0.12)
+                          : evTransparent,
+                      border: focused
+                          ? Border.all(color: t.focusColor, width: 1.5)
+                          : null,
+                    ),
+                    child: EvIcon(EvIcons.x, size: s.rem(0.875), color: sub),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+          Container(height: 1, color: divider),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                s.rem(1.0),
+                s.rem(0.75),
+                s.rem(1.0),
+                s.rem(0.9375),
+              ),
+              child: sections.isEmpty
+                  ? Padding(
+                      key: const Key('ev_stats_empty'),
+                      padding: EdgeInsets.symmetric(vertical: s.rem(0.75)),
+                      child: Text(
+                        '暂无详细播放统计信息',
+                        style: t.bodyStyle(s.font(0.875), color: sub),
+                      ),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < sections.length; i++) ...[
+                          if (i > 0) ...[
+                            SizedBox(height: s.rem(0.6875)),
+                            Container(height: 1, color: divider),
+                            SizedBox(height: s.rem(0.6875)),
+                          ],
+                          sections[i],
+                        ],
+                      ],
+                    ),
+            ),
+          ),
+        ],
+      ),
     );
 
     final box = Container(

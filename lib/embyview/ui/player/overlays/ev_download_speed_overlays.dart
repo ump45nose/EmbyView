@@ -134,29 +134,16 @@ class _EvCollapsedDownloadSpeedPillState
         borderRadius: pillRadius,
         border: Border.all(color: pal.glassBorder, width: 1),
       ),
-      child: Stack(
-        fit: StackFit.passthrough,
-        alignment: Alignment.center,
-        children: [
-          if (pal.glassEdgeTop.a > 0)
-            const Positioned(
-              left: 10,
-              right: 10,
-              top: 0,
-              height: 1,
-              child: IgnorePointer(
-                child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14)),
-              ),
-            ),
-          EvDownloadSpeedReadout(
-            bytesPerSec: speedBytes,
-            phase: widget.phase,
-            label: label,
-            iconSize: s.rem(0.9),
-            fontSize: s.font(0.8125),
-            spacing: s.rem(0.28),
-          ),
-        ],
+      child: Center(
+        widthFactor: 1,
+        child: EvDownloadSpeedReadout(
+          bytesPerSec: speedBytes,
+          phase: widget.phase,
+          label: label,
+          iconSize: s.rem(0.9),
+          fontSize: s.font(0.8125),
+          spacing: s.rem(0.28),
+        ),
       ),
     );
     final pill = DecoratedBox(
@@ -321,58 +308,46 @@ class _EvBufferingPillState extends State<EvBufferingPill>
         borderRadius: cardRadius,
         border: Border.all(color: pal.glassBorder, width: 1),
       ),
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          const Positioned(
-            left: 16,
-            right: 16,
-            top: 0,
-            height: 1,
-            child: ColoredBox(color: Color(0x24FFFFFF)),
-          ),
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: scale.rem(1.25),
-              vertical: scale.rem(0.95),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                SizedBox(
-                        width: scale.rem(1.85),
-                        height: scale.rem(1.85),
-                        child: AnimatedBuilder(
-                          animation: _spinCtrl,
-                          builder: (_, _) => CustomPaint(
-                            painter: _BufferingArcPainter(
-                              progress: _spinCtrl.value,
-                              trackColor: pal.line,
-                              arcColor: pal.accent,
-                            ),
-                          ),
-                        ),
-                      ),
-                      SizedBox(height: scale.rem(0.55)),
-                      Text(
-                        message,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme
-                            .bodyStyle(
-                              scale.font(0.875),
-                              fontWeight: FontWeight.w500,
-                              color: pal.ink,
-                            )
-                            .copyWith(fontFeatures: _kTabular),
-                      ),
-                    ],
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: scale.rem(1.25),
+          vertical: scale.rem(0.95),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: scale.rem(1.85),
+              height: scale.rem(1.85),
+              child: AnimatedBuilder(
+                animation: _spinCtrl,
+                builder: (_, _) => CustomPaint(
+                  painter: _BufferingArcPainter(
+                    progress: _spinCtrl.value,
+                    trackColor: pal.line,
+                    arcColor: pal.accent,
                   ),
                 ),
-              ],
+              ),
             ),
+            SizedBox(height: scale.rem(0.55)),
+            Text(
+              message,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: theme
+                  .bodyStyle(
+                    scale.font(0.875),
+                    fontWeight: FontWeight.w500,
+                    color: pal.ink,
+                  )
+                  .copyWith(fontFeatures: _kTabular),
+            ),
+          ],
+        ),
+      ),
     );
     final surface = DecoratedBox(
       decoration: BoxDecoration(

@@ -225,26 +225,14 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
         borderRadius: radius,
         border: Border.all(color: pal.solidBorder, width: 1),
       ),
-      child: Stack(
-        children: [
-          if (pal.glassEdgeTop.a > 0)
-            Positioned(
-              left: 1,
-              right: 1,
-              top: 0,
-              height: 1,
-              child: IgnorePointer(child: ColoredBox(color: pal.glassEdgeTop)),
-            ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              s.rem(1.25),
-              s.rem(1.0),
-              s.rem(1.25),
-              s.rem(1.1),
-            ),
-            child: _buildBody(t, s, pal, tab),
-          ),
-        ],
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          s.rem(1.25),
+          s.rem(1.0),
+          s.rem(1.25),
+          s.rem(1.1),
+        ),
+        child: _buildBody(t, s, pal, tab),
       ),
     );
 

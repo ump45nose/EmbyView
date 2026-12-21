@@ -590,19 +590,7 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
                       boxShadow: shadows,
                     ),
                     clipBehavior: Clip.antiAlias,
-                    child: Stack(
-                      children: [
-                        if (t.glassEdge.a > 0)
-                          Positioned(
-                            left: 1,
-                            right: 1,
-                            top: 0,
-                            height: 1,
-                            child: IgnorePointer(
-                              child: ColoredBox(color: t.glassEdge),
-                            ),
-                          ),
-                        SingleChildScrollView(
+                    child: SingleChildScrollView(
                           padding: isPad
                               ? EdgeInsets.fromLTRB(
                                   s.rem(s.isBig ? 1.5 : 2.0),
@@ -652,8 +640,6 @@ class _EvShortcutsOverlayState extends State<EvShortcutsOverlay>
                             ],
                           ),
                         ),
-                      ],
-                    ),
                   ),
                 ),
               ),

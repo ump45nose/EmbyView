@@ -519,4 +519,93 @@ void main() {
       expect(latest, isFalse);
     });
   });
+
+  group('Glass top-edge highlight removal (desk & big)', () {
+    for (final tier in [
+      (name: 'desk', size: const Size(1440, 900), sizeClass: EvSizeClass.desk),
+      (name: 'big', size: const Size(1920, 1080), sizeClass: EvSizeClass.big),
+    ]) {
+      testWidgets(
+        '${tier.name}: EvGlass and round/pill EvButton emit no 1px top white highlight layer in cinema blur mode',
+        (tester) async {
+          tester.view.physicalSize = tier.size;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+
+          final prefs = _FakePrefs(
+            const LocalPreferences(theme: ThemeMode.cinema, glassBlur: true),
+          );
+          addTearDown(prefs.close);
+
+          const glassKey = Key('test_ev_glass');
+          const roundBtnKey = Key('test_ev_round_glass_btn');
+          const pillBtnKey = Key('test_ev_pill_glass_btn');
+
+          await tester.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              home: EvThemeScope(
+                preferences: prefs,
+                sizeClass: tier.sizeClass,
+                child: Scaffold(
+                  body: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const EvGlass(
+                          key: glassKey,
+                          child: SizedBox(width: 160, height: 80),
+                        ),
+                        const SizedBox(height: 16),
+                        EvButton.ghost(
+                          key: roundBtnKey,
+                          round: true,
+                          icon: EvIcons.x,
+                          onPressed: () {},
+                        ),
+                        const SizedBox(height: 16),
+                        EvButton.ghost(
+                          key: pillBtnKey,
+                          icon: EvIcons.search,
+                          label: '搜索',
+                          onPressed: () {},
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          for (final key in [glassKey, roundBtnKey, pillBtnKey]) {
+            final root = find.byKey(key);
+            expect(root, findsOneWidget);
+            expect(
+              find.descendant(of: root, matching: find.byType(BackdropFilter)),
+              findsOneWidget,
+            );
+
+            final topEdgePositioned = tester
+                .widgetList<Positioned>(
+                  find.descendant(of: root, matching: find.byType(Positioned)),
+                )
+                .where((p) => p.top == 0 && p.height == 1);
+            expect(topEdgePositioned, isEmpty);
+
+            final translucentWhiteBoxes = tester
+                .widgetList<ColoredBox>(
+                  find.descendant(of: root, matching: find.byType(ColoredBox)),
+                )
+                .where((box) {
+                  final c = box.color;
+                  return c.r > 0.9 && c.g > 0.9 && c.b > 0.9 && c.a > 0 && c.a < 1;
+                });
+            expect(translucentWhiteBoxes, isEmpty);
+          }
+        },
+      );
+    }
+  });
 }

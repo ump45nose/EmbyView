@@ -105,15 +105,7 @@ class EvGlass extends StatelessWidget {
         borderRadius: radius,
         border: Border.all(color: borderColor ?? theme.glassBorder, width: 1),
       ),
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          if (theme.glassEdge.a > 0 && !effectiveSolid)
-            Positioned(left: 1, right: 1, top: 0, height: 1,
-              child: IgnorePointer(child: ColoredBox(color: theme.glassEdge))),
-          if (padding != null) Padding(padding: padding!, child: child) else child,
-        ],
-      ),
+      child: padding != null ? Padding(padding: padding!, child: child) : child,
     );
     if (sigma > 0) {
       content = BackdropFilter(
@@ -308,28 +300,7 @@ class _EvButtonState extends State<EvButton> {
         border: borderColor != null ? Border.all(color: borderColor, width: 1) : null,
         boxShadow: useCinemaGlass ? null : shadows,
       ),
-      child: useCinemaGlass && theme.glassBlur && theme.glassEdge.a > 0
-          ? Stack(
-              fit: StackFit.passthrough,
-              children: [
-                Positioned(
-                  left: 1,
-                  right: 1,
-                  top: 0,
-                  height: 1,
-                  child: IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: highlighted ? 0.0 : 1.0,
-                      duration: fastDuration,
-                      curve: EvCurves.soft,
-                      child: ColoredBox(color: theme.glassEdge),
-                    ),
-                  ),
-                ),
-                body,
-              ],
-            )
-          : body,
+      child: body,
     );
     if (useCinemaGlass) {
       final sigma = theme.blurSigma;
