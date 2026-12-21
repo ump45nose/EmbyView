@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
@@ -93,6 +94,29 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     private var methodChannel: MethodChannel? = null
     private var phoneSplashChannel: MethodChannel? = null
     private var phoneSystemSplashExited = false
+    private val phoneSplashPrefs by lazy { getSharedPreferences("ev_phone_splash", Context.MODE_PRIVATE) }
+
+    private fun savedPhoneSplashThemeMode(): String? =
+        phoneSplashPrefs.getString("theme_mode", null)
+
+    private fun isPaperSplashMode(mode: String?): Boolean = when (mode) {
+        "paper" -> true
+        "automatic" ->
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) !=
+                Configuration.UI_MODE_NIGHT_YES
+        else -> false
+    }
+
+    private fun applyPhoneWindowBackground(mode: String?) {
+        if (!isPhoneDevice) return
+        val bgColor = if (isPaperSplashMode(mode)) {
+            getColor(R.color.ev_paper_splash_background)
+        } else {
+            getColor(R.color.ic_launcher_background)
+        }
+        window.setBackgroundDrawable(ColorDrawable(bgColor))
+        window.decorView.setBackgroundColor(bgColor)
+    }
     private var discoveryMulticastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private var castChannel: MethodChannel? = null
     private var castEventsChannel: EventChannel? = null
@@ -348,6 +372,9 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         }
         discardHeadlessEngine()
         super.onCreate(savedInstanceState)
+        if (isPhoneDevice) {
+            applyPhoneWindowBackground(savedPhoneSplashThemeMode())
+        }
         // Android 12+ default splash exit fades the system icon out to black
         // before Flutter's first frame takes over. On phone, remove the system
         // splash view immediately so Flutter's matching circular icon morphs
@@ -485,8 +512,10 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
                         "supportsThemedSplash" ->
                             result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                         "setSplashTheme" -> {
+                            val mode = call.arguments as? String
+                            phoneSplashPrefs.edit().putString("theme_mode", mode).apply()
+                            applyPhoneWindowBackground(mode)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                val mode = call.arguments as? String
                                 val themeRes = when (mode) {
                                     "paper" -> R.style.LaunchThemePaper
                                     "automatic" -> R.style.LaunchThemeAuto
