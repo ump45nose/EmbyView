@@ -3049,8 +3049,13 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     // An open lookup reveals its own sentence, or its words could not be tapped.
     final mask = _subtitleMask;
     final masked = mask != LearningMaskMode.bilingual;
-    final showForeignLine = !masked ||
-        (useLearningCue && (mask == LearningMaskMode.foreignOnly || lookupOpen));
+    final showForeignLine = switch (mask) {
+      LearningMaskMode.bilingual => true,
+      // A track that yields no learning cues at all (Chinese only, or mislabeled
+      // as Chinese) has no foreign line to single out, so it stays visible.
+      LearningMaskMode.foreignOnly => useLearningCue || !learningState.hasCues,
+      LearningMaskMode.blind => useLearningCue && lookupOpen,
+    };
     final subtitlePrimary = !showForeignLine
         ? null
         : (useLearningCue

@@ -109,6 +109,8 @@ void main() {
     required bool hasText,
     required bool dual,
     bool enabled = true,
+    String language = 'eng',
+    String? liveText,
   }) async {
     await tester.binding.setSurfaceSize(const Size(844, 390));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -126,13 +128,21 @@ void main() {
         firstFrameLatency: const Duration(milliseconds: 100),
         position: const Duration(seconds: 12),
         duration: const Duration(minutes: 20),
+        liveNativeSubtitle: liveText == null
+            ? null
+            : LiveNativeSubtitleCue(
+                id: 'live',
+                start: const Duration(seconds: 10),
+                end: const Duration(seconds: 15),
+                primaryText: liveText,
+              ),
         selectedSubtitleId: 'main',
         secondarySubtitleId: dual ? 'zh' : null,
         subtitleTracks: [
           PlaybackTrack(
             id: 'main',
             name: 'English',
-            language: 'eng',
+            language: language,
             format: format,
             source: PlaybackTrackSource.embedded,
           ),
@@ -257,6 +267,40 @@ void main() {
         isEmpty,
       );
       expect(await after(h.learning.togglePeeking), ['native']);
+      expect(await after(h.learning.togglePeeking), isEmpty);
+    });
+  }
+
+  for (final (name, text, seen) in [
+    ('只有中文', _chinese, 'chinese'),
+    ('外语误标成中文', _foreign, 'foreign'),
+  ]) {
+    testWidgets('$name的实时文本字幕：仅外语不能空屏，盲听照样隐藏', (tester) async {
+      final h = await pump(
+        tester,
+        format: 'subrip',
+        hasText: false,
+        dual: false,
+        language: 'chi',
+        liveText: text,
+      );
+      Future<List<Object?>> after(VoidCallback act) async {
+        act();
+        await tester.pump();
+        return h.seen();
+      }
+
+      expect(h.learning.state.hasCues, isFalse);
+      expect(h.seen(), [seen]);
+      expect(
+        await after(() => h.learning.setMaskMode(LearningMaskMode.foreignOnly)),
+        [seen],
+      );
+      expect(
+        await after(() => h.learning.setMaskMode(LearningMaskMode.blind)),
+        isEmpty,
+      );
+      expect(await after(h.learning.togglePeeking), [seen]);
       expect(await after(h.learning.togglePeeking), isEmpty);
     });
   }
