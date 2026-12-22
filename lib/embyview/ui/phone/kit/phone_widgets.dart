@@ -682,23 +682,6 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
     final topInset = MediaQuery.paddingOf(context).top;
     final barTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
     final totalHeight = height ?? (barTop + 52.0 + 18.0);
-    final topAlpha = theme.glassBlur ? (theme.isPaper ? 0.96 : 0.92) : 1.0;
-    final midAlpha = theme.glassBlur ? (theme.isPaper ? 0.92 : 0.86) : 1.0;
-
-    final shield = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const [0.0, 0.78, 1.0],
-          colors: [
-            theme.bg.withValues(alpha: topAlpha),
-            theme.bg.withValues(alpha: midAlpha),
-            theme.bg.withValues(alpha: 0.0),
-          ],
-        ),
-      ),
-    );
     return Positioned(
       key: const Key('ev_phone_topbar_shield'),
       left: 0,
@@ -708,13 +691,17 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
       child: IgnorePointer(
         child: Opacity(
           opacity: opacity,
-          child: ClipRect(
-            child: theme.glassBlur
-                ? BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: shield,
-                  )
-                : shield,
+          // Solid colour fading to nothing. A backdrop blur here would stop dead
+          // at the clip line and cut a hard edge across the content below.
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0.0, 0.70, 1.0],
+                colors: [theme.bg, theme.bg, theme.bg.withValues(alpha: 0.0)],
+              ),
+            ),
           ),
         ),
       ),
