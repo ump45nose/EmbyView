@@ -523,7 +523,9 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     )) {
       return true;
     }
-    if (!mounted || widget.onBackHold == null) return false;
+    if (!mounted || (widget.onBackHold == null && widget.onBack == null)) {
+      return false;
+    }
     final isBackRaw = EvKeyMapper.isBackKey(
       event.logicalKey,
       isEditingText: false,
@@ -554,8 +556,15 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     if (EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
       final primary = FocusManager.instance.primaryFocus;
       if (primary == null || _backKeyHost.ancestors.contains(primary)) {
-        return _handleBackKeyEvent(event, source: 'hardware') ==
-            KeyEventResult.handled;
+        if (widget.onBackHold != null) {
+          return _handleBackKeyEvent(event, source: 'hardware') ==
+              KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent) {
+          if (_fences.dismissTop()) return true;
+          widget.onBack?.call();
+          return true;
+        }
       }
     } else if (isBackRaw && editing) {
       _backTracker.traceKeyEvent(

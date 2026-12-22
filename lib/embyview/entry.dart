@@ -354,6 +354,17 @@ void _closeActivePlayer(BuildContext context) {
   }
 }
 
+/// Returns true when [services] holds an active signed-in session that can
+/// safely return to [embyViewHomePath] without re-authenticating.
+bool _hasActiveLoginSession(EmbyViewServices? services) {
+  if (services == null) return false;
+  if (services.signedIn) return true;
+  final snap = services.accounts.snapshot;
+  return snap.phase == AccountPhase.signedIn &&
+      snap.current != null &&
+      (snap.sessionId?.isNotEmpty ?? false);
+}
+
 /// Hosts standalone [PhoneLoginView] and wires Android phone system back via [EvMenuChannel].
 class EmbyViewPhoneLoginHost extends StatefulWidget {
   const EmbyViewPhoneLoginHost({
@@ -386,9 +397,21 @@ class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
     _menuToken = EvMenuChannel.instance.registerHandler(_handleMenuAction);
   }
 
+  bool _handleLoginBack() {
+    if (_loginKey.currentState?.handleBack() ?? false) return true;
+    if (_hasActiveLoginSession(widget.services)) {
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        router.go(embyViewHomePath);
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool _handleMenuAction(String action, EvMenuActionSource _) {
     if (action != EvMenuAction.back) return false;
-    return _loginKey.currentState?.handleBack() ?? false;
+    return _handleLoginBack();
   }
 
   @override
@@ -407,7 +430,7 @@ class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
     child: PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _loginKey.currentState?.handleBack();
+        if (!didPop) _handleLoginBack();
       },
       child: PhoneLoginView(
         key: _loginKey,
@@ -3530,7 +3553,7 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
         );
         return true;
       case EvMenuAction.back:
-        return _loginKey.currentState?.handleBack() ?? false;
+        return _handleLoginBack();
       default:
         return false;
     }
@@ -3571,11 +3594,20 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
     GoRouter.maybeOf(context)?.go(embyViewHomePath);
   }
 
-  void _handleLoginBack() {
-    if (_loginKey.currentState?.handleBack() ?? false) return;
+  bool _handleLoginBack() {
+    if (_loginKey.currentState?.handleBack() ?? false) return true;
+    if (_hasActiveLoginSession(installedEmbyViewEntry?.services)) {
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        router.go(embyViewHomePath);
+        return true;
+      }
+    }
     if (isEmbyViewAndroidTv) {
       unawaited(SystemNavigator.pop());
+      return true;
     }
+    return false;
   }
 
   @override
