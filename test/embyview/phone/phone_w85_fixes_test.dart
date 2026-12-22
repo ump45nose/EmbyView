@@ -95,7 +95,7 @@ void main() {
       expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
     });
 
-    testWidgets('home and detail with top backdrop keep light icons in paper', (
+    testWidgets('home and detail with top backdrop use dark icons in paper and light icons in cinema', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -116,7 +116,7 @@ void main() {
           ),
         ),
       );
-      expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
+      expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
       await tester.pumpWidget(
         _wrap(
@@ -129,6 +129,26 @@ void main() {
                 kind: MediaKind.movie,
               ),
               backdrop: _fakeBackdrop,
+            ),
+          ),
+        ),
+      );
+      expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
+
+      await tester.pumpWidget(
+        _wrap(
+          themeMode: ThemeMode.cinema,
+          child: PhoneHomePage(
+            state: PhoneHomeState(
+              hero: PhoneHomeHero(
+                card: const MediaCard(
+                  id: '1',
+                  title: 'Test Movie',
+                  kind: MediaKind.movie,
+                ),
+                metaItems: const ['2024'],
+                backdrop: _fakeBackdrop,
+              ),
             ),
           ),
         ),
@@ -202,7 +222,7 @@ void main() {
     });
 
     testWidgets(
-      'paper detail and collection switch status bar icons from light to dark after scrolling past backdrop',
+      'paper detail and collection keep dark status bar icons over top brightening layer and after scrolling',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1.0;
@@ -245,7 +265,7 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 900));
-        expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
+        expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
         final detailScroll = tester.state<ScrollableState>(
           find
@@ -261,7 +281,7 @@ void main() {
 
         detailScroll.position.jumpTo(0);
         await tester.pump(const Duration(milliseconds: 900));
-        expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
+        expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
         final entries = [
           for (var i = 1; i <= 12; i++)
@@ -290,7 +310,7 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 900));
-        expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
+        expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
         final collScroll = tester.state<ScrollableState>(
           find.descendant(
@@ -304,7 +324,7 @@ void main() {
 
         collScroll.position.jumpTo(0);
         await tester.pump(const Duration(milliseconds: 900));
-        expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.light);
+        expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
       },
     );
   });

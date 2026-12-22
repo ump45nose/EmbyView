@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
-import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -13,7 +12,9 @@ import 'phone_settings_subpages.dart';
 
 /// Top-level sections pushed from the phone settings ("我的") list.
 enum PhoneSettingsSection {
+  account,
   look,
+  zones,
   playback,
   downloads,
   subtitles,
@@ -112,6 +113,7 @@ class PhoneSettingsPage extends StatefulWidget {
 
 class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
   final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
+  bool _confirmLogout = false;
 
   @override
   void dispose() {
@@ -216,14 +218,28 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                   PhoneListCard(
                     children: [
                       PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_sec_account'),
+                        icon: EvIcons.users,
+                        label: '用户与服务器',
+                        onTap: () =>
+                            onOpenSection?.call(PhoneSettingsSection.account),
+                      ),
+                      PhoneSettingsRow(
                         key: const Key('ev_phone_settings_sec_look'),
                         icon: EvIcons.palette,
                         label: '外观',
                         onTap: () => onOpenSection?.call(PhoneSettingsSection.look),
                       ),
                       PhoneSettingsRow(
+                        key: const Key('ev_phone_settings_sec_zones'),
+                        icon: EvIcons.zones,
+                        label: '分区',
+                        onTap: () =>
+                            onOpenSection?.call(PhoneSettingsSection.zones),
+                      ),
+                      PhoneSettingsRow(
                         key: const Key('ev_phone_settings_sec_playback'),
-                        icon: phoneLinearPlayIcon,
+                        icon: EvIcons.play,
                         label: '播放',
                         onTap: () =>
                             onOpenSection?.call(PhoneSettingsSection.playback),
@@ -259,7 +275,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                     ],
                   ),
                   const SizedBox(height: 20),
-                  // Bottom separate group: 退出登录
+                  // Bottom separate group: centered 退出登录 without icon
                   PhoneListCard(
                     children: [
                       PhonePressScale(
@@ -268,7 +284,9 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                         child: GestureDetector(
                           key: const Key('ev_phone_settings_logout'),
                           behavior: HitTestBehavior.opaque,
-                          onTap: onLogout,
+                          onTap: onLogout == null
+                              ? null
+                              : () => setState(() => _confirmLogout = true),
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(minHeight: 56),
                             child: Padding(
@@ -276,27 +294,17 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                                 horizontal: 16,
                                 vertical: 12,
                               ),
-                              child: Row(
-                                children: [
-                                  EvIcon(
-                                    EvIcons.logout,
-                                    size: 22,
+                              child: Center(
+                                child: Text(
+                                  '退出登录',
+                                  textAlign: TextAlign.center,
+                                  style: PhoneText.body(
+                                    theme,
+                                    size: 16,
+                                    weight: FontWeight.w500,
                                     color: PhoneColors.destructive(theme),
-                                    active: false,
                                   ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Text(
-                                      '退出登录',
-                                      style: PhoneText.body(
-                                        theme,
-                                        size: 16,
-                                        weight: FontWeight.w500,
-                                        color: PhoneColors.destructive(theme),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
@@ -333,16 +341,77 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
               top: backTop,
-              child: EvIconButton(
+              child: PhoneBackButton(
                 key: const Key('ev_phone_settings_back'),
-                icon: EvIcons.left,
-                size: PhoneMetrics.iconBtnSize,
-                iconSize: 22,
-                semanticLabel: '返回',
                 onPressed: onBack,
               ),
             ),
             const PhoneBottomFade(height: 60),
+            PhoneBottomSheetHost(
+              onDismiss: () => setState(() => _confirmLogout = false),
+              child: !_confirmLogout
+                  ? null
+                  : Column(
+                      key: const Key('ev_phone_settings_logout_confirm_sheet'),
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '退出登录',
+                          style: PhoneText.body(
+                            theme,
+                            size: 18,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '退出当前账号并返回用户选择，服务器上的数据不受影响。',
+                          style: PhoneText.meta(theme, size: 14, height: 1.45),
+                        ),
+                        const SizedBox(height: 20),
+                        PhonePressScale(
+                          pressedScale: 0.97,
+                          child: GestureDetector(
+                            key: const Key('ev_phone_settings_logout_confirm'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              setState(() => _confirmLogout = false);
+                              onLogout?.call();
+                            },
+                            child: Container(
+                              height: PhoneMetrics.buttonLargeHeight,
+                              decoration: BoxDecoration(
+                                color: PhoneColors.destructive(theme),
+                                borderRadius: BorderRadius.circular(
+                                  PhoneMetrics.buttonLargeHeight / 2,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                '退出登录',
+                                style: PhoneText.body(
+                                  theme,
+                                  size: 16,
+                                  weight: FontWeight.w600,
+                                  color: const Color(0xFFFFFFFF),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        PhoneButton(
+                          key: const Key('ev_phone_settings_logout_cancel'),
+                          label: '取消',
+                          style: PhoneButtonStyle.plain,
+                          height: PhoneMetrics.buttonLargeHeight,
+                          expand: true,
+                          onTap: () => setState(() => _confirmLogout = false),
+                        ),
+                      ],
+                    ),
+            ),
           ],
         ),
       ),
@@ -392,8 +461,8 @@ class PhoneSettingsRow extends StatelessWidget {
                 EvIcon(
                   resolvePhoneIcon(icon, isPaper: theme.isPaper),
                   size: 22,
-                  color: PhoneColors.mutedFg(theme),
-                  active: false,
+                  color: theme.ink,
+                  active: true,
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -430,9 +499,11 @@ class PhoneSettingsRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   EvIcon(
                     EvIcons.right,
-                    size: 18,
-                    color: PhoneColors.faint(theme),
+                    size: 16,
+                    color: theme.ink3,
                     active: false,
+                    forcePaper: false,
+                    strokeScale: 1.25,
                   ),
                 ],
               ],
@@ -1343,12 +1414,8 @@ class _PhoneSectionScaffoldState extends State<_PhoneSectionScaffold> {
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
               top: backTop,
-              child: EvIconButton(
+              child: PhoneBackButton(
                 key: const Key('ev_phone_settings_section_back'),
-                icon: EvIcons.left,
-                size: PhoneMetrics.iconBtnSize,
-                iconSize: 22,
-                semanticLabel: '返回',
                 onPressed: widget.onBack,
               ),
             ),
@@ -1396,13 +1463,7 @@ class PhoneMobileNetSettingsPage extends StatelessWidget {
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
               top: PhoneMetrics.topBarPaddingTop,
-              child: EvIconButton(
-                icon: EvIcons.left,
-                size: PhoneMetrics.iconBtnSize,
-                iconSize: 22,
-                semanticLabel: '返回',
-                onPressed: onBack,
-              ),
+              child: PhoneBackButton(onPressed: onBack),
             ),
             Positioned(
               left: PhoneMetrics.pagePadding,
@@ -1646,13 +1707,7 @@ class PhoneStorageLimitSettingsPage extends StatelessWidget {
                         Positioned(
                           left: PhoneMetrics.topBarPaddingHorizontal,
                           top: PhoneMetrics.topBarPaddingTop,
-                          child: EvIconButton(
-                            icon: EvIcons.left,
-                            size: PhoneMetrics.iconBtnSize,
-                            iconSize: 22,
-                            semanticLabel: '返回',
-                            onPressed: onBack,
-                          ),
+                          child: PhoneBackButton(onPressed: onBack),
                         ),
                         Positioned(
                           left: PhoneMetrics.pagePadding,

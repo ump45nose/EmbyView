@@ -316,7 +316,8 @@ void main() {
       expect(find.text('18.4'), findsOneWidget);
       expect(find.text('/ 40 GB'), findsOneWidget);
       expect(find.text('绝命毒师 · S3:E6'), findsOneWidget);
-      expect(find.text('1.3 / 2.1 GB · 62% · 6.4 MB/s'), findsOneWidget);
+      expect(find.text('1.3 / 2.1 GB'), findsOneWidget);
+      expect(find.text('62%  6.4 MB/s'), findsOneWidget);
       expect(find.text('等 Wi-Fi'), findsOneWidget);
       expect(find.text('空间不足 · 差 1.1 GB'), findsOneWidget);
       expect(find.text('14.2 GB · 中 / 英字幕'), findsOneWidget);

@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../ui/widgets/overlay_sheet.dart' show InlineBackInterceptor;
 import '../../../anki/anki_push_service.dart';
 import '../../../contracts/learning.dart';
+import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
 import '../../../contracts/services.dart';
 import '../../../contracts/subtitles.dart';
@@ -15,6 +16,7 @@ import '../../../logic/settings/settings_logic.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../downloads/phone_downloads_mapping.dart';
 import '../kit/phone_motion.dart';
+import 'phone_account_zones_pages.dart';
 import 'phone_anki_page.dart';
 import 'phone_settings_mapping.dart';
 import 'phone_settings_page.dart';
@@ -44,6 +46,9 @@ class PhoneSettingsView extends StatefulWidget {
     this.onBack,
     this.onOpenVocab,
     this.onSwitchUser,
+    this.onAddAccount,
+    this.onSwitchServer,
+    this.onZonesChanged,
     this.onSignedOut,
     this.onOpenMobileNet,
     this.onOpenStorageLimit,
@@ -60,6 +65,9 @@ class PhoneSettingsView extends StatefulWidget {
   final VoidCallback? onBack;
   final VoidCallback? onOpenVocab;
   final VoidCallback? onSwitchUser;
+  final VoidCallback? onAddAccount;
+  final VoidCallback? onSwitchServer;
+  final ValueChanged<List<ZoneTile>>? onZonesChanged;
   final VoidCallback? onSignedOut;
   final VoidCallback? onOpenMobileNet;
   final VoidCallback? onOpenStorageLimit;
@@ -75,6 +83,8 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
   PhoneSettingsSection? _section;
   PhoneSettingsFocusTarget? _focusTarget;
   _PhoneSettingsLeafSubpage? _leaf;
+  bool _zoneEditorOpen = false;
+  ZonePreference? _editingZone;
   String? _localNotice;
   final _aiKeyDraft = OriginBoundSecretDraft();
   BackButtonDispatcher? _parentBackDispatcher;
@@ -98,10 +108,14 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
     );
   }
 
-  bool get _hasInnerRoute => _leaf != null || _section != null;
+  bool get _hasInnerRoute => _zoneEditorOpen || _leaf != null || _section != null;
 
   bool _handleInlineBack() {
     if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
+    if (_zoneEditorOpen) {
+      _closeZoneEditor();
+      return true;
+    }
     if (_leaf != null) {
       _closeLeaf();
       return true;
@@ -157,7 +171,9 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
     if (!mounted || !_hasInnerRoute) {
       return SynchronousFuture<bool>(false);
     }
-    if (_leaf != null) {
+    if (_zoneEditorOpen) {
+      _closeZoneEditor();
+    } else if (_leaf != null) {
       _closeLeaf();
     } else {
       _closeSection();
@@ -248,6 +264,101 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
       _localNotice = null;
       _leaf = null;
     });
+  }
+
+  void _openZoneEditor(ZonePreference? initial) {
+    _logic.clearNotice();
+    if (_logic.state.facets == null && !_logic.state.loadingFacets) {
+      unawaited(_logic.refreshFacets());
+    }
+    setState(() {
+      _zoneEditorOpen = true;
+      _editingZone = initial;
+    });
+    _backDispatcher?.takePriority();
+  }
+
+  void _closeZoneEditor() {
+    if (!_zoneEditorOpen) return;
+    setState(() {
+      _zoneEditorOpen = false;
+      _editingZone = null;
+    });
+  }
+
+  void _notifyZonesUpdated() {
+    final tiles = _logic.state.zoneTiles;
+    widget.onZonesChanged?.call(tiles);
+  }
+
+  Future<String?> _saveAddress({
+    String? id,
+    required String url,
+    required String label,
+    required String subtitle,
+  }) async {
+    final ok = await _logic.saveAddress(
+      id: id,
+      url: url,
+      label: label,
+      subtitle: subtitle,
+    );
+    if (ok) return null;
+    final err = _logic.state.error ?? '保存地址失败，请重试。';
+    _logic.clearNotice();
+    return err;
+  }
+
+  Future<String?> _saveZone({
+    required String name,
+    required String iconKey,
+    required int colorSlot,
+    required ZoneRule rule,
+  }) async {
+    final ok = await _logic.saveZone(
+      initial: _editingZone,
+      name: name,
+      iconKey: iconKey,
+      colorSlot: colorSlot,
+      rule: rule,
+    );
+    if (ok) {
+      _notifyZonesUpdated();
+      return null;
+    }
+    final err = _logic.state.error ?? '保存分区失败，请重试。';
+    _logic.clearNotice();
+    return err;
+  }
+
+  Future<String?> _deleteEditingZone() async {
+    final target = _editingZone;
+    if (target == null) return null;
+    final ok = await _logic.removeZone(target);
+    if (ok) {
+      _notifyZonesUpdated();
+      return null;
+    }
+    final err = _logic.state.error ?? '删除分区失败，请重试。';
+    _logic.clearNotice();
+    return err;
+  }
+
+  Future<void> _moveZone(int index, int delta) async {
+    final ok = await _logic.moveZone(index, delta);
+    if (ok) _notifyZonesUpdated();
+  }
+
+  Future<void> _resetZones() async {
+    final ok = await _logic.resetZones();
+    if (ok) _notifyZonesUpdated();
+  }
+
+  Future<void> _removeServer() async {
+    final ok = await _logic.removeServer();
+    if (ok && mounted) {
+      widget.onSignedOut?.call();
+    }
   }
 
   Future<void> _logout() async {
@@ -479,6 +590,43 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
               ? widget.onBack
               : _closeSection;
       return switch (section) {
+        PhoneSettingsSection.account => PhoneAccountSettingsPage(
+            snapshot: settings.account,
+            prefs: settings.prefs,
+            addresses: settings.addresses,
+            visibleZoneCount: settings.displayedZones.length,
+            busy: settings.busy,
+            notice: state.notice,
+            error: state.error,
+            onBack: sectionBack,
+            onSaveServerAlias: (alias) =>
+                unawaited(_logic.saveServerAlias(alias)),
+            onSaveAddress: _saveAddress,
+            onMoveAddress: (index, delta) async {
+              await _logic.moveAddress(index, delta);
+            },
+            onActivateAddress: (addressId) async {
+              await _logic.activateAddress(addressId);
+            },
+            onRemoveAddress: (addressId) async {
+              await _logic.removeAddress(addressId);
+            },
+            onRetryConnection: () => unawaited(_logic.retryConnection()),
+            onUpdateAutoSwitch: (v) => unawaited(
+              _logic.update((p) => p.copyWith(autoSwitchServerAddress: v)),
+            ),
+            onSwitchProfile: (id) => unawaited(_logic.switchProfile(id)),
+            onSignOut: _logout,
+            onRemoveAccount: (id) async {
+              await _logic.removeAccount(id);
+            },
+            onAddAccount: widget.onAddAccount ?? widget.onSwitchUser,
+            onUpdateChooseUserOnStartup: (v) => unawaited(
+              _logic.update((p) => p.copyWith(chooseUserOnStartup: v)),
+            ),
+            onSwitchServer: widget.onSwitchServer ?? widget.onSwitchUser,
+            onRemoveServer: _removeServer,
+          ),
         PhoneSettingsSection.look => PhoneAppearanceSettingsPage(
             themeMode: state.themeMode,
             glassBlur: settings.prefs.glassBlur,
@@ -494,6 +642,39 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
             ),
             onSeriesSortChanged: (sort) =>
                 unawaited(_logic.update((p) => p.copyWith(seriesSort: sort))),
+          ),
+        PhoneSettingsSection.zones => PhoneZonesSettingsPage(
+            zones: settings.displayedZones,
+            tilesById: settings.tilesById,
+            facets: settings.facets,
+            busy: settings.busy,
+            notice: state.notice,
+            error: state.error,
+            onBack: sectionBack,
+            onMoveZone: _moveZone,
+            onEditZone: (z) => _openZoneEditor(z),
+            onAddZone: () => _openZoneEditor(null),
+            onResetZones: _resetZones,
+            editorOverlay: _zoneEditorOpen
+                ? PhoneZoneEditorOverlay(
+                    initialZone: _editingZone,
+                    zoneTotal: _editingZone == null
+                        ? null
+                        : settings.tilesById[_editingZone!.id]?.total,
+                    zoneUnit: _editingZone == null
+                        ? '部'
+                        : (settings.tilesById[_editingZone!.id]?.unit ?? '部'),
+                    facets: settings.facets,
+                    loadingFacets: settings.loadingFacets,
+                    facetsError: settings.facetsError,
+                    onRetryFacets: () => unawaited(_logic.refreshFacets()),
+                    onSave: _saveZone,
+                    onDelete: (_editingZone?.custom ?? false)
+                        ? _deleteEditingZone
+                        : null,
+                    onClose: _closeZoneEditor,
+                  )
+                : null,
           ),
         PhoneSettingsSection.playback => PhonePlaybackSettingsPage(
             mobileNetSummary: state.mobileNetSummary,
@@ -623,7 +804,9 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
       canPop: !_hasInnerRoute,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _hasInnerRoute) {
-          if (_leaf != null) {
+          if (_zoneEditorOpen) {
+            _closeZoneEditor();
+          } else if (_leaf != null) {
             _closeLeaf();
           } else {
             _closeSection();

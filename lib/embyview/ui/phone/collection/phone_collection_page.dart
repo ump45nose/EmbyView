@@ -202,7 +202,8 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
     final backTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8.0);
     final hasActions =
         state.nextActionLabel != null || state.allPlayedLabel != null;
-    final hasDarkTopBackdrop = state.backdrop != null && _overHeroBackdrop;
+    final hasDarkTopBackdrop =
+        !theme.isPaper && state.backdrop != null && _overHeroBackdrop;
     final topSpacer = (screenH * (theme.isPaper ? 0.34 : 0.30)).clamp(210.0, 310.0);
     final pillRadius = BorderRadius.circular(theme.isPaper ? 10 : 22);
     final pillBg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.glass;

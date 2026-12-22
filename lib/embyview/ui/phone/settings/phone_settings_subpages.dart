@@ -91,12 +91,8 @@ class _SettingsSubpageScaffoldState extends State<_SettingsSubpageScaffold> {
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
               top: PhoneMetrics.topBarPaddingTop,
-              child: EvIconButton(
+              child: PhoneBackButton(
                 key: widget.backKey,
-                icon: EvIcons.left,
-                size: PhoneMetrics.iconBtnSize,
-                iconSize: 22,
-                semanticLabel: '返回',
                 onPressed: widget.onBack,
               ),
             ),

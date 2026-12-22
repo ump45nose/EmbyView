@@ -34,6 +34,7 @@ class PhoneDownloadTask {
     required this.title,
     required this.status,
     required this.subtitle,
+    this.metaLine,
     this.progress,
     this.thumb,
     this.bytes = 0,
@@ -43,6 +44,7 @@ class PhoneDownloadTask {
   final String title;
   final PhoneDownloadTaskStatus status;
   final String subtitle;
+  final String? metaLine;
   final double? progress;
   final ImageProvider<Object>? thumb;
   final int bytes;
@@ -1078,6 +1080,9 @@ class _DownloadTaskRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final screenW = MediaQuery.sizeOf(context).width;
+    // Match `proto.css` `#app.phone .dlrow` cover width (~25% of screen width).
+    final coverW = (screenW * 0.25).clamp(88.0, 124.0);
     final progressValue = (task.progress ?? 0).clamp(0.0, 1.0);
     final showBar =
         task.status == PhoneDownloadTaskStatus.active ||
@@ -1090,131 +1095,148 @@ class _DownloadTaskRow extends StatelessWidget {
       PhoneDownloadTaskStatus.paused when offline => PhoneColors.warning(theme),
       _ => PhoneColors.mutedFg(theme),
     };
+    final hasMetaLine = task.metaLine != null && task.metaLine!.isNotEmpty;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onLongPress: onLongPress,
       child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                PhoneThumb(image: task.thumb, width: 96),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+            PhoneThumb(
+              key: Key('ev_phone_dl_thumb_${task.id}'),
+              image: task.thumb,
+              width: coverW,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Title spans from text left edge to card right edge
+                  Text(
+                    task.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PhoneText.body(
+                      theme,
+                      size: 16,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      // Full-width title row across the card
-                      Text(
-                        task.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: PhoneText.body(
-                          theme,
-                          size: 16,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Text(
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (hasMetaLine) ...[
+                              Text(
+                                task.metaLine!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: PhoneText.meta(theme, size: 13),
+                              ),
+                              const SizedBox(height: 2),
+                            ],
+                            Text(
                               task.subtitle,
                               key: task.status == PhoneDownloadTaskStatus.queued
                                   ? Key('ev_phone_dl_queued_${task.id}')
                                   : null,
-                              maxLines: 2,
+                              maxLines: hasMetaLine ? 1 : 2,
                               overflow: TextOverflow.ellipsis,
                               style: PhoneText.body(
                                 theme,
-                                size: 14,
+                                size: 13,
                                 color: subtitleColor,
                                 tabular: true,
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          if (!offline &&
-                              task.status == PhoneDownloadTaskStatus.active) ...[
-                            EvIconButton(
-                              key: Key('ev_phone_dl_pause_${task.id}'),
-                              icon: EvIcons.pause,
-                              size: 40,
-                              iconSize: 18,
-                              semanticLabel: '暂停',
-                              onPressed: onPause,
-                            ),
-                            const SizedBox(width: 6),
-                          ] else if (!offline &&
-                              task.status == PhoneDownloadTaskStatus.paused) ...[
-                            EvIconButton(
-                              key: Key('ev_phone_dl_resume_${task.id}'),
-                              icon: EvIcons.play,
-                              size: 40,
-                              iconSize: 18,
-                              semanticLabel: '继续',
-                              onPressed: onResume,
-                            ),
-                            const SizedBox(width: 6),
-                          ] else if (task.status ==
-                              PhoneDownloadTaskStatus.failed) ...[
-                            EvIconButton(
-                              key: Key('ev_phone_dl_retry_${task.id}'),
-                              icon: EvIcons.refresh,
-                              size: 40,
-                              iconSize: 18,
-                              semanticLabel: '重试',
-                              onPressed: onRetry,
-                            ),
-                            const SizedBox(width: 6),
                           ],
-                          if (onDelete != null)
-                            EvIconButton(
-                              key: Key('ev_phone_dl_cancel_${task.id}'),
-                              icon: EvIcons.x,
-                              size: 40,
-                              iconSize: 16,
-                              semanticLabel: '取消下载',
-                              onPressed: onDelete,
-                            ),
-                        ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
+                      if (!offline &&
+                          task.status == PhoneDownloadTaskStatus.active) ...[
+                        EvIconButton(
+                          key: Key('ev_phone_dl_pause_${task.id}'),
+                          icon: EvIcons.pause,
+                          size: 38,
+                          iconSize: 17,
+                          semanticLabel: '暂停',
+                          onPressed: onPause,
+                        ),
+                        const SizedBox(width: 6),
+                      ] else if (!offline &&
+                          task.status == PhoneDownloadTaskStatus.paused) ...[
+                        EvIconButton(
+                          key: Key('ev_phone_dl_resume_${task.id}'),
+                          icon: EvIcons.play,
+                          size: 38,
+                          iconSize: 17,
+                          semanticLabel: '继续',
+                          onPressed: onResume,
+                        ),
+                        const SizedBox(width: 6),
+                      ] else if (task.status ==
+                          PhoneDownloadTaskStatus.failed) ...[
+                        EvIconButton(
+                          key: Key('ev_phone_dl_retry_${task.id}'),
+                          icon: EvIcons.refresh,
+                          size: 38,
+                          iconSize: 17,
+                          semanticLabel: '重试',
+                          onPressed: onRetry,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (onDelete != null)
+                        EvIconButton(
+                          key: Key('ev_phone_dl_cancel_${task.id}'),
+                          icon: EvIcons.x,
+                          size: 38,
+                          iconSize: 16,
+                          semanticLabel: '取消下载',
+                          onPressed: onDelete,
+                        ),
                     ],
                   ),
-                ),
-              ],
-            ),
-            if (showBar) ...[
-              const SizedBox(height: 12),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: Container(
-                  key: Key('ev_phone_dl_progress_${task.id}'),
-                  height: 5,
-                  color: PhoneColors.track(theme),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: AnimatedFractionallySizedBox(
-                      duration: PhoneMotion.resolve(context, EvDurations.normal),
-                      curve: EvCurves.out,
-                      widthFactor: progressValue,
-                      heightFactor: 1.0,
+                  // Progress bar placed inside the right column: starts at text
+                  // left edge and spans cleanly to card right edge (never across cover).
+                  if (showBar) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
                       child: Container(
-                        color: task.status == PhoneDownloadTaskStatus.failed
-                            ? PhoneColors.destructive(theme)
-                            : theme.ink,
+                        key: Key('ev_phone_dl_progress_${task.id}'),
+                        height: 4,
+                        color: PhoneColors.track(theme),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: AnimatedFractionallySizedBox(
+                            duration:
+                                PhoneMotion.resolve(context, EvDurations.normal),
+                            curve: EvCurves.out,
+                            widthFactor: progressValue,
+                            heightFactor: 1.0,
+                            child: Container(
+                              color: task.status == PhoneDownloadTaskStatus.failed
+                                  ? PhoneColors.destructive(theme)
+                                  : theme.ink,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                  ],
+                ],
               ),
-            ],
+            ),
           ],
         ),
       ),
@@ -1248,6 +1270,8 @@ class _DownloadedItemCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final screenW = MediaQuery.sizeOf(context).width;
+    final coverW = (screenW * 0.25).clamp(88.0, 124.0);
     const paperTerracotta = Color(0xFFC6613F);
     final warnBg = theme.isPaper
         ? paperTerracotta.withValues(alpha: 0.14)
@@ -1267,7 +1291,7 @@ class _DownloadedItemCard extends StatelessWidget {
               : onPlay,
           onLongPress: onLongPress,
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -1275,9 +1299,9 @@ class _DownloadedItemCard extends StatelessWidget {
                   image: item.posterImage ??
                       resolveArtworkImage(item.card.art.landscape) ??
                       resolveArtworkImage(item.card.art.poster),
-                  width: 96,
+                  width: coverW,
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,

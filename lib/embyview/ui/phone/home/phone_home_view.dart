@@ -179,11 +179,21 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
 
   void _notifyZonesIfChanged(List<ZoneTile> zones) {
     if (zones.isEmpty) return;
-    if (_lastNotifiedZones.length == zones.length &&
-        _lastNotifiedZones.every((z) => zones.any((o) => o.id == z.id))) {
-      return;
+    if (_lastNotifiedZones.length == zones.length) {
+      var identicalOrder = true;
+      for (var i = 0; i < zones.length; i++) {
+        final a = _lastNotifiedZones[i], b = zones[i];
+        if (a.id != b.id ||
+            a.name != b.name ||
+            a.iconKey != b.iconKey ||
+            a.colorSlot != b.colorSlot) {
+          identicalOrder = false;
+          break;
+        }
+      }
+      if (identicalOrder) return;
     }
-    _lastNotifiedZones = zones;
+    _lastNotifiedZones = List<ZoneTile>.unmodifiable(zones);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) widget.onZonesLoaded?.call(zones);
     });

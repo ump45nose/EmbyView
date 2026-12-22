@@ -590,7 +590,8 @@ void main() {
         );
         expect(state.usedGb, closeTo(1.0, 0.01));
         expect(state.activeTasks.single.bytes, 0);
-        expect(state.activeTasks.single.subtitle, contains('0.0 / 2.0 GB'));
+        expect(state.activeTasks.single.metaLine, contains('0.0 / 2.0 GB'));
+        expect(state.activeTasks.single.subtitle, contains('50%'));
       },
     );
 

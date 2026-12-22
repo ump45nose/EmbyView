@@ -367,11 +367,15 @@ class _PhoneDetailPageState extends State<PhoneDetailPage> {
       );
     }
 
+    final theme = EvTheme.of(context);
     return PhoneShellScaffold(
       showTabBar: false,
       bottomFadeHeight: 0,
       hasDarkTopBackdrop:
-          !state.loading && !state.showingError && state.backdrop != null,
+          !theme.isPaper &&
+          !state.loading &&
+          !state.showingError &&
+          state.backdrop != null,
       overlay: overlay,
       body: body,
     );
@@ -452,13 +456,17 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final backTop = math.max(PhoneMetrics.topBarPaddingTop, topInset + 8.0);
-    final hasDarkTopBackdrop = state.backdrop != null && _overHeroBackdrop;
+    final hasDarkTopBackdrop =
+        !theme.isPaper && state.backdrop != null && _overHeroBackdrop;
 
-    // Position info block from ~30% (series) / ~34-38% (movie) so paper overview
-    // sits cleanly on paper (>= 42%) while series reveals seasons + first episode row.
+    // Match `proto.css` `#app.phone .dx-hero` (`40%` for movies, `30%` for
+    // series) so the title logo sits below big poster typography and "相似推荐"
+    // lands near ~76% of full screen height, while series still reveals seasons
+    // and the first episode row on the initial screen.
+    final minSpacer = backTop + 56.0;
     final topSpacer = state.isSeries
-        ? (screenH * (theme.isPaper ? 0.28 : 0.27)).clamp(190.0, 260.0)
-        : (screenH * (theme.isPaper ? 0.36 : 0.32)).clamp(230.0, 340.0);
+        ? math.max(minSpacer, screenH * 0.30)
+        : math.max(minSpacer, screenH * 0.40);
 
     final showOverviewToggle =
         state.overview.length > 48 || state.overview.contains('\n');
@@ -473,10 +481,10 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
           PhonePosterBackdrop(
             image: state.backdrop,
             scrollOffsetListenable: _scrollOffsetNotifier,
-            paperFadeStart: 0.22,
-            paperFadeEnd: 0.42,
-            cinemaFadeStart: 0.28,
-            cinemaFadeEnd: 0.64,
+            paperFadeStart: 0.24,
+            paperFadeEnd: 0.44,
+            cinemaFadeStart: 0.30,
+            cinemaFadeEnd: 0.68,
           ),
           NotificationListener<ScrollNotification>(
             onNotification: (n) {
