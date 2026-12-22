@@ -400,6 +400,7 @@ PlaybackSnapshot _playingSnapshot({
   String? secondarySubtitleId,
   String? selectedAudioId = 'aud_en',
   List<ChapterMark>? chapters,
+  List<PlaybackTrack>? subtitleTracks,
 }) {
   return PlaybackSnapshot(
     generation: generation,
@@ -443,7 +444,7 @@ PlaybackSnapshot _playingSnapshot({
         layout: '2.0',
       ),
     ],
-    subtitleTracks: const [
+    subtitleTracks: subtitleTracks ?? const [
       PlaybackTrack(
         id: 'sub_zh',
         name: '中文',
@@ -986,6 +987,63 @@ void main() {
     expect(find.byKey(const Key('phone_player_subtitle_primary')), findsOneWidget);
     expect(find.byKey(const Key('phone_player_subtitle_secondary')), findsNothing);
 
+    await session.close();
+  });
+
+  testWidgets('样式字幕由原生层显示，换回普通字幕才由界面接管', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    const tracks = [
+      PlaybackTrack(
+        id: 'ass',
+        name: '中文 默认 ASS',
+        source: PlaybackTrackSource.embedded,
+        format: 'ass',
+      ),
+      PlaybackTrack(
+        id: 'srt',
+        name: '中文',
+        source: PlaybackTrackSource.embedded,
+        format: 'subrip',
+      ),
+    ];
+    final session = _FakePlaybackSession(
+      _playingSnapshot(selectedSubtitleId: 'ass', subtitleTracks: tracks),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: FakePreferences(),
+            accounts: FakeAccounts(),
+          ),
+          platformBridge: _FakePlatformBridge(),
+          initialControlsVisible: false,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(session.learningCaptureCalls.any((c) => c.hideNative), isFalse);
+
+    session.emit(
+      _playingSnapshot(selectedSubtitleId: 'srt', subtitleTracks: tracks),
+    );
+    await tester.pump();
+    expect(session.learningCaptureCalls.last, (
+      enabled: true,
+      hideNative: true,
+    ));
+
+    session.emit(
+      _playingSnapshot(selectedSubtitleId: 'ass', subtitleTracks: tracks),
+    );
+    await tester.pump();
+    expect(session.learningCaptureCalls.last, (
+      enabled: false,
+      hideNative: false,
+    ));
     await session.close();
   });
 

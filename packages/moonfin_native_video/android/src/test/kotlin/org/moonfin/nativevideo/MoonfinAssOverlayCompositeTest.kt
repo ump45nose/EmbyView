@@ -55,6 +55,38 @@ class MoonfinAssOverlayCompositeTest {
     }
 
     @Test
+    fun coveredBottomRaisesDialogueAtItsOwnSizeAndLeavesTheUpperHalf() {
+        val h = MoonfinAssOverlayTestHarness()
+        h.overlay.layout(0, 0, 100, 100)
+        h.overlay.syncNativeAssTrack(Any())
+        h.publishFrame(
+            h.alphaFrame(
+                Piece(x = 10, y = 5, w = 4, h = 4, assColor = red),
+                Piece(x = 40, y = 90, w = 6, h = 4, assColor = blue),
+            ),
+        )
+        fun draw(covered: Int): Bitmap {
+            h.overlay.coveredBottomPx = covered
+            return Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+                .also { h.overlay.draw(Canvas(it)) }
+        }
+
+        val raised = draw(covered = 30)
+        assertEquals(Color.RED, raised.getPixel(11, 6))
+        assertEquals(Color.BLUE, raised.getPixel(41, 61))
+        assertEquals(Color.BLUE, raised.getPixel(45, 63))
+        assertEquals(Color.TRANSPARENT, raised.getPixel(41, 91))
+
+        val resting = draw(covered = 0)
+        assertEquals(Color.RED, resting.getPixel(11, 6))
+        assertEquals(Color.BLUE, resting.getPixel(41, 91))
+        assertEquals(Color.TRANSPARENT, resting.getPixel(41, 61))
+
+        // Already clear of the controls, so nothing moves.
+        assertEquals(Color.BLUE, draw(covered = 5).getPixel(41, 91))
+    }
+
+    @Test
     fun manyBusyFramesRecycleEveryImageAndKeepABoundedPool() {
         val h = MoonfinAssOverlayTestHarness()
         h.overlay.syncNativeAssTrack(Any())

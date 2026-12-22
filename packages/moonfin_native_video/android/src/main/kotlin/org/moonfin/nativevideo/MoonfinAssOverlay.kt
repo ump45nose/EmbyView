@@ -140,6 +140,27 @@ class MoonfinAssOverlayView(
         invalidate()
     }
 
+    /**
+     * Pixels at the bottom of the picture hidden behind the player controls.
+     * Dialogue in the lower half moves up by this much at its own size, and
+     * whatever sits in the upper half stays where the script put it.
+     */
+    var coveredBottomPx = 0
+        set(value) {
+            val next = value.coerceAtLeast(0)
+            if (field == next) return
+            field = next
+            invalidate()
+        }
+
+    // Null when nothing on screen reaches the covered strip.
+    private fun liftSplit(ink: List<Rect>): Int? {
+        if (coveredBottomPx <= 0 || height <= 0) return null
+        val lower = ink.filter { it.exactCenterY() > height / 2f }
+        if (lower.none { it.bottom > height - coveredBottomPx }) return null
+        return lower.minOf { it.top }
+    }
+
     // The size setting as a multiple of the track's own sizes.
     @Volatile private var fontScale = 1f
 
@@ -502,8 +523,28 @@ class MoonfinAssOverlayView(
                 if (canvas.isHardwareAccelerated) buffers.markDrawn(it?.bitmap)
             }
         }
-        reportInk(composite?.ink.orEmpty())
-        if (composite == null) return
+        val split = composite?.let { liftSplit(it.ink) }
+        if (composite == null || split == null) {
+            reportInk(composite?.ink.orEmpty())
+            composite?.let { drawComposite(canvas, it) }
+            return
+        }
+        val lift = coveredBottomPx
+        reportInk(composite.ink.map {
+            if (it.exactCenterY() > height / 2f) Rect(it).apply { offset(0, -lift) } else it
+        })
+        canvas.save()
+        canvas.clipRect(0, 0, width, split)
+        drawComposite(canvas, composite)
+        canvas.restore()
+        canvas.save()
+        canvas.translate(0f, -lift.toFloat())
+        canvas.clipRect(0, split, width, height)
+        drawComposite(canvas, composite)
+        canvas.restore()
+    }
+
+    private fun drawComposite(canvas: Canvas, composite: Composite) {
         canvas.drawBitmap(composite.bitmap, composite.left.toFloat(), composite.top.toFloat(), drawPaint)
     }
 

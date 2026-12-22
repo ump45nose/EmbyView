@@ -213,6 +213,7 @@ class PhoneTopBar extends StatelessWidget {
               key: const Key('ev_phone_top_search'),
               icon: EvIcons.navSearch,
               semanticLabel: '搜索',
+              active: theme.isPaper,
               onTap: config.onOpenSearch,
             ),
             const SizedBox(width: 6),
@@ -290,11 +291,13 @@ class _TopBarGlassCircleButton extends StatelessWidget {
     super.key,
     required this.icon,
     required this.semanticLabel,
+    this.active = false,
     this.onTap,
   });
 
   final EvIconData icon;
   final String semanticLabel;
+  final bool active;
   final VoidCallback? onTap;
 
   @override
@@ -305,7 +308,9 @@ class _TopBarGlassCircleButton extends StatelessWidget {
       height: 44,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: theme.glassBlur ? theme.bg.withValues(alpha: 0.50) : theme.glassSolid,
+        color: theme.glassBlur
+            ? theme.bg.withValues(alpha: theme.isPaper ? 0.76 : 0.50)
+            : theme.glassSolid,
         border: Border.all(color: theme.line, width: 1),
       ),
       alignment: Alignment.center,
@@ -313,7 +318,7 @@ class _TopBarGlassCircleButton extends StatelessWidget {
         icon,
         size: 24,
         color: theme.ink,
-        active: false,
+        active: active,
       ),
     );
     return Semantics(
@@ -366,7 +371,9 @@ class _TopBarSegmentedPill extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
-            color: theme.glassBlur ? theme.bg.withValues(alpha: 0.50) : theme.glassSolid,
+            color: theme.glassBlur
+                ? theme.bg.withValues(alpha: theme.isPaper ? 0.76 : 0.50)
+                : theme.glassSolid,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: theme.line, width: 1),
           ),
@@ -525,15 +532,16 @@ class _NavTabButton extends StatelessWidget {
     final ringDuration = PhoneMotion.resolve(context, EvDurations.normal);
 
     Widget buildIcon() {
-      final iconWidget = item.isZone
-          ? PhoneZoneIcon(item.icon, size: 22, color: fg, active: selected)
-          : EvIcon(
-              item.icon,
-              size: 22,
-              color: fg,
-              active: selected,
-              forcePaper: theme.isPaper ? false : null,
-            );
+      // Paper bottom tabs use the shared hand-drawn doodle strokes in pure
+      // monochrome (`#app.phone[data-theme="anthropic"] .ptabs .fl{display:none}`),
+      // while cinema keeps crisp duotone geometry.
+      final iconWidget = EvIcon(
+        item.icon,
+        size: 22,
+        color: fg,
+        active: theme.isPaper ? false : selected,
+        fillOpacity: theme.isPaper ? 0.0 : null,
+      );
       if (!hasProgress) return iconWidget;
       final ringSize = mode == PhoneTabBarMode.icon ? 38.0 : 32.0;
       return SizedBox(

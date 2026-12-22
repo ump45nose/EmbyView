@@ -931,22 +931,19 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(shieldFinder, findsOneWidget);
-        final blurFinder = find.descendant(
-          of: shieldFinder,
-          matching: find.byType(BackdropFilter),
+        // No blur in either glass mode: it would end in a hard line at the
+        // bottom of the shield. Solid under the buttons, then fades out.
+        expect(
+          find.descendant(of: shieldFinder, matching: find.byType(BackdropFilter)),
+          findsNothing,
         );
-        expect(blurFinder, glassBlur ? findsOneWidget : findsNothing);
-        if (!glassBlur) {
-          final box = tester.widget<DecoratedBox>(
-            find.descendant(
-              of: shieldFinder,
-              matching: find.byType(DecoratedBox),
-            ),
-          );
-          final grad = (box.decoration as BoxDecoration).gradient! as LinearGradient;
-          expect(grad.colors[0].a, 1.0);
-          expect(grad.colors[1].a, 1.0);
-        }
+        final box = tester.widget<DecoratedBox>(
+          find.descendant(of: shieldFinder, matching: find.byType(DecoratedBox)),
+        );
+        final grad = (box.decoration as BoxDecoration).gradient! as LinearGradient;
+        expect(grad.colors[0].a, 1.0);
+        expect(grad.colors[1].a, 1.0);
+        expect(grad.colors.last.a, 0.0);
 
         // Scroll back to top -> shield disappears.
         await tester.drag(scrollView, const Offset(0, 300));

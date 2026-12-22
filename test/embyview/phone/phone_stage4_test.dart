@@ -382,6 +382,9 @@ class _FakePlaybackSession implements PlaybackSession {
   }) async {}
 
   @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
+
+  @override
   Future<void> retryOpen() async {
     retryCalls++;
   }

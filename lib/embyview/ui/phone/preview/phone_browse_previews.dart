@@ -326,7 +326,9 @@ PhoneCollectionState _collectionDefaultState() {
   ];
   return PhoneCollectionState(
     title: '007 系列',
-    metaLine: '26 部 · 1962 – 2021 · 已看 3',
+    score: '6.9',
+    metaItems: const ['1962–2021', '共 53 小时 40 分'],
+    overview: '英国情报局特工詹姆斯·邦德代号 007，奉命在世界各地执行任务，屡次粉碎各路野心家的阴谋。',
     backdrop: _fixtureImage('b', '48055'),
     logo: _fixtureImage('l', '48055'),
     entries: [

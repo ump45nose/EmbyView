@@ -244,7 +244,7 @@ String formatActiveTaskTitle(PhoneDownloadEntryRecord entry) {
     final s = entry.seasonNumber;
     final e = entry.episodeNumber;
     if (s != null && e != null) {
-      return '$series · S$s:E$e';
+      return '$series · S${s}E$e';
     }
     if (e != null) {
       return '$series · E$e';
@@ -258,7 +258,7 @@ String formatEpisodeRowTitle(PhoneDownloadEntryRecord entry) {
   final s = entry.seasonNumber;
   final e = entry.episodeNumber;
   if (s != null && e != null) {
-    return 'S$s:E$e · ${entry.title}';
+    return 'S${s}E$e · ${entry.title}';
   }
   if (e != null) {
     return 'E$e · ${entry.title}';
@@ -266,44 +266,45 @@ String formatEpisodeRowTitle(PhoneDownloadEntryRecord entry) {
   return entry.title;
 }
 
-String formatActiveProgressSubtitle(PhoneDownloadEntryRecord entry) {
+String? formatActiveTaskMetaLine(PhoneDownloadEntryRecord entry) {
   final retainedBytes = entry.bytes > 0 ? entry.bytes : 0;
-  final progress = entry.progress.clamp(0.0, 1.0);
-  final prefix = entry.status == PhoneDownloadEntryStatus.paused
-      ? '已暂停 · '
-      : '';
-  final String sizePart;
   if (entry.totalBytes > 0) {
-    if (entry.totalBytes >= _bytesPerGb) {
-      final got = (retainedBytes / _bytesPerGb).toStringAsFixed(1);
-      final total = (entry.totalBytes / _bytesPerGb).toStringAsFixed(1);
-      sizePart = '$got / $total GB';
-    } else {
+    if (entry.status == PhoneDownloadEntryStatus.downloading ||
+        entry.status == PhoneDownloadEntryStatus.paused) {
+      if (entry.totalBytes >= _bytesPerGb) {
+        final got = (retainedBytes / _bytesPerGb).toStringAsFixed(1);
+        final total = (entry.totalBytes / _bytesPerGb).toStringAsFixed(1);
+        return '$got / $total GB';
+      }
       final got = (retainedBytes / _bytesPerMb).toStringAsFixed(0);
       final total = (entry.totalBytes / _bytesPerMb).toStringAsFixed(0);
-      sizePart = '$got / $total MB';
+      return '$got / $total MB';
     }
-  } else if (retainedBytes > 0) {
-    sizePart = formatDownloadBytes(retainedBytes);
-  } else if (progress > 0) {
-    sizePart = '${(progress * 100).round()}%';
-  } else if (entry.status == PhoneDownloadEntryStatus.paused) {
-    return '已暂停';
-  } else {
-    return '准备下载…';
+    return formatDownloadBytes(entry.totalBytes);
   }
-  final pct = progress > 0 ? '${(progress * 100).round()}%' : '';
+  if (retainedBytes > 0) {
+    return formatDownloadBytes(retainedBytes);
+  }
+  return null;
+}
+
+String formatActiveProgressSubtitle(PhoneDownloadEntryRecord entry) {
+  final progress = entry.progress.clamp(0.0, 1.0);
+  final pctNum = (progress * 100).round();
   final speed = entry.status == PhoneDownloadEntryStatus.downloading &&
           (entry.bytesPerSecond ?? 0) > 0
       ? formatDownloadSpeed(entry.bytesPerSecond!)
       : '';
+  if (entry.status == PhoneDownloadEntryStatus.paused) {
+    return progress > 0 ? '$pctNum% · 已暂停' : '已暂停';
+  }
   if (speed.isNotEmpty) {
-    return pct.isNotEmpty ? '$prefix$sizePart · $pct · $speed' : '$prefix$sizePart · $speed';
+    return '$pctNum%  $speed';
   }
-  if (pct.isNotEmpty && entry.totalBytes > 0) {
-    return '$prefix$sizePart · $pct';
+  if (progress > 0) {
+    return '$pctNum% · 下载中';
   }
-  return '$prefix$sizePart';
+  return '0% · 准备下载…';
 }
 
 String formatFailedSubtitle(PhoneDownloadEntryRecord entry) {
@@ -410,6 +411,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
           id: entry.itemId,
           title: formatActiveTaskTitle(entry),
           status: status,
+          metaLine: formatActiveTaskMetaLine(entry),
           subtitle: subtitle,
           progress: status == PhoneDownloadTaskStatus.active ||
                   status == PhoneDownloadTaskStatus.paused ||
@@ -478,7 +480,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
       if (offline && pending != null) {
         final code = pending.seasonNumber != null &&
                 pending.episodeNumber != null
-            ? 'S${pending.seasonNumber}:E${pending.episodeNumber} '
+            ? 'S${pending.seasonNumber}E${pending.episodeNumber} '
             : pending.episodeNumber != null
                 ? 'E${pending.episodeNumber} '
                 : '';

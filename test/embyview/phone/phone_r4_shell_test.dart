@@ -426,7 +426,14 @@ void main() {
       );
       expect(openedDetails, isEmpty);
 
-      // (b) Tap 物语系列 in 「继续观看」 -> switches hero in-place, does NOT open detail.
+      // (b) Scroll down so the 74%-width continue-watching card sits clear of
+      // the floating tab bar, then tap 物语系列 -> switches hero in-place, does
+      // NOT open detail.
+      await tester.drag(
+        find.byKey(const Key('ev_phone_home_scroll')),
+        const Offset(0, -260),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.textContaining('物语系列').first);
       await tester.pumpAndSettle();
       expect(
@@ -1218,10 +1225,11 @@ void _registerW41cTests() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Scroll slightly so the continue-watching card is clear of the floating tab bar.
+      // Scroll so the continue-watching card is clear of the floating tab bar
+      // while hero title & actions remain visible above it.
       await tester.drag(
         find.byKey(const Key('ev_phone_home_scroll')),
-        const Offset(0, -120),
+        const Offset(0, -260),
       );
       await tester.pump(const Duration(milliseconds: 50));
 

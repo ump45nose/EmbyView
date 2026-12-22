@@ -387,6 +387,8 @@ class _FakePlaybackSession implements PlaybackSession {
     bool hideNative = false,
   }) async {}
   @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
+  @override
   Future<void> close() async {
     await _ctrl.close();
   }

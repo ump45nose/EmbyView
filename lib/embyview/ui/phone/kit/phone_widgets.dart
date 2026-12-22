@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -59,6 +60,7 @@ class PhonePosterBackdrop extends StatefulWidget {
     this.baseBlur = 0.0,
     this.enableKenBurns = true,
     this.swapDirection = 1,
+    this.paperTopBrightenFraction = 0.16,
     this.fallbackImage,
     this.pageController,
     this.pageImages,
@@ -80,6 +82,10 @@ class PhonePosterBackdrop extends StatefulWidget {
   /// Horizontal slide direction when [image] changes (`+1` slides in from
   /// right, `-1` slides in from left).
   final int swapDirection;
+
+  /// Screen-height fraction covered by the subtle light top scrim in paper
+  /// theme (`0.16` for home / zone-home, `0.14` for detail / collection).
+  final double paperTopBrightenFraction;
 
   /// Optional already-cached thumbnail image shown immediately underneath
   /// [image] while [image] is still decoding, preventing any black/blank flash.
@@ -305,9 +311,12 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
     }
     final progress = (scrollOffset / 260.0).clamp(0.0, 1.0);
     final sigma = widget.baseBlur + progress * widget.blurMax;
-    final topScrimAlpha = theme.isPaper
-        ? (0.30 * (1.0 - (scrollOffset / 80.0).clamp(0.0, 1.0)))
-        : 0.42;
+    final topInset = MediaQuery.paddingOf(context).top;
+    final screenH = MediaQuery.sizeOf(context).height;
+    final paperTopScrimFade = (1.0 - (scrollOffset / 96.0).clamp(0.0, 1.0));
+    final paperStatusBandHeight = (topInset > 0 ? topInset : 32.0) + 16.0;
+    final paperTopBrightenHeight = screenH * widget.paperTopBrightenFraction;
+    final cinemaTopScrimAlpha = theme.isPaper ? 0.0 : 0.42;
     final fadeStart = theme.isPaper ? widget.paperFadeStart : widget.cinemaFadeStart;
     final fadeEnd = theme.isPaper ? widget.paperFadeEnd : widget.cinemaFadeEnd;
     final fadeMid = fadeStart + (fadeEnd - fadeStart) * 0.55;
@@ -455,8 +464,52 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
           fit: StackFit.expand,
           children: [
             poster,
-            // Subtle top scrim for status bar legibility over bright posters.
-            if (topScrimAlpha > 0.01)
+            // Top scrim: cinema uses subtle dark gradient; paper uses a 2-layer
+            // light veil matching the mockup (0.55->0 across top 16%/14% plus
+            // 0.85->0 over the status bar band) so dark posters stay crisp
+            // while dark status text and top controls remain readable.
+            if (theme.isPaper && paperTopScrimFade > 0.01) ...[
+              Positioned(
+                key: const Key('ev_phone_paper_top_brighten'),
+                left: 0,
+                right: 0,
+                top: 0,
+                height: paperTopBrightenHeight,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 1.0],
+                      colors: [
+                        theme.bg.withValues(alpha: 0.55 * paperTopScrimFade),
+                        theme.bg.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                key: const Key('ev_phone_paper_status_brighten'),
+                left: 0,
+                right: 0,
+                top: 0,
+                height: paperStatusBandHeight,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 1.0],
+                      colors: [
+                        theme.bg.withValues(alpha: 0.85 * paperTopScrimFade),
+                        theme.bg.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ] else if (cinemaTopScrimAlpha > 0.01)
               DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -464,7 +517,7 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
                     end: Alignment.bottomCenter,
                     stops: const [0.0, 0.14],
                     colors: [
-                      Color.fromRGBO(11, 11, 13, topScrimAlpha),
+                      Color.fromRGBO(11, 11, 13, cinemaTopScrimAlpha),
                       const Color(0x00000000),
                     ],
                   ),
@@ -629,23 +682,6 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
     final topInset = MediaQuery.paddingOf(context).top;
     final barTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
     final totalHeight = height ?? (barTop + 52.0 + 18.0);
-    final topAlpha = theme.glassBlur ? (theme.isPaper ? 0.96 : 0.92) : 1.0;
-    final midAlpha = theme.glassBlur ? (theme.isPaper ? 0.92 : 0.86) : 1.0;
-
-    final shield = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const [0.0, 0.78, 1.0],
-          colors: [
-            theme.bg.withValues(alpha: topAlpha),
-            theme.bg.withValues(alpha: midAlpha),
-            theme.bg.withValues(alpha: 0.0),
-          ],
-        ),
-      ),
-    );
     return Positioned(
       key: const Key('ev_phone_topbar_shield'),
       left: 0,
@@ -655,13 +691,17 @@ class PhoneTopBarBackdropShield extends StatelessWidget {
       child: IgnorePointer(
         child: Opacity(
           opacity: opacity,
-          child: ClipRect(
-            child: theme.glassBlur
-                ? BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: shield,
-                  )
-                : shield,
+          // Solid colour fading to nothing. A backdrop blur here would stop dead
+          // at the clip line and cut a hard edge across the content below.
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0.0, 0.70, 1.0],
+                colors: [theme.bg, theme.bg, theme.bg.withValues(alpha: 0.0)],
+              ),
+            ),
           ),
         ),
       ),
@@ -883,7 +923,9 @@ class PhoneGlass extends StatelessWidget {
   }
 }
 
-/// Ambient multi-radial glow for cinema empty/error/settings screens (`.amb`).
+/// Clean neutral stage backdrop for cinema/paper empty, error, downloads,
+/// settings, login, users, search, person, and offline screens (matches
+/// `proto.css` `.stage` without colored red/blue/green ambient blobs).
 class PhoneAmbient extends StatelessWidget {
   const PhoneAmbient({super.key});
 
@@ -905,34 +947,133 @@ class _PhoneAmbientPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final paints = [
-      (
-        Offset(size.width * 0.10, size.height * 0.06),
-        size.width * 0.65,
-        const Color.fromRGBO(224, 97, 58, 0.34),
-      ),
-      (
-        Offset(size.width * 0.92, size.height * 0.16),
-        size.width * 0.72,
-        const Color.fromRGBO(10, 108, 222, 0.30),
-      ),
-      (
-        Offset(size.width * 0.60, size.height * 1.04),
-        size.width * 0.62,
-        const Color.fromRGBO(48, 209, 88, 0.14),
-      ),
-    ];
-    for (final (center, radius, color) in paints) {
-      final paint = Paint()
-        ..shader = RadialGradient(
-          colors: [color, const Color(0x00000000)],
-        ).createShader(Rect.fromCircle(center: center, radius: radius));
-      canvas.drawRect(rect, paint);
-    }
+    final radius = math.max(size.width * 1.2, size.height * 0.9);
+    final center = Offset(size.width * 0.85, 0);
+    final paint = Paint()
+      ..shader = const RadialGradient(
+        stops: [0.0, 0.45, 0.75],
+        colors: [
+          Color.fromRGBO(40, 40, 48, 0.50),
+          Color.fromRGBO(40, 40, 48, 0.14),
+          Color(0x00000000),
+        ],
+      ).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawRect(rect, paint);
   }
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Round "back" control used at the top left of every phone page.
+class PhoneBackButton extends StatelessWidget {
+  const PhoneBackButton({super.key, this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => PhoneRoundButton(
+    icon: EvIcons.left,
+    semanticLabel: '返回',
+    onPressed: onPressed,
+  );
+}
+
+/// Circular top-bar button (`44×44`, `border-radius: 50%`) matching `.chrome .back`
+/// in `proto.css` across both cinema and paper themes.
+class PhoneRoundButton extends StatelessWidget {
+  const PhoneRoundButton({
+    super.key,
+    required this.icon,
+    required this.semanticLabel,
+    this.onPressed,
+    this.size = PhoneMetrics.iconBtnSize,
+    this.iconSize = 22,
+  });
+
+  final EvIconData icon;
+  final VoidCallback? onPressed;
+  final double size;
+  final double iconSize;
+  final String semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final enabled = onPressed != null;
+    final bg = theme.isPaper
+        ? const Color(0xFFFFFFFF)
+        : (theme.glassBlur ? theme.glass : theme.glassSolid);
+    final borderColor = theme.isPaper
+        ? const Color(0xFFE8E6DC)
+        : theme.glassBorder;
+    final shadows = theme.isPaper
+        ? const [
+            BoxShadow(
+              offset: Offset(0, 4),
+              blurRadius: 16,
+              color: Color.fromRGBO(20, 20, 19, 0.08),
+            ),
+            BoxShadow(
+              offset: Offset(0, 1),
+              blurRadius: 3,
+              color: Color.fromRGBO(20, 20, 19, 0.06),
+            ),
+          ]
+        : theme.glassShadow;
+
+    final inner = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: bg,
+        border: Border.all(color: borderColor, width: 1),
+      ),
+      alignment: Alignment.center,
+      child: EvIcon(
+        icon,
+        size: iconSize,
+        color: theme.ink,
+        active: false,
+      ),
+    );
+
+    final circle = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: shadows,
+      ),
+      child: ClipOval(
+        child: !theme.isPaper && theme.glassBlur
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                child: inner,
+              )
+            : inner,
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: semanticLabel,
+      child: PhonePressScale(
+        enabled: enabled,
+        pressedScale: 0.94,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onPressed,
+          child: Opacity(
+            opacity: enabled ? 1.0 : 0.4,
+            child: circle,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Blurred artwork ambient backdrop fading cleanly into `theme.bg`.
@@ -1593,6 +1734,93 @@ class PhoneAvatar extends StatelessWidget {
   }
 }
 
+/// Score pill followed by hairline-separated facts under a hero title.
+class PhoneHeroMetaRow extends StatelessWidget {
+  const PhoneHeroMetaRow({
+    super.key,
+    this.score,
+    this.items = const [],
+  });
+
+  final String? score;
+  final List<String> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final dividerColor = theme.isPaper
+        ? const Color(0xFFD1CFC5)
+        : theme.ink.withValues(alpha: 0.24);
+    final starColor = theme.isPaper
+        ? const Color(0xFFD97757)
+        : const Color(0xFFF5B73B);
+    final pillBg = theme.isPaper
+        ? const Color(0xFFF0EEE6)
+        : const Color.fromRGBO(255, 255, 255, 0.14);
+
+    final children = <Widget>[];
+    if (score != null && score!.isNotEmpty) {
+      children.add(
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: pillBg,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              EvIcon(EvIcons.star, size: 13, color: starColor, active: false),
+              const SizedBox(width: 4),
+              Text(
+                score!,
+                style: PhoneText.body(
+                  theme,
+                  size: 14,
+                  weight: FontWeight.w700,
+                  color: theme.ink,
+                  tabular: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    for (final item in items) {
+      if (children.isNotEmpty) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Container(
+              width: 1,
+              height: 12,
+              color: dividerColor,
+            ),
+          ),
+        );
+      }
+      children.add(
+        Text(
+          item,
+          style: PhoneText.body(
+            theme,
+            size: 14,
+            color: PhoneColors.subtle(theme),
+            tabular: true,
+          ),
+        ),
+      );
+    }
+
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      runSpacing: 6,
+      children: children,
+    );
+  }
+}
+
 /// Section header row (`.sh`) with optional monochrome leading icon and chevron.
 class PhoneSectionHeader extends StatelessWidget {
   const PhoneSectionHeader({
@@ -1716,9 +1944,7 @@ class PhoneEmptyState extends StatelessWidget {
             Text(
               title!,
               textAlign: TextAlign.center,
-              style: theme.isPaper
-                  ? theme.serifStyle(24, fontWeight: FontWeight.w500, height: 1.25)
-                  : theme.bodyStyle(22, fontWeight: FontWeight.w600, height: 1.25),
+              style: theme.bodyStyle(22, fontWeight: FontWeight.w600, height: 1.25),
             ),
           ],
           if (message != null) ...[
@@ -2384,11 +2610,8 @@ class PhoneListHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final effectiveMargin = margin ??
-        (theme.isPaper
-            ? const EdgeInsets.fromLTRB(20, 26, 20, 12)
-            : const EdgeInsets.fromLTRB(32, 26, 20, 10));
-    final fg = theme.isPaper ? theme.ink : PhoneColors.mutedFg(theme);
+    final effectiveMargin = margin ?? const EdgeInsets.fromLTRB(20, 26, 20, 10);
+    final fg = PhoneColors.mutedFg(theme);
     return Padding(
       padding: effectiveMargin,
       child: Row(

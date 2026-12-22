@@ -9,6 +9,80 @@ import '../../../contracts/subtitles.dart';
 import '../../player/overlays/ev_live_subtitle_layer.dart';
 import '../../theme/ev_theme.dart';
 
+/// Single source of truth for phone player subtitle safe insets (logical dp),
+/// shared by both Flutter [PhonePlayerSubtitleLayer] and native
+/// `PlaybackSession.setSubtitleSafeInsets(...)` (Media3 / mpv on Android).
+///
+/// When [forNative] is true, PiP and unobstructed states return zero: the
+/// native view moves subtitles for any non-zero inset, and passing the display
+/// cutout here would do that for the whole film.
+EdgeInsets resolvePhonePlayerSubtitleSafeInsets({
+  required EdgeInsets mediaPadding,
+  double viewportWidth = 844.0,
+  required bool controlsVisible,
+  required bool panelOpen,
+  required bool creditsOpen,
+  required bool lookupOpen,
+  required bool compactPip,
+  bool forNative = false,
+}) {
+  if (compactPip) {
+    return forNative
+        ? EdgeInsets.zero
+        : const EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 8.0);
+  }
+  final padL = math.max(0.0, mediaPadding.left);
+  final padR = math.max(0.0, mediaPadding.right);
+  final padB = math.max(0.0, mediaPadding.bottom);
+  final wideLandscape = viewportWidth >= 560.0;
+  final controlsBottom = math.max(10.0, padB + 4.0) + 98.0;
+
+  if (lookupOpen) {
+    return EdgeInsets.fromLTRB(
+      forNative ? padL : math.max(20.0, padL + 12.0),
+      0.0,
+      math.max(396.0, padR + 384.0),
+      math.max(46.0, padB + 36.0),
+    );
+  }
+  if (panelOpen) {
+    return EdgeInsets.fromLTRB(
+      forNative ? padL : math.max(20.0, padL + 12.0),
+      0.0,
+      math.max(344.0, padR + 336.0),
+      forNative ? padB : math.max(22.0, padB + 14.0),
+    );
+  }
+  if (creditsOpen) {
+    return EdgeInsets.fromLTRB(
+      forNative ? padL : math.max(20.0, padL + 12.0),
+      0.0,
+      math.max(324.0, padR + 312.0),
+      forNative ? padB : math.max(22.0, padB + 14.0),
+    );
+  }
+  if (controlsVisible) {
+    return EdgeInsets.fromLTRB(
+      wideLandscape
+          ? math.max(80.0, padL + 64.0)
+          : (forNative ? padL : math.max(20.0, padL + 12.0)),
+      0.0,
+      wideLandscape
+          ? math.max(80.0, padR + 64.0)
+          : (forNative ? padR : math.max(20.0, padR + 12.0)),
+      controlsBottom,
+    );
+  }
+  return forNative
+      ? EdgeInsets.zero
+      : EdgeInsets.fromLTRB(
+          math.max(20.0, padL + 12.0),
+          0.0,
+          math.max(20.0, padR + 12.0),
+          math.max(18.0, padB + 10.0),
+        );
+}
+
 /// Subtitle text overlay for the phone landscape player.
 /// Primary line >= 20px, secondary line >= 17px; shifts left when a right panel
 /// or lookup card is open (matching `U3-tracks` and `U7-lookup`).
@@ -287,29 +361,20 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
     );
 
     final media = MediaQuery.of(context);
-    final controlsBottom =
-        math.max(10.0, media.padding.bottom + 4.0) + 98.0;
-    final leftInset = compactPip
-        ? 8.0
-        : (lookupOpen || panelOpen || creditsOpen
-            ? 20.0
-            : (controlsVisible ? 80.0 : 20.0));
-    final rightInset = compactPip
-        ? 8.0
-        : (lookupOpen
-            ? 396.0
-            : (panelOpen
-                ? 344.0
-                : (creditsOpen
-                    ? 324.0
-                    : (controlsVisible ? 80.0 : 20.0))));
-    final bottomInset = compactPip
-        ? 8.0
-        : (lookupOpen
-            ? 46.0
-            : (panelOpen || creditsOpen
-                ? 22.0
-                : (controlsVisible ? controlsBottom : 18.0)));
+    final insets = resolvePhonePlayerSubtitleSafeInsets(
+      mediaPadding: media.padding,
+      viewportWidth: media.size.width,
+      controlsVisible: controlsVisible,
+      panelOpen: panelOpen,
+      creditsOpen: creditsOpen,
+      lookupOpen: lookupOpen,
+      compactPip: compactPip,
+      forNative: false,
+    );
+    final leftInset = insets.left;
+    final rightInset = insets.right;
+    final bottomInset = insets.bottom;
+    final controlsBottom = bottomInset;
 
     Widget subtitleChild = canTapWords ? content : IgnorePointer(child: content);
     if (controlsVisible && !compactPip && !lookupOpen) {

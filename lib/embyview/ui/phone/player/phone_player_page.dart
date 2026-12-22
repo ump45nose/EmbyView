@@ -654,6 +654,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   bool _captureActive = false;
   bool _customTextSubtitleActive = false;
   String? _lastCapturedSubtitleId;
+  EdgeInsets? _lastNativeSubtitleSafeInsets;
   int _lastGeneration = -1;
   String? _lastItemId;
   late final String _launchItemId;
@@ -844,6 +845,39 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _playerNavigator ??= Navigator.maybeOf(context);
   }
 
+  @override
+  void didUpdateWidget(PhonePlayerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      _clearNativeSubtitleSafeInsets(session: oldWidget.session);
+      _lastNativeSubtitleSafeInsets = null;
+      unawaited(_snapSub?.cancel());
+      _snap = widget.session.snapshot;
+      _lastGeneration = _snap.generation;
+      _lastItemId = _snapshotItemId(_snap);
+      _hasFirstFrame = _isFrameReady(_snap);
+      _snapSub = widget.session.changes.listen(_onSnapshot);
+    }
+  }
+
+  void _syncNativeSubtitleSafeInsets(EdgeInsets next) {
+    if (_exiting || _sessionClosedForWifiAsk) return;
+    if (_lastNativeSubtitleSafeInsets == next) return;
+    _lastNativeSubtitleSafeInsets = next;
+    unawaited(widget.session.setSubtitleSafeInsets(next));
+  }
+
+  void _clearNativeSubtitleSafeInsets({PlaybackSession? session}) {
+    final target = session ?? widget.session;
+    if (session == null && _lastNativeSubtitleSafeInsets == EdgeInsets.zero) {
+      return;
+    }
+    if (session == null) {
+      _lastNativeSubtitleSafeInsets = EdgeInsets.zero;
+    }
+    unawaited(target.setSubtitleSafeInsets(EdgeInsets.zero));
+  }
+
   Future<void> _loadInitialLevels() async {
     final bridge = widget.platformBridge;
     await Future.wait([
@@ -878,6 +912,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   @override
   void dispose() {
+    _exiting = true;
+    _clearNativeSubtitleSafeInsets();
     _osdCtrl.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _autoHideTimer?.cancel();
@@ -1623,6 +1659,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (next.phase == PlaybackPhase.ended && _learning.state.hasLookupOpen) {
       _closeLookup(resumeIfPausedByLookup: false);
     }
+    if (genChanged || itemChanged) {
+      _clearNativeSubtitleSafeInsets();
+    }
     if (genChanged) unawaited(_readNetworkWaiting());
     if (becameReady && widget.initialDemoState != null && !_demoStateApplied) {
       _demoTimer?.cancel();
@@ -1673,6 +1712,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (!st.hasLookupOpen && _lookupFadingOut) {
       _lookupFadingOut = false;
     }
+    _syncSubtitleCapture();
     setState(() {});
   }
 
@@ -2129,18 +2169,58 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         fmt.startsWith('text/');
   }
 
+  /// ASS keeps its authored styling, so the native layer draws it. Embedded ASS
+  /// also reports no cue text, which would leave a Flutter line empty.
+  ///
+  /// Flutter only takes over when it has the text and a reason to: word lookup
+  /// or masking in learning mode, or two tracks stacked as one group.
+  bool _nativeDrawsSelectedAss(SubtitleSnapshot? sub) {
+    final selId = _snap.selectedSubtitleId;
+    final fmt = _snap.subtitleTracks
+            .where((t) => t.id == selId)
+            .firstOrNull
+            ?.format
+            ?.trim()
+            .toLowerCase() ??
+        '';
+    if (fmt != 'ass' && fmt != 'ssa' && !fmt.endsWith('/x-ssa')) return false;
+    final hasText = sub != null &&
+        sub.generation == _snap.generation &&
+        sub.selectedTrackId == selId &&
+        (sub.cues?.isNotEmpty ?? false);
+    // Without text the translation cannot be told apart, so the native layer
+    // keeps drawing the whole line rather than leaving the screen empty.
+    if (!hasText) return _subtitleMask != LearningMaskMode.blind;
+    if (_learning.enabled && _learning.hasCues) return false;
+    return _subtitleMask == LearningMaskMode.bilingual &&
+        !(_snap.secondarySubtitleId?.isNotEmpty ?? false);
+  }
+
+  /// The mask in force right now: none while learning is off or peeking.
+  LearningMaskMode get _subtitleMask =>
+      widget.services.learning == null ||
+              !_learning.enabled ||
+              _learning.peeking
+          ? LearningMaskMode.bilingual
+          : _learning.maskMode;
+
   void _syncSubtitleCapture({bool forceReassert = false}) {
     final sub = _tracks.state.subtitleSnapshot;
-    _customTextSubtitleActive = _isSelectedTextSubtitle(_snap, sub);
+    _customTextSubtitleActive =
+        _isSelectedTextSubtitle(_snap, sub) && !_nativeDrawsSelectedAss(sub);
+    // Blind listening hides picture subtitles too, which Flutter never draws.
+    final wantCapture = _customTextSubtitleActive ||
+        (_subtitleMask == LearningMaskMode.blind &&
+            (_snap.selectedSubtitleId?.isNotEmpty ?? false));
     final trackChanged = _snap.selectedSubtitleId != _lastCapturedSubtitleId;
-    if (_customTextSubtitleActive == _captureActive &&
+    if (wantCapture == _captureActive &&
         !forceReassert &&
         !trackChanged) {
       return;
     }
     final shouldReassert =
-        _customTextSubtitleActive && _captureActive && (forceReassert || trackChanged);
-    _captureActive = _customTextSubtitleActive;
+        wantCapture && _captureActive && (forceReassert || trackChanged);
+    _captureActive = wantCapture;
     _lastCapturedSubtitleId = _snap.selectedSubtitleId;
     if (shouldReassert) {
       unawaited(() async {
@@ -2473,6 +2553,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   void _exitPlayer() {
+    _clearNativeSubtitleSafeInsets();
     final nav = _playerNavigator ?? (mounted ? Navigator.maybeOf(context) : null);
     final route = _playerRoute;
     if (nav == null || !nav.mounted || route == null || !route.isActive) {
@@ -2960,12 +3041,30 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   ? (learningState.selectedCue ?? learningState.displayCue)
                   : learningState.displayCue)
             : null;
+    // A second track alone also yields learning cues; they must not be drawn on
+    // top of an ASS line that the native layer is showing.
     final useLearningCue = activeLearningCue != null &&
+        !_nativeDrawsSelectedAss(tracksState.subtitleSnapshot) &&
         activeLearningCue.foreignText.trim().isNotEmpty;
-    final subtitlePrimary =
-        useLearningCue ? activeLearningCue.foreignText.trim() : subTexts.primary;
+    // An open lookup reveals its own sentence, or its words could not be tapped.
+    final mask = _subtitleMask;
+    final masked = mask != LearningMaskMode.bilingual;
+    final showForeignLine = switch (mask) {
+      LearningMaskMode.bilingual => true,
+      // A track that yields no learning cues at all (Chinese only, or mislabeled
+      // as Chinese) has no foreign line to single out, so it stays visible.
+      LearningMaskMode.foreignOnly => useLearningCue || !learningState.hasCues,
+      LearningMaskMode.blind => useLearningCue && lookupOpen,
+    };
+    final subtitlePrimary = !showForeignLine
+        ? null
+        : (useLearningCue
+              ? activeLearningCue.foreignText.trim()
+              : subTexts.primary);
     final learningTranslation = activeLearningCue?.translation?.trim();
-    final subtitleSecondary = useLearningCue
+    final subtitleSecondary = masked
+        ? null
+        : useLearningCue
         ? ((learningTranslation != null && learningTranslation.isNotEmpty)
               ? learningTranslation
               : (subTexts.secondary != null &&
@@ -2974,6 +3073,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     : null))
         : subTexts.secondary;
     final canTapSubtitleWords = useLearningCue &&
+        showForeignLine &&
         !_inPip &&
         !_locked &&
         !panelOpen &&
@@ -2994,6 +3094,24 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         !_mobileGateOpen &&
         !isFailed &&
         _hasFirstFrame;
+    final media = MediaQuery.of(context);
+    final nativeSubtitleSafeInsets = (_inPip ||
+            _exiting ||
+            isFailed ||
+            _sessionClosedForWifiAsk ||
+            !_hasFirstFrame)
+        ? EdgeInsets.zero
+        : resolvePhonePlayerSubtitleSafeInsets(
+            mediaPadding: media.padding,
+            viewportWidth: media.size.width,
+            controlsVisible: controlsWanted,
+            panelOpen: sidePanelOpen,
+            creditsOpen: showCreditsNext,
+            lookupOpen: lookupOpen,
+            compactPip: _inPip,
+            forNative: true,
+          );
+    _syncNativeSubtitleSafeInsets(nativeSubtitleSafeInsets);
     if (controlsWanted != _osdTarget) {
       _osdTarget = controlsWanted;
       if (PhoneMotion.isDisabled(context)) {

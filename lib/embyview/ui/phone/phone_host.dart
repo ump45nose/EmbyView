@@ -374,19 +374,64 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
 
   void _onZonesLoaded(List<ZoneTile> zones) {
     if (zones.isEmpty) return;
+    _applyUpdatedZones(zones, allowEmpty: false);
+  }
+
+  void _onZonesUpdated(List<ZoneTile> zones) {
+    _homeCache.clear();
+    _applyUpdatedZones(zones, allowEmpty: true);
+  }
+
+  void _applyUpdatedZones(List<ZoneTile> zones, {required bool allowEmpty}) {
+    if (zones.isEmpty && !allowEmpty) return;
     final nav = _navLogic;
     if (nav != null) {
       nav.setZones(zones);
-      unawaited(nav.prefetchZoneRails());
-    }
-    setState(() {
-      _zones = zones;
-      _lastZoneId ??= zones.first.id;
-      if (_root case _PhoneZoneHomeRoot(:final zoneId) when zoneId.isEmpty) {
-        _root = _PhoneZoneHomeRoot(zones.first.id);
-      } else if (_root case _PhoneZoneWallRoot(:final zoneId) when zoneId.isEmpty) {
-        _root = _PhoneZoneWallRoot(zones.first.id);
+      if (zones.isNotEmpty) {
+        unawaited(nav.prefetchZoneRails());
       }
+    }
+    final validIds = {for (final z in zones) z.id};
+    setState(() {
+      _zones = List<ZoneTile>.unmodifiable(zones);
+      if (_lastZoneId != null && !validIds.contains(_lastZoneId)) {
+        _lastZoneId = zones.firstOrNull?.id;
+      } else {
+        _lastZoneId ??= zones.firstOrNull?.id;
+      }
+
+      // If the active root zone was deleted, fall back cleanly to Home instead
+      // of leaving a dead or blank screen when returning from Settings.
+      switch (_root) {
+        case _PhoneZoneHomeRoot(:final zoneId):
+          if (zoneId.isEmpty && zones.isNotEmpty) {
+            _root = _PhoneZoneHomeRoot(zones.first.id);
+          } else if (zoneId.isNotEmpty && !validIds.contains(zoneId)) {
+            _root = const _PhoneHomeRoot();
+            _preservedViewKeys.remove(
+              ValueKey('route_root_zone_home_$zoneId'),
+            );
+          }
+        case _PhoneZoneWallRoot(:final zoneId):
+          if (zoneId.isEmpty && zones.isNotEmpty) {
+            _root = _PhoneZoneWallRoot(zones.first.id);
+          } else if (zoneId.isNotEmpty && !validIds.contains(zoneId)) {
+            _root = const _PhoneHomeRoot();
+            _preservedViewKeys.remove(
+              ValueKey('route_root_zone_wall_$zoneId'),
+            );
+          }
+        case _PhoneHomeRoot() || _PhoneFavRoot() || _PhoneDownloadsRoot():
+          break;
+      }
+
+      // Drop any pushed wall routes beneath settings that pointed to a deleted zone.
+      _stack.removeWhere(
+        (route) =>
+            route is _PhoneWallRoute &&
+            route.zoneId != null &&
+            !validIds.contains(route.zoneId),
+      );
     });
   }
 
@@ -1325,6 +1370,9 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             onBack: _handleBack,
             onOpenVocab: _openVocab,
             onSwitchUser: _openUsers,
+            onAddAccount: () => _openLogin(EvLoginStep.users),
+            onSwitchServer: () => _openLogin(EvLoginStep.server),
+            onZonesChanged: _onZonesUpdated,
             onSignedOut: () {
               if (!mounted) return;
               setState(() {

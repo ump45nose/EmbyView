@@ -107,6 +107,12 @@ void main() {
     });
 
     testWidgets('home hero renders EvMediaActions, resume line, and full-bleed backdrop without dots', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
       var restarted = false;
       await tester.pumpWidget(
         _wrap(

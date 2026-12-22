@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
@@ -171,6 +172,32 @@ typedef PhoneHeroActionCallback = void Function(
   bool? favoriteValue,
 });
 
+/// Computes the full-bleed phone hero height so the first row heading
+/// ("继续观看") sits near 85–86% of full screen height on portrait screens
+/// while keeping enough vertical room on compact landscape screens.
+double phoneHomeHeroHeight(
+  Size viewportSize, {
+  required double topBarClearance,
+}) {
+  final proportional = viewportSize.height * 0.855;
+  final isLandscape = viewportSize.width > viewportSize.height;
+  if (!isLandscape && viewportSize.height >= 480) {
+    return proportional;
+  }
+  return math.max(proportional, topBarClearance + 292.0);
+}
+
+/// Computes continue-watching landscape card width matching `proto.js` `fit(15)`:
+/// ~73–74% of portrait screen width so one card dominates and the next peeks
+/// ~25% on the right, scaling cleanly to multi-card rows on landscape widths.
+double phoneContinueCardWidth(double screenWidth) {
+  const pagePad = PhoneMetrics.pagePadding;
+  const gap = 12.0;
+  final avail = math.max(120.0, screenWidth - pagePad);
+  final n = math.max(1, ((avail / (240.0 + gap)) - 0.25).round());
+  return (avail - n * gap) / (n + 0.25);
+}
+
 /// Phone home & zone browse page (pure presentation).
 class PhoneHomePage extends StatelessWidget {
   const PhoneHomePage({
@@ -265,6 +292,7 @@ class PhoneHomePage extends StatelessWidget {
       );
     }
 
+    final theme = EvTheme.of(context);
     return PhoneShellScaffold(
       activeTabId: activeTabId,
       onSelectTabId: onSelectTabId,
@@ -274,6 +302,7 @@ class PhoneHomePage extends StatelessWidget {
               ? 0
               : 108,
       hasDarkTopBackdrop:
+          !theme.isPaper &&
           !state.loading &&
           !state.showingError &&
           !state.emptyLibraries &&
@@ -547,7 +576,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
           PhoneMetrics.pagePadding,
           topBarClearance,
           PhoneMetrics.pagePadding,
-          16,
+          12,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.end,
@@ -567,17 +596,24 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
                     maxHeight: 74,
                   ),
                   child: hero.logo != null
-                      ? Image(
-                          image: hero.logo!,
-                          height: 68,
-                          fit: BoxFit.contain,
+                      ? Stack(
                           alignment: Alignment.bottomLeft,
-                          errorBuilder: (_, _, _) => Text(
-                            hero.displayTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: PhoneText.title(theme, size: 30),
-                          ),
+                          children: [
+                            // White title art would vanish into the pale fog.
+                            if (theme.isPaper) _HeroLogoShadow(logo: hero.logo!),
+                            Image(
+                              image: hero.logo!,
+                              height: 68,
+                              fit: BoxFit.contain,
+                              alignment: Alignment.bottomLeft,
+                              errorBuilder: (_, _, _) => Text(
+                                hero.displayTitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: PhoneText.title(theme, size: 30),
+                              ),
+                            ),
+                          ],
                         )
                       : Text(
                           hero.displayTitle,
@@ -592,7 +628,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
               const SizedBox(height: 10),
               PhoneStaggeredEntrance(
                 index: 1,
-                child: _HeroMetaRow(
+                child: PhoneHeroMetaRow(
                   score: hero.score,
                   items: hero.metaItems,
                 ),
@@ -697,13 +733,24 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
         ? 0
         : _localHeroIndex.clamp(0, heroes.length - 1);
     final hero = heroes.isNotEmpty ? heroes[activeIdx] : state.hero;
-    final screenH = MediaQuery.sizeOf(context).height;
+    final screenSize = MediaQuery.sizeOf(context);
+    final screenW = screenSize.width;
     final topInset = MediaQuery.paddingOf(context).top;
-    final topBarClearance = (topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop) + 64.0;
-    // Place the hero block at the lower portion of the first screen so the
-    // first shelf header + top of cards peek right above the floating tab bar.
-    final heroMinHeight = (screenH - 210.0).clamp(430.0, 650.0);
-    final hasDarkTopBackdrop = hero?.backdrop != null && _overHeroBackdrop;
+    final topBarClearance =
+        (topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop) + 64.0;
+    // Proportional hero height so "继续观看" lands near ~85.5–86% of full
+    // screen height across portrait viewports without overflowing landscape.
+    final heroMinHeight = phoneHomeHeroHeight(
+      screenSize,
+      topBarClearance: topBarClearance,
+    );
+    final continueCardW = phoneContinueCardWidth(screenW);
+    final continueRailH = continueCardW * 9.0 / 16.0 + 34.0;
+    // Paper theme paints a warm light brightening layer across the status bar
+    // and top bar, so status bar icons remain dark in paper theme and light in
+    // cinema theme.
+    final hasDarkTopBackdrop =
+        !theme.isPaper && hero?.backdrop != null && _overHeroBackdrop;
 
     return PhoneSystemUiRegion(
       hasDarkTopBackdrop: hasDarkTopBackdrop,
@@ -714,10 +761,10 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
             image: hero?.backdrop,
             fallbackImage: hero?.fallbackThumb,
             scrollOffsetListenable: _scrollOffsetNotifier,
-            paperFadeStart: 0.28,
-            paperFadeEnd: 0.56,
-            cinemaFadeStart: 0.34,
-            cinemaFadeEnd: 0.72,
+            paperFadeStart: 0.36,
+            paperFadeEnd: 0.68,
+            cinemaFadeStart: 0.38,
+            cinemaFadeEnd: 0.76,
             swapDirection: _heroSwapDirection,
             pageController: heroes.length > 1 ? _heroPageController : null,
             pageImages: heroes.length > 1
@@ -803,23 +850,24 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
                             showChevron: widget.onTapContinueAll != null,
                             onTap: widget.onTapContinueAll,
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 10),
                           SizedBox(
-                            height: 146,
+                            height: continueRailH,
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: PhoneMetrics.pagePadding,
                               ),
                               itemCount: state.continueWatching.length,
-                              separatorBuilder: (_, _) => const SizedBox(width: 10),
+                              separatorBuilder: (_, _) => const SizedBox(width: 12),
                               itemBuilder: (context, index) {
                                 final item = state.continueWatching[index];
                                 return PhonePressScale(
                                   child: GestureDetector(
+                                    key: Key('ev_phone_continue_card_$index'),
                                     onTap: () => widget.onTapResumeItem?.call(item.card),
                                     child: SizedBox(
-                                      width: 200,
+                                      width: continueCardW,
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
@@ -829,7 +877,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
                                                 resolveArtworkImage(
                                                   item.card.art.landscape,
                                                   physicalWidth:
-                                                      (200 *
+                                                      (continueCardW *
                                                               MediaQuery.devicePixelRatioOf(
                                                                 context,
                                                               ))
@@ -846,7 +894,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
                                                     : item.card.title,
                                             fallbackColor:
                                                 item.card.art.landscape.fallbackColor,
-                                            width: 200,
+                                            width: continueCardW,
                                             progress: item.progress,
                                           ),
                                           const SizedBox(height: 8),
@@ -939,89 +987,33 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
   }
 }
 
-class _HeroMetaRow extends StatelessWidget {
-  const _HeroMetaRow({
-    this.score,
-    this.items = const [],
-  });
+class _HeroLogoShadow extends StatelessWidget {
+  const _HeroLogoShadow({required this.logo});
 
-  final String? score;
-  final List<String> items;
+  final ImageProvider<Object> logo;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final dividerColor = theme.isPaper
-        ? const Color(0xFFD1CFC5)
-        : theme.ink.withValues(alpha: 0.24);
-    final starColor = theme.isPaper
-        ? const Color(0xFFD97757)
-        : const Color(0xFFF5B73B);
-    final pillBg = theme.isPaper
-        ? const Color(0xFFF0EEE6)
-        : const Color.fromRGBO(255, 255, 255, 0.14);
-
-    final children = <Widget>[];
-    if (score != null && score!.isNotEmpty) {
-      children.add(
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: pillBg,
-            borderRadius: BorderRadius.circular(8),
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Transform.translate(
+      offset: const Offset(0, 1),
+      child: ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+        child: ColorFiltered(
+          colorFilter: const ColorFilter.mode(
+            Color.fromRGBO(20, 20, 19, 0.60),
+            BlendMode.srcIn,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              EvIcon(EvIcons.star, size: 13, color: starColor, active: false),
-              const SizedBox(width: 4),
-              Text(
-                score!,
-                style: PhoneText.body(
-                  theme,
-                  size: 14,
-                  weight: FontWeight.w700,
-                  color: theme.ink,
-                  tabular: true,
-                ),
-              ),
-            ],
+          child: Image(
+            image: logo,
+            height: 68,
+            fit: BoxFit.contain,
+            alignment: Alignment.bottomLeft,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
           ),
         ),
-      );
-    }
-    for (final item in items) {
-      if (children.isNotEmpty) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Container(
-              width: 1,
-              height: 12,
-              color: dividerColor,
-            ),
-          ),
-        );
-      }
-      children.add(
-        Text(
-          item,
-          style: PhoneText.body(
-            theme,
-            size: 14,
-            color: PhoneColors.subtle(theme),
-            tabular: true,
-          ),
-        ),
-      );
-    }
-
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      runSpacing: 6,
-      children: children,
-    );
-  }
+      ),
+    ),
+  );
 }
 
 class _HomeLoadingBody extends StatelessWidget {

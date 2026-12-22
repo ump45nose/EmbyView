@@ -48,6 +48,7 @@ class _SettingsSubpageScaffoldState extends State<_SettingsSubpageScaffold> {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return PhoneSystemUiRegion(
       child: ColoredBox(
@@ -59,7 +60,7 @@ class _SettingsSubpageScaffoldState extends State<_SettingsSubpageScaffold> {
             PhoneScrollOffsetObserver(
               tracker: _scrollOffset,
               child: SingleChildScrollView(
-                padding: EdgeInsets.only(bottom: 72 + bottomInset),
+                padding: EdgeInsets.only(bottom: 32 + bottomPad + bottomInset),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -91,16 +92,11 @@ class _SettingsSubpageScaffoldState extends State<_SettingsSubpageScaffold> {
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
               top: PhoneMetrics.topBarPaddingTop,
-              child: EvIconButton(
+              child: PhoneBackButton(
                 key: widget.backKey,
-                icon: EvIcons.left,
-                size: PhoneMetrics.iconBtnSize,
-                iconSize: 22,
-                semanticLabel: '返回',
                 onPressed: widget.onBack,
               ),
             ),
-            const PhoneBottomFade(height: 60),
           ],
         ),
       ),

@@ -375,6 +375,30 @@ class PhonePlayerLockButton extends StatelessWidget {
   }
 }
 
+/// Minimum pixel spacing (in logical dp) between any two adjacent chapter
+/// notches required to draw chapter ticks on the phone player progress bar.
+const double kPhonePlayerMinChapterTickSpacingDp = 12.0;
+
+/// Returns whether chapter ticks should be rendered for interior chapter
+/// fractions (strictly in `(0, 1)`) within a progress bar of [trackWidth] dp.
+///
+/// If ANY two adjacent ticks are closer than [kPhonePlayerMinChapterTickSpacingDp],
+/// returns `false` so the entire progress bar renders as one clean line.
+bool shouldDrawPhonePlayerChapterTicks(
+  List<double> chapterFractions,
+  double trackWidth, {
+  double minSpacingDp = kPhonePlayerMinChapterTickSpacingDp,
+}) {
+  if (trackWidth <= 0 || chapterFractions.isEmpty) return false;
+  if (chapterFractions.length < 2) return true;
+  final sorted = List<double>.of(chapterFractions)..sort();
+  for (var i = 1; i < sorted.length; i++) {
+    final gapDp = (sorted[i] - sorted[i - 1]) * trackWidth;
+    if (gapDp + 1e-6 < minSpacingDp) return false;
+  }
+  return true;
+}
+
 /// Interactive progress bar with chapter segments, intro highlight, buffer fill, and knob.
 class PhonePlayerProgressBar extends StatefulWidget {
   const PhonePlayerProgressBar({
@@ -449,6 +473,10 @@ class _PhonePlayerProgressBarState extends State<PhonePlayerProgressBar> {
                 ch.start < widget.duration)
               _fraction(ch.start),
         ];
+        final showChapterTicks = shouldDrawPhonePlayerChapterTicks(
+          chapterFracs,
+          width,
+        );
         return GestureDetector(
           key: const Key('phone_player_progress_bar'),
           behavior: HitTestBehavior.opaque,
@@ -537,16 +565,21 @@ class _PhonePlayerProgressBarState extends State<PhonePlayerProgressBar> {
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
-                // Chapter notches
-                for (final frac in chapterFracs)
-                  Positioned(
-                    left: (width * frac - 1.5).clamp(2.0, math.max(2.0, width - 5.0)),
-                    child: SizedBox(
-                      width: 3,
-                      height: _dragging ? 10 : 7,
-                      child: const ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.55)),
+                // Chapter notches (omitted entirely when min adjacent spacing < 12dp)
+                if (showChapterTicks)
+                  for (var i = 0; i < chapterFracs.length; i++)
+                    Positioned(
+                      key: Key('phone_player_chapter_notch_$i'),
+                      left: (width * chapterFracs[i] - 1.5)
+                          .clamp(2.0, math.max(2.0, width - 5.0)),
+                      child: SizedBox(
+                        width: 3,
+                        height: _dragging ? 10 : 7,
+                        child: const ColoredBox(
+                          color: Color.fromRGBO(0, 0, 0, 0.55),
+                        ),
+                      ),
                     ),
-                  ),
                 // Knob (1rem = 16px, white halo 0 0 0 .3rem rgba(255,255,255,.18))
                 if (widget.showKnob)
                   Positioned(
