@@ -246,7 +246,7 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
       onExit: (_) => setState(() => _hovered = false),
       child: Padding(
         key: const Key('ev_detail_episodes_section'),
-        padding: EdgeInsets.only(bottom: s.rem(1.5)),
+        padding: EdgeInsets.only(bottom: s.rem(1.25)),
         child: LayoutBuilder(builder: (ctx, c) {
           final vw = c.hasBoundedWidth && c.maxWidth > 0 ? c.maxWidth : s.size.width;
           final rowInnerW = math.max(0.0, vw - g * 2);

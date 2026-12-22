@@ -3338,6 +3338,127 @@ void main() {
         expect(deskMovieHero.height, closeTo(deskSize.height - deskScale.rem(10.5), 1.0));
       },
     );
+
+    testWidgets(
+      'R5 addendum 2: next-up badge sits bottom-left above progress bar, subtitle badge stays top-left, cast/collection titles omit counts, and episodes-to-similar spacing matches mockup',
+      (tester) async {
+        const deskSize = Size(1728, 945);
+        tester.view.physicalSize = deskSize;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final seriesCard = _makeCard(
+          id: 's_r5',
+          title: '测试剧集',
+          kind: MediaKind.series,
+          year: 2024,
+        );
+        const s1 = SeasonSummary(id: 'sea_r5_1', number: 1, name: '第 1 季', total: 3, playedCount: 1);
+        const ep1 = EpisodeCard(
+          card: MediaCard(id: 'ep_r5_1', title: '开端', kind: MediaKind.episode, duration: Duration(minutes: 48)),
+          episodeNumber: 1,
+          played: true,
+        );
+        const ep2 = EpisodeCard(
+          card: MediaCard(id: 'ep_r5_2', title: '转折', kind: MediaKind.episode, duration: Duration(minutes: 48)),
+          episodeNumber: 2,
+          resumePosition: Duration(minutes: 17),
+        );
+        final data = _FakeDetailData(
+          details: {
+            's_r5': MediaDetail(
+              card: seriesCard,
+              resume: ResumeCard(
+                card: seriesCard,
+                episode: ep2.card,
+                target: PlayTarget(
+                  itemId: ep2.card.id,
+                  seriesId: 's_r5',
+                  seasonId: 'sea_r5_1',
+                  episodeNumber: 2,
+                  startAt: const Duration(minutes: 17),
+                ),
+                position: const Duration(minutes: 17),
+                duration: const Duration(minutes: 48),
+              ),
+              collectionItems: [
+                for (var i = 0; i < 3; i++)
+                  _makeCard(id: 'col_$i', title: '合集片 $i', year: 2020 + i),
+              ],
+            ),
+          },
+          seasonsBySeries: {'s_r5': const [s1]},
+          episodesBySeason: {
+            's_r5:sea_r5_1': SeasonEpisodes(season: s1, episodes: [ep1, ep2], playedCount: 1),
+          },
+          peopleByItem: {
+            's_r5': [
+              for (var i = 0; i < 4; i++)
+                PersonCredit(id: 'p_$i', name: '演员 $i', role: 'Actor'),
+            ],
+          },
+          similarByItem: {
+            's_r5': [
+              for (var i = 0; i < 6; i++)
+                _makeCard(id: 'sim_r5_$i', title: '相似 $i', year: 2023),
+            ],
+          },
+        );
+        final subs = _FakeSubtitles(
+          availabilityById: {
+            'ep_r5_1': const SubtitleAvailability(chinese: ChineseSubtitleState.complete),
+            'ep_r5_2': const SubtitleAvailability(chinese: ChineseSubtitleState.complete),
+          },
+        );
+        final h = _createHarness(
+          initialPrefs: const LocalPreferences(
+            uiSize: UiSizePreference.desk,
+            detailTrailerDelay: null,
+            themeMusic: false,
+          ),
+          data: data,
+          subtitles: subs,
+        );
+        addTearDown(h.dispose);
+
+        await tester.pumpWidget(_wrapDetail(
+          h,
+          size: deskSize,
+          child: const EvDetailPage(itemId: 's_r5', enableAnimations: false),
+        ));
+        await tester.pumpAndSettle();
+
+        // 1. On next-up episode (ep_r5_2): subtitle badge stays top-left, next-up sits bottom-left cleanly above progress bar.
+        final ep1Sub = tester.getRect(find.byKey(const Key('ev_episode_sub_badge_ep_r5_1')));
+        final ep2Sub = tester.getRect(find.byKey(const Key('ev_episode_sub_badge_ep_r5_2')));
+        final ep2Next = tester.getRect(find.byKey(const Key('ev_episode_next_ep_r5_2')));
+        final ep2Prog = tester.getRect(find.byKey(const Key('ev_episode_progress_ep_r5_2')));
+        expect(ep2Sub.top, closeTo(ep1Sub.top, 1.0));
+        expect(ep2Next.top, greaterThan(ep2Sub.bottom));
+        expect(ep2Next.bottom, lessThanOrEqualTo(ep2Prog.top - 4.0));
+
+        // 2. Cast shelf and collection shelf titles omit count badges, while season progress remains.
+        expect(find.text('演职员'), findsOneWidget);
+        expect(find.text('4 位'), findsNothing);
+        expect(find.text('合集内容'), findsOneWidget);
+        expect(find.text('3 部'), findsNothing);
+        expect(find.text('1 / 3'), findsOneWidget);
+
+        // 3. Tightened vertical spacing from episode subtitle center to next shelf title center (~68pt at desk).
+        final epSubText = tester.getRect(
+          find.descendant(
+            of: find.byKey(const Key('ev_episode_card_ep_r5_2')),
+            matching: find.text('剩 31 分钟'),
+          ),
+        );
+        final nextShelfTitle = tester.getRect(find.text('合集内容'));
+        final centerDelta = nextShelfTitle.center.dy - epSubText.center.dy;
+        expect(centerDelta, inInclusiveRange(56.0, 74.0));
+      },
+    );
   });
 }
 

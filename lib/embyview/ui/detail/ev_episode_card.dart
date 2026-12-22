@@ -318,11 +318,12 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
             ),
           ),
         ),
-        // Top-left badge: `▶ 下一集` (if next-up) and subtitle status badge (bottom-left when next-up occupies top-left)
+        // Top-left: subtitle status badge (fixed position across all episodes);
+        // bottom-left: `▶ 下一集` pill seated cleanly above the 4px progress bar.
         if (widget.isNextUp)
           Positioned(
             left: s.rem(0.6),
-            top: s.rem(0.6),
+            bottom: s.rem(0.7),
             child: Container(
               key: Key('ev_episode_next_${widget.episode.card.id}'),
               height: s.rem(1.6),
@@ -344,8 +345,7 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
         if (b.visible)
           Positioned(
             left: s.rem(0.5),
-            top: widget.isNextUp ? null : s.rem(0.5),
-            bottom: widget.isNextUp ? (prog != null ? s.rem(0.7) : s.rem(0.5)) : null,
+            top: s.rem(0.5),
             child: _subBadge(t, s, b),
           ),
         // Top-right: watched checkmark (fades out on hover)

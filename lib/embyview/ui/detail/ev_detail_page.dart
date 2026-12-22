@@ -1130,7 +1130,6 @@ class _EvDetailPageState extends State<EvDetailPage> {
           EvShelf(
             key: const Key('ev_detail_collection_shelf'),
             title: '合集内容',
-            badge: '${d.collectionItems.length} 部',
             itemCount: d.collectionItems.length,
             style: EvCardStyle.poster,
             itemBuilder: (_, i) {
