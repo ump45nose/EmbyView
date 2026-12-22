@@ -198,6 +198,8 @@ class _FakeImmersion implements ImmersionPlayback {
 }
 
 class _ScriptedLoginBackend implements EvLoginBackend {
+  _ScriptedLoginBackend({this.onDiscover});
+  final Stream<List<EvDiscoveredServer>> Function()? onDiscover;
   int connectCalls = 0;
   int trustCalls = 0;
   int signInUserCalls = 0;
@@ -218,6 +220,7 @@ class _ScriptedLoginBackend implements EvLoginBackend {
 
   @override
   Stream<List<EvDiscoveredServer>> discoverServers() =>
+      onDiscover?.call() ??
       Stream<List<EvDiscoveredServer>>.value(EvLoginDemoData.discoveredServers);
 
   @override
@@ -1257,6 +1260,71 @@ void main() {
           await prefs.close();
         });
       }
+    });
+
+    testWidgets('scan dot is static gray when no LAN server is found, and pulses while scanning or found', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 1. Scanning in progress -> pulsing accent dot.
+      final scanningStream = StreamController<List<EvDiscoveredServer>>();
+      addTearDown(() => unawaited(scanningStream.close()));
+      await tester.pumpWidget(
+        _wrap(
+          ThemeMode.cinema,
+          disableAnimations: false,
+          EvLoginPage(
+            key: const ValueKey('scan_dot_scanning'),
+            backend: _ScriptedLoginBackend(onDiscover: () => scanningStream.stream),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('正在扫描局域网里的 Emby…'), findsOneWidget);
+      expect(find.byKey(const Key('ev_login_scan_dot_ping')), findsOneWidget);
+      final scanningDec =
+          tester.widget<Container>(find.byKey(const Key('ev_login_scan_dot_core'))).decoration
+              as BoxDecoration;
+      expect(scanningDec.color, isNot(EvTheme.cinema.ink4));
+
+      // 2. Scan completes with no server found -> static gray (ink4) dot, no ping ring.
+      unawaited(scanningStream.close());
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('局域网里未找到 Emby 服务器'), findsOneWidget);
+      expect(find.byKey(const Key('ev_login_scan_dot_ping')), findsNothing);
+      final emptyDec =
+          tester.widget<Container>(find.byKey(const Key('ev_login_scan_dot_core'))).decoration
+              as BoxDecoration;
+      expect(emptyDec.color, EvTheme.cinema.ink4);
+
+      // 3. Server found -> keeps pulsing accent dot.
+      await tester.pumpWidget(
+        _wrap(
+          ThemeMode.cinema,
+          disableAnimations: false,
+          EvLoginPage(
+            key: const ValueKey('scan_dot_found'),
+            backend: _ScriptedLoginBackend(
+              onDiscover: () => Stream.value(EvLoginDemoData.discoveredServers),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('在局域网里找到 2 台'), findsOneWidget);
+      expect(find.byKey(const Key('ev_login_scan_dot_ping')), findsOneWidget);
+      final foundDec =
+          tester.widget<Container>(find.byKey(const Key('ev_login_scan_dot_core'))).decoration
+              as BoxDecoration;
+      expect(foundDec.color, isNot(EvTheme.cinema.ink4));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     });
   });
 }
