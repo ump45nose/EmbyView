@@ -8,6 +8,7 @@ import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/focus/ev_hold_repeat.dart';
 import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
+import 'package:moonfin/util/platform_detection.dart';
 
 /// Diagnostic trace callback for back-key events handled by [EvFocusRoot].
 ///
@@ -15,6 +16,8 @@ import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 /// structured key metadata and timer decisions.
 typedef EvBackKeyTraceCallback =
     void Function(String event, Map<String, Object?> details);
+
+typedef EvOsKeyQuery = Future<bool?> Function(int virtualKey);
 
 /// Pure state machine tracking back-key short-press vs long-press hold timing.
 ///
@@ -26,6 +29,7 @@ class EvBackHoldTracker {
   EvBackHoldTracker({
     required this.holdDuration,
     required this.isPhysicalKeyPressed,
+    this.isOsKeyPressed,
     this.onBack,
     this.onBackHold,
     this.onTrace,
@@ -33,11 +37,13 @@ class EvBackHoldTracker {
 
   Duration holdDuration;
   final bool Function(PhysicalKeyboardKey physicalKey) isPhysicalKeyPressed;
+  EvOsKeyQuery? isOsKeyPressed;
   VoidCallback? onBack;
   VoidCallback? onBackHold;
   EvBackKeyTraceCallback? onTrace;
 
   Timer? _timer;
+  Timer? _osPoll;
   PhysicalKeyboardKey? _heldPhysicalKey;
   LogicalKeyboardKey? _heldLogicalKey;
   bool _holdFired = false;
@@ -62,6 +68,8 @@ class EvBackHoldTracker {
   void _clearHeldState() {
     _timer?.cancel();
     _timer = null;
+    _osPoll?.cancel();
+    _osPoll = null;
     _heldPhysicalKey = null;
     _heldLogicalKey = null;
     _holdFired = false;
@@ -114,13 +122,87 @@ class EvBackHoldTracker {
   }
 
   void arm(KeyDownEvent event, {required String source}) {
-    _timer?.cancel();
+    _clearHeldState();
     _heldPhysicalKey = event.physicalKey;
     _heldLogicalKey = event.logicalKey;
-    _holdFired = false;
-    _physicalKeyAliased = false;
-    _timer = Timer(holdDuration, _onTimer);
+    final query = isOsKeyPressed;
+    final vk = switch (event.logicalKey) {
+      LogicalKeyboardKey.escape => 0x1b, // VK_ESCAPE
+      LogicalKeyboardKey.browserBack => 0xa6, // VK_BROWSER_BACK
+      _ => null,
+    };
+    if (query != null &&
+        PlatformDetection.isWindows &&
+        event.physicalKey.usbHidUsage == 0x1600000000 &&
+        vk != null) {
+      _watchOsKey(query, vk);
+    } else {
+      _timer = Timer(holdDuration, _onTimer);
+    }
     traceKeyEvent(event, source: source, decision: 'armed', held: false);
+  }
+
+  // Windows may never send KeyUp for injected scan-code-zero events.
+  // Keep watching after a hold so the next press can arm again.
+  void _watchOsKey(EvOsKeyQuery query, int vk) {
+    const interval = Duration(milliseconds: 50);
+    late final Timer poll;
+    var pending = false;
+    var sample = 0;
+
+    Future<void> check({bool deadline = false}) async {
+      // The deadline needs a fresh sample, even if a prior call is late.
+      if (pending && !deadline) return;
+      pending = true;
+      final id = ++sample;
+      bool? pressed;
+      try {
+        pressed = await query(vk).timeout(interval);
+      } catch (_) {
+        // A missing or unresponsive host leaves the original timer in charge.
+      }
+      if (!poll.isActive || id != sample) return;
+      pending = false;
+      if (pressed == null) {
+        poll.cancel();
+        if (_holdFired) {
+          _clearHeldState();
+        } else if (deadline) {
+          _onTimer();
+        }
+        return;
+      }
+      if (pressed && !deadline) return;
+      final held = _holdFired;
+      final physical = _heldPhysicalKey!;
+      final logical = _heldLogicalKey;
+      if (pressed) {
+        _holdFired = true;
+      } else {
+        _clearHeldState();
+      }
+      _traceTimer(
+        physicalKey: physical,
+        logicalKey: logical,
+        decision: pressed
+            ? 'hold_os_pressed'
+            : (held ? 'release_after_hold_os' : 'short_os_released'),
+      );
+      if (pressed) {
+        onBackHold?.call();
+      } else if (!held) {
+        onBack?.call();
+      }
+    }
+
+    _timer = Timer(holdDuration, () {
+      if (poll.isActive) {
+        unawaited(check(deadline: true));
+      } else {
+        _onTimer();
+      }
+    });
+    _osPoll = poll = Timer.periodic(interval, (_) => unawaited(check()));
   }
 
   /// Processes events related to an already-armed back key press.
@@ -229,6 +311,7 @@ class EvFocusRoot extends StatefulWidget {
     this.onBackKeyDownDismiss,
     this.shouldIgnoreBackKey,
     this.onBackKeyTrace,
+    this.isOsKeyPressed,
     this.backHoldDuration = const Duration(milliseconds: 600),
     this.onPrevZone,
     this.onNextZone,
@@ -258,6 +341,7 @@ class EvFocusRoot extends StatefulWidget {
 
   /// Optional trace sink reporting back-key events and hold timer decisions.
   final EvBackKeyTraceCallback? onBackKeyTrace;
+  final EvOsKeyQuery? isOsKeyPressed;
 
   final Duration backHoldDuration;
   final VoidCallback? onPrevZone;
@@ -283,6 +367,7 @@ class _EvFocusRootState extends State<EvFocusRoot> {
   Offset? _lastPointerPos;
   late final EvBackHoldTracker _backTracker = EvBackHoldTracker(
     holdDuration: widget.backHoldDuration,
+    isOsKeyPressed: widget.isOsKeyPressed,
     isPhysicalKeyPressed: (key) =>
         HardwareKeyboard.instance.physicalKeysPressed.contains(key),
     onBack: () {
@@ -317,6 +402,7 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     super.didUpdateWidget(oldWidget);
     _backTracker
       ..holdDuration = widget.backHoldDuration
+      ..isOsKeyPressed = widget.isOsKeyPressed
       ..onTrace = widget.onBackKeyTrace;
     if (oldWidget.modalityController == null &&
         widget.modalityController != null) {

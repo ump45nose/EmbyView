@@ -386,6 +386,15 @@ bool FlutterWindow::OnCreate() {
           return;
         }
 
+        if (method == "isBackKeyPressed") {
+          const auto* vk = std::get_if<int32_t>(method_call.arguments());
+          const bool pressed =
+              vk && (*vk == VK_ESCAPE || *vk == VK_BROWSER_BACK) &&
+              (::GetAsyncKeyState(*vk) & 0x8000) != 0;
+          result->Success(flutter::EncodableValue(pressed));
+          return;
+        }
+
         if (method == "exitProcess") {
           const int exit_code = ParseExitCodeArgument(method_call.arguments());
           result->Success();
