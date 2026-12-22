@@ -103,6 +103,9 @@ final class SettingsLogic extends ChangeNotifier {
          account: services.accounts.snapshot,
          buildInfo: buildInfo,
          mediaStatus: services.preferences.current.mediaFolder,
+         zoneTiles: List<ZoneTile>.unmodifiable(
+           services.data?.cachedZones() ?? const <ZoneTile>[],
+         ),
        ) {
     _subs.add(_prefs.changes.listen(_acceptPrefs));
     _subs.add(
@@ -258,6 +261,11 @@ final class SettingsLogic extends ChangeNotifier {
             : _state.configuredSecrets,
         loadingSecrets: originChanged ? true : null,
         secretsLoaded: originChanged ? false : null,
+        zoneTiles: zoneChanged
+            ? List<ZoneTile>.unmodifiable(
+                _services.data?.cachedZones() ?? _state.zoneTiles,
+              )
+            : _state.zoneTiles,
       ),
     );
     if (originChanged) unawaited(refreshSecrets());

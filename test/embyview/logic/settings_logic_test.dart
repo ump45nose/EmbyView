@@ -1075,4 +1075,31 @@ void main() {
       );
     },
   );
+
+  test(
+    'displayedZones mirrors resolved icons from zoneTiles without mutating saved prefs or order',
+    () async {
+      final saved = <ZonePreference>[
+        const ZonePreference(id: 'v_movie', name: '电影', iconKey: 'film', colorSlot: 0, rule: ZoneRule.library('v_movie'), custom: false),
+        const ZonePreference(id: 'v_anime', name: '番剧', iconKey: 'series', colorSlot: 1, rule: ZoneRule.library('v_anime'), custom: false),
+        const ZonePreference(id: 'v_doc', name: '纪录片', iconKey: 'nav_movie', colorSlot: 2, rule: ZoneRule.library('v_doc'), custom: false),
+        const ZonePreference(id: 'v_tv', name: '剧集', iconKey: 'series', colorSlot: 3, rule: ZoneRule.library('v_tv'), custom: false),
+      ];
+      final state = SettingsState(
+        prefs: LocalPreferences(zones: saved),
+        account: accounts.snapshot,
+        buildInfo: EvBuildInfo.current,
+        mediaStatus: const LocalPreferences().mediaFolder,
+        zoneTiles: const [
+          ZoneTile(id: 'v_movie', name: '电影', iconKey: 'film', colorSlot: 0, total: 10, unit: '部'),
+          ZoneTile(id: 'v_anime', name: '番剧', iconKey: 'nav_anime', colorSlot: 1, total: 5, unit: '部剧'),
+          ZoneTile(id: 'v_doc', name: '纪录片', iconKey: 'nav_movie', colorSlot: 2, total: 3, unit: '部剧'),
+          ZoneTile(id: 'v_tv', name: '剧集', iconKey: 'nav_tv', colorSlot: 3, total: 8, unit: '部剧'),
+        ],
+      );
+      expect(state.displayedZones.map((z) => z.id).toList(), ['v_movie', 'v_anime', 'v_doc', 'v_tv']);
+      expect(state.displayedZones.map((z) => z.iconKey).toList(), ['film', 'nav_anime', 'nav_movie', 'nav_tv']);
+      expect(state.prefs.zones.map((z) => z.iconKey).toList(), ['film', 'series', 'nav_movie', 'series']);
+    },
+  );
 }
