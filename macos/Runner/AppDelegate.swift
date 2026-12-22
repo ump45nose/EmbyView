@@ -2,7 +2,8 @@ import Cocoa
 import FlutterMacOS
 
 @main
-class AppDelegate: FlutterAppDelegate {
+class AppDelegate: FlutterAppDelegate, NSMenuItemValidation {
+  private var nextEpisodeEnabled = true
   private var menuChannel: FlutterMethodChannel?
   private var appearanceObservation: NSKeyValueObservation?
   private var activeDownloads = 0
@@ -45,6 +46,9 @@ class AppDelegate: FlutterAppDelegate {
     menuChannel = channel
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
+      case "setNextEpisodeEnabled":
+        self?.nextEpisodeEnabled = call.arguments as? Bool ?? true
+        result(nil)
       case "updateActiveDownloads":
         self?.updateActiveDownloads(call.arguments as? Int ?? 0)
         result(nil)
@@ -266,6 +270,10 @@ class AppDelegate: FlutterAppDelegate {
 
   @IBAction func embyViewNextCue(_ sender: Any?) {
     dispatchMenuAction("nextCue")
+  }
+
+  func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    return menuItem.action != #selector(embyViewNextEpisode(_:)) || nextEpisodeEnabled
   }
 
   @IBAction func embyViewNextEpisode(_ sender: Any?) {

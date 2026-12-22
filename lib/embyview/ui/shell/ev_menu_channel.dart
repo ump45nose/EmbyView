@@ -283,6 +283,14 @@ class EvMenuChannel {
     return dispatchAction(action, source: EvMenuActionSource.menu);
   }
 
+  /// A null value restores the menu's default outside playback.
+  Future<void> syncNextEpisode(bool? enabled) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) return;
+    try {
+      await _channel.invokeMethod<void>('setNextEpisodeEnabled', enabled);
+    } catch (_) {}
+  }
+
   Future<void> syncActiveDownloads(int count) async {
     try {
       await _channel.invokeMethod<void>('updateActiveDownloads', count);

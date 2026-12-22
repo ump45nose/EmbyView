@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -111,6 +113,7 @@ abstract final class EvPlayer {
   static void unregisterActivePlayer(EvPlayerMenuDelegate delegate) {
     if (identical(_activePlayerActions, delegate)) {
       _activePlayerActions = null;
+      unawaited(EvMenuChannel.instance.syncNextEpisode(null));
     }
   }
 

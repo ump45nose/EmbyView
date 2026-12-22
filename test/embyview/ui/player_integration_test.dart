@@ -280,6 +280,35 @@ class _ExitTestPlayer extends Fake implements Player {
 }
 
 void main() {
+  testWidgets('Mac next episode menu follows playback and resets on exit', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const channel = MethodChannel(EvMenuChannel.channelName);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final updates = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setNextEpisodeEnabled') updates.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final session = _TestSession(_initialSnap());
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(size: Size(1440, 900)),
+      child: Directionality(textDirection: TextDirection.ltr,
+        child: EvThemeScope(themeMode: ThemeMode.cinema,
+          child: EvPlayerPage(session: session))),
+    ));
+    expect(updates, [true]);
+    session.emit(const PlaybackSnapshot(
+      generation: 2, target: PlayTarget(itemId: 'ep10'), phase: PlaybackPhase.playing,
+    ));
+    await tester.pump();
+    expect(updates, [true, false]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(updates, [true, false, null]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('application exit waits for playback stop, shares close with route pop and notifies only after drain', (tester) async {
     final gate = Completer<void>();
     final session = _TestSession(_initialSnap(), onClose: () => gate.future);
