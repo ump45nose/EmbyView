@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 import 'dart:math' show min;
 
 import 'package:drift/drift.dart';
@@ -11,6 +12,7 @@ import 'package:server_emby/server_emby.dart';
 import '../../util/server_url.dart';
 import '../database/offline_database.dart';
 import '../offline/connectivity_aware_media_server_client.dart';
+import '../../embyview/data/diagnostics_exporter.dart';
 import '../../embyview/downloads/scoped_offline_repository.dart';
 import '../models/aggregated_item.dart';
 import '../offline/offline_media_segments.dart';
@@ -25,10 +27,106 @@ class SyncResult {
   const SyncResult({required this.synced, required this.failed});
 }
 
+// EmbyView: only allow structured values into the exported diagnostics.
+typedef PhoneProgressLog = void Function(String, Map<String, Object?>);
+
+void _recordProgress(String event, Map<String, Object?> fields) =>
+    EvDiagnosticsLog.instance.record('sync', event, details: fields);
+
+enum PhoneSyncSource {
+  startup,
+  network,
+  resume,
+  stop,
+  retry,
+  account,
+  clientReady,
+}
+
+({String name, bool retry}) _progressError(Object error) {
+  if (error is DioException) {
+    if (error.type == DioExceptionType.cancel) {
+      return (name: 'cancelled', retry: false);
+    }
+    final code = error.response?.statusCode;
+    if (code != null) {
+      return (
+        name: 'http_$code',
+        retry: code == 408 || code == 429 || (code >= 500 && code < 600),
+      );
+    }
+    switch (error.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.receiveTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.transformTimeout:
+        return (name: 'timeout', retry: true);
+      case DioExceptionType.connectionError:
+        return (name: 'connection', retry: true);
+      default:
+        if (error.error != null) error = error.error!;
+    }
+  }
+  if (error is TimeoutException) return (name: 'timeout', retry: true);
+  if (error is SocketException) return (name: 'connection', retry: true);
+  return (name: error.runtimeType.toString(), retry: false);
+}
+
+class _PhoneAttempt {
+  _PhoneAttempt(this.row, this.log, this.round)
+    : recordedAt = SyncService.phoneRecordedAt(row);
+
+  final DownloadedItem row;
+  final DateTime? recordedAt;
+  final PhoneProgressLog log;
+  final Map<String, Object?> round;
+  String stage = 'read';
+  bool retry = false;
+  int? deltaSeconds;
+
+  Map<String, Object?> get fields => {
+    ...round,
+    'itemId': row.itemId,
+    'rule': recordedAt == null ? 'legacy' : 'timestamp',
+    'deltaSeconds': ?deltaSeconds,
+  };
+
+  bool failed(String step, {Object? error, Map<String, Object?>? extra}) {
+    final cause = error == null ? null : _progressError(error);
+    if (cause != null) retry = cause.retry;
+    log('progress_failed', {
+      ...fields,
+      'stage': step,
+      'error': cause?.name ?? step,
+      'retryable': retry,
+      ...?extra,
+    });
+    return false;
+  }
+}
+
 // EmbyView: remove-watched can also push a phone record independently of
 // SyncService's reconnect pass. Account release drains both sources.
 class _PhoneWriteGate {
   bool closed = false;
+  bool offline = false;
+  Timer? retryTimer;
+  Set<String> retryIds = const {};
+  int epoch = 0;
+  int? remaining;
+  void dropRetry(String itemId) {
+    if (!retryIds.contains(itemId)) return;
+    retryIds.remove(itemId);
+    if (retryIds.isEmpty) resetRetry();
+  }
+
+  void resetRetry() {
+    epoch++;
+    retryTimer?.cancel();
+    retryTimer = null;
+    retryIds = const {};
+  }
+
   final active = <Future<void>>{};
   final token = CancelToken();
   Timer? deadline;
@@ -47,7 +145,12 @@ class SyncService extends ChangeNotifier {
 
   Timer? _doneResetTimer;
 
-  SyncService(this._offlineRepo, this._pendingRatings);
+  final PhoneProgressLog _progressLog;
+  SyncService(
+    this._offlineRepo,
+    this._pendingRatings, {
+    PhoneProgressLog? progressLog,
+  }) : _progressLog = progressLog ?? _recordProgress;
 
   // EmbyView: only records written by phone local playback use timestamps.
   static const phoneRecordedAtKey = 'EmbyViewOfflineRecordedAt';
@@ -55,6 +158,7 @@ class SyncService extends ChangeNotifier {
   static final _phoneWrites = Expando<_PhoneWriteGate>();
 
   static final _phoneZone = Object();
+  static final _sourceZone = Object();
 
   static MediaServerClient phoneOnlineClient(MediaServerClient client) =>
       client is ConnectivityAwareMediaServerClient
@@ -81,6 +185,18 @@ class SyncService extends ChangeNotifier {
   }) {
     final online = phoneOnlineClient(client);
     final old = _phoneWrites[online];
+    // EmbyView: a reused raw client must not carry retries across accounts.
+    final previous = old?.repository;
+    if (old != null &&
+        !old.closed &&
+        previous != null &&
+        repository != null &&
+        (previous.userId != repository.userId ||
+            previous.serverId != repository.serverId)) {
+      old.closed = true;
+      old.resetRetry();
+      old.token.cancel('phone account changed');
+    }
     if (old == null || old.closed) _phoneWrites[online] = _PhoneWriteGate();
     if (wrapper != null) _phoneWrites[wrapper] = _phoneWrites[online];
     if (repository != null) _phoneWrites[online]!.repository = repository;
@@ -108,6 +224,7 @@ class SyncService extends ChangeNotifier {
     final gate = _gate(client);
     if (gate.closed) return;
     gate.closed = true;
+    gate.resetRetry();
     gate.drainClock.start();
     debugPrint('[EmbyView:sync] account drain start');
     // Reserve the tail of the 15-second budget for cancellation/disposal
@@ -122,16 +239,21 @@ class SyncService extends ChangeNotifier {
   static Future<T> runPhoneOperation<T>(
     MediaServerClient client,
     T refused,
-    Future<T> Function() work,
-  ) {
+    Future<T> Function() work, {
+    PhoneSyncSource? progressSource,
+  }) {
     final gate = _gate(client);
     final inherited = Zone.current[_phoneZone];
     final nested = identical(inherited, gate);
     if (inherited != null && !nested) return Future.value(refused);
     if (gate.token.isCancelled || (gate.closed && !nested))
       return Future.value(refused);
-    if (nested) return work();
-    final result = runZoned(work, zoneValues: {_phoneZone: gate});
+    if (nested && progressSource == null) return work();
+    final result = runZoned(
+      work,
+      zoneValues: {_phoneZone: gate, _sourceZone: ?progressSource},
+    );
+    if (nested) return result;
     late final Future<void> settled;
     settled = result
         .then<void>((_) {}, onError: (Object _, StackTrace __) {})
@@ -235,189 +357,386 @@ class SyncService extends ChangeNotifier {
     return difference > Duration.zero;
   }
 
-  /// Resolve and commit one timestamped phone record. A failed push never
-  /// marks it synced. A new position written while the network request was
-  /// in flight must remain pending for the next pass.
+  // EmbyView: the stop cleanup path can also sync one record independently.
   static Future<bool> syncPhoneRecord(
     OfflineRepository repo,
     MediaServerClient client,
     DownloadedItem row,
     Map<String, dynamic> serverData,
-  ) {
-    return runPhoneOperation(
-      client,
-      false,
-      () => _syncPhoneRecord(
-        phoneRepositoryFor(client) ?? repo,
-        phoneOnlineClient(client),
-        row,
-        serverData,
-      ),
-    );
-  }
+  ) => _singlePhoneRecord(repo, client, row, serverData);
 
-  // Fetch is part of the same tracked operation, not a preflight outside it.
   static Future<bool> syncPhoneRecordFromServer(
     OfflineRepository repo,
     MediaServerClient client,
     DownloadedItem row,
+  ) => _singlePhoneRecord(repo, client, row, null);
+
+  static Future<bool> _singlePhoneRecord(
+    OfflineRepository repo,
+    MediaServerClient client,
+    DownloadedItem row,
+    Map<String, dynamic>? serverData,
   ) => runPhoneOperation(client, false, () async {
-    final item = await readPhoneItem(client, row.itemId);
-    final data = (item['UserData'] as Map?)?.cast<String, dynamic>();
-    if (data == null || _phoneCancelToken?.isCancelled == true) return false;
-    return _syncPhoneRecord(
-      phoneRepositoryFor(client) ?? repo,
-      phoneOnlineClient(client),
-      row,
-      data,
-    );
+    const round = {'source': 'stop', 'attempt': 0};
+    final attempt = _PhoneAttempt(row, _recordProgress, round);
+    if (attempt.recordedAt == null) return false;
+    final gate = _gate(client);
+    final epoch = gate.epoch;
+    var ok = false;
+    try {
+      if (gate.offline) return false;
+      ok = await _resolvePhoneRecord(
+        phoneRepositoryFor(client) ?? repo,
+        phoneOnlineClient(client),
+        attempt,
+        serverData,
+      );
+      return ok;
+    } catch (error) {
+      attempt.failed(attempt.stage, error: error);
+      rethrow;
+    } finally {
+      if (!attempt.retry && epoch == gate.epoch) gate.dropRetry(row.itemId);
+      if (attempt.retry && epoch == gate.epoch && gate.repository != null) {
+        _queueStopped(
+          gate,
+          client,
+          row.serverId,
+          row.itemId,
+          repo,
+          _recordProgress,
+        );
+      }
+      _recordProgress('progress_round', {
+        ...round,
+        'pending': 1,
+        'synced': ok ? 1 : 0,
+        'failed': ok || gate.offline ? 0 : 1,
+        if (gate.offline) 'reason': 'offline',
+      });
+    }
   });
+
+  static void setPhoneOffline(MediaServerClient client, bool offline) {
+    final gate = _gate(client);
+    gate.offline = offline;
+    if (offline) gate.resetRetry();
+  }
+
+  static void cancelPhoneRetries(MediaServerClient client) =>
+      _sessionGate(client)?.resetRetry();
+
+  static const _delays = [
+    Duration(seconds: 5),
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+  ];
+
+  // A failed stop did not run a progress pass. Queue the saved position
+  // without waiting on the network or marking the playback session stopped.
+  void phoneStopFailed(
+    MediaServerClient client, {
+    required String serverId,
+    required String itemId,
+    required Object error,
+  }) {
+    final gate = _gate(client);
+    if (gate.closed || gate.offline) return;
+    final cause = _progressError(error);
+    _progressLog('progress_stop_failed', {
+      'source': 'stop',
+      'itemId': itemId,
+      'error': cause.name,
+      'retryable': cause.retry,
+    });
+    if (cause.retry) {
+      _queueStopped(gate, client, serverId, itemId, _offlineRepo, _progressLog);
+    } else {
+      gate.dropRetry(itemId);
+    }
+  }
+
+  static void _queueStopped(
+    _PhoneWriteGate gate,
+    MediaServerClient client,
+    String serverId,
+    String itemId,
+    OfflineRepository repo,
+    PhoneProgressLog log,
+  ) {
+    final ids = {...gate.retryIds, itemId};
+    gate.resetRetry();
+    _scheduleRetry(gate, client, serverId, ids, 0, repo, log);
+  }
+
+  static void _scheduleRetry(
+    _PhoneWriteGate gate,
+    MediaServerClient client,
+    String serverId,
+    Set<String> ids,
+    int attempt,
+    OfflineRepository repo,
+    PhoneProgressLog log,
+  ) {
+    if (ids.isEmpty ||
+        attempt >= _delays.length ||
+        gate.closed ||
+        gate.offline) {
+      return;
+    }
+    gate.retryIds = ids;
+    // Timers inherit the caller's zone. A delayed pass must enter as a new
+    // tracked operation so account drain waits for it and can cancel it.
+    runZoned(() {
+      gate.retryTimer = Timer(_delays[attempt], () {
+        if (gate.closed || gate.offline || !identical(_gate(client), gate)) {
+          return;
+        }
+        gate.retryTimer = null;
+        unawaited(
+          _phonePass(
+            client,
+            serverId,
+            PhoneSyncSource.retry,
+            repo,
+            log,
+            only: ids,
+            attempt: attempt + 1,
+          ),
+        );
+      });
+    }, zoneValues: {_phoneZone: null});
+  }
 
   Future<SyncResult> syncPhoneProgress(
     MediaServerClient client, {
     required String serverId,
-  }) => runPhoneOperation(
+  }) => _phonePass(
     client,
-    const SyncResult(synced: 0, failed: 0),
-    () async {
-      var synced = 0, failed = 0;
-      final repo = phoneRepositoryFor(client) ?? _offlineRepo;
-      final rows = await repo.getUnsyncedProgress();
-      for (final row in rows.where(
-        (r) => _isFromServer(r, phoneOnlineClient(client), serverId),
-      )) {
-        if (_phoneCancelToken?.isCancelled == true) break;
-        try {
-          final ok = phoneRecordedAt(row) != null
-              ? await syncPhoneRecordFromServer(repo, client, row)
-              : await _syncLegacyPhoneRecord(repo, client, row);
-          if (ok) {
-            synced++;
-          } else {
-            failed++;
-          }
-        } catch (_) {
-          failed++;
-        }
-      }
-      return SyncResult(synced: synced, failed: failed);
-    },
+    serverId,
+    Zone.current[_sourceZone] as PhoneSyncSource? ??
+        PhoneSyncSource.clientReady,
+    _offlineRepo,
+    _progressLog,
   );
 
-  // Moonfin's legacy rule (played wins; otherwise furthest position wins)
-  // also runs inside the phone account gate. No item-id-only local writes.
-  Future<bool> _syncLegacyPhoneRecord(
-    OfflineRepository repo,
+  static Future<SyncResult> _phonePass(
     MediaServerClient client,
-    DownloadedItem row,
-  ) async {
-    final item = await readPhoneItem(client, row.itemId);
-    final serverData = (item['UserData'] as Map?)?.cast<String, dynamic>();
-    if (phoneOperationCancelled || serverData == null) return false;
-    final serverPlayed = serverData['Played'] == true;
-    final serverTicks =
-        (serverData['PlaybackPositionTicks'] as num?)?.toInt() ?? 0;
-    final played = row.playbackPositionTicks == 0;
-    final ticks = row.playbackPositionTicks;
-    if (serverPlayed || (!played && serverTicks > ticks)) {
-      return repo.commitPhoneProgress(
-        row,
-        serverPlayed ? 0 : serverTicks,
-        mergeServerUserData(row.metadataJson, serverData),
-      );
+    String serverId,
+    PhoneSyncSource source,
+    OfflineRepository fallback,
+    PhoneProgressLog log, {
+    Set<String>? only,
+    int attempt = 0,
+  }) async {
+    final gate = _gate(client);
+    final nested = identical(Zone.current[_phoneZone], gate);
+    final refused = gate.closed && !nested;
+    final cancelled =
+        gate.token.isCancelled || (Zone.current[_phoneZone] != null && !nested);
+    const empty = SyncResult(synced: 0, failed: 0);
+    final round = {
+      'source': source == PhoneSyncSource.clientReady
+          ? 'client_ready'
+          : source.name,
+      'attempt': attempt,
+    };
+    // Reading the repository can claim legacy rows. Never do that after
+    // release, or in a continuation belonging to a different account.
+    if (refused || cancelled) {
+      if (gate.remaining != 0) {
+        log('progress_round', {
+          ...round,
+          'pending': gate.remaining ?? 'unknown',
+          'synced': 0,
+          'failed': 0,
+          'reason': refused ? 'closed' : 'cancelled',
+        });
+      }
+      return empty;
     }
-    final raw = phoneOnlineClient(client);
-    final library = raw.userLibraryApi;
-    if (phoneOperationCancelled) return false;
-    if (library is EmbyUserLibraryApi) {
-      await library.writePhonePlaybackPosition(
-        row.itemId,
-        positionTicks: ticks,
-        played: played,
-        recordedAt: DateTime.now().toUtc(),
-        cancelToken: _phoneCancelToken,
-      );
-    } else if (played) {
-      await library.markPlayed(row.itemId);
-    } else {
-      await library.updatePlayedPosition(row.itemId, positionTicks: ticks);
+    if (attempt == 0) gate.resetRetry();
+    final epoch = gate.epoch;
+    final repo = gate.repository ?? fallback;
+    Future<SyncResult> run() async {
+      var synced = 0, failed = 0;
+      final retry = <String>{};
+      final pending = (await repo.getUnsyncedProgress())
+          .where((r) => _isFromServer(r, phoneOnlineClient(client), serverId))
+          .toList();
+      final rows = only == null
+          ? pending
+          : pending.where((r) => only.contains(r.itemId)).toList();
+      if (epoch == gate.epoch) {
+        gate.remaining = pending.length;
+        gate.retryIds = const {};
+      }
+      if (rows.isEmpty) return empty;
+      String? reason;
+      for (final row in rows) {
+        if (gate.token.isCancelled || gate.offline) {
+          reason = gate.offline ? 'offline' : 'cancelled';
+          break;
+        }
+        final trace = _PhoneAttempt(row, log, round);
+        var ok = false;
+        try {
+          ok = await _resolvePhoneRecord(
+            repo,
+            phoneOnlineClient(client),
+            trace,
+            null,
+          );
+        } catch (error) {
+          trace.failed(trace.stage, error: error);
+        }
+        if (ok) {
+          synced++;
+        } else {
+          failed++;
+          if (trace.retry) retry.add(row.itemId);
+        }
+      }
+      if (gate.token.isCancelled) reason = 'cancelled';
+      if (epoch == gate.epoch && reason == null) {
+        gate.remaining = pending.length - synced;
+        _scheduleRetry(gate, client, serverId, retry, attempt, repo, log);
+      }
+      log('progress_round', {
+        ...round,
+        'pending': rows.length,
+        'synced': synced,
+        'failed': failed,
+        'reason': ?reason,
+        if (epoch == gate.epoch && gate.retryTimer != null)
+          'retrySeconds': _delays[attempt].inSeconds,
+      });
+      return SyncResult(synced: synced, failed: failed);
     }
-    if (phoneOperationCancelled) return false;
-    final verified = await readPhoneItem(client, row.itemId);
-    final actual = (verified['UserData'] as Map?)?.cast<String, dynamic>();
-    if (phoneOperationCancelled ||
-        actual == null ||
-        actual['Played'] != played ||
-        (actual['PlaybackPositionTicks'] as num?)?.toInt() != ticks)
-      return false;
-    return repo.commitPhoneProgress(
-      row,
-      ticks,
-      mergeServerUserData(row.metadataJson, actual),
-    );
+
+    try {
+      return await runPhoneOperation(client, empty, run);
+    } catch (error) {
+      log('progress_round', {
+        ...round,
+        'pending': 'unknown',
+        'synced': 0,
+        'failed': 0,
+        'reason': 'local_read',
+        'error': _progressError(error).name,
+      });
+      if (attempt == 0) rethrow;
+      return empty;
+    }
   }
 
-  static Future<bool> _syncPhoneRecord(
+  // EmbyView: timestamp and legacy records share write, exact readback and
+  // compare-and-set. Only the choice of winner and played flag differ.
+  static Future<bool> _resolvePhoneRecord(
     OfflineRepository repo,
     MediaServerClient client,
-    DownloadedItem row,
-    Map<String, dynamic> serverData,
+    _PhoneAttempt trace,
+    Map<String, dynamic>? serverData,
   ) async {
-    final recordedAt = phoneRecordedAt(row);
-    if (recordedAt == null) return false;
-    final raw = jsonDecode(row.metadataJson) as Map<String, dynamic>;
-    final localWins = phoneLocalWins(recordedAt, serverData);
-    if (localWins == null) return false;
-    final played = raw[phonePlayedKey] == true;
+    final row = trace.row;
+    final recordedAt = trace.recordedAt;
+    if (serverData == null) {
+      final item = await readPhoneItem(client, row.itemId);
+      serverData = (item['UserData'] as Map?)?.cast<String, dynamic>();
+    }
+    if (phoneOperationCancelled) return trace.failed('cancelled');
+    if (serverData == null) return trace.failed('missing_user_data');
+    final bool localWins, played;
+    if (recordedAt == null) {
+      // Moonfin: played wins; otherwise furthest position wins.
+      final serverTicks =
+          (serverData['PlaybackPositionTicks'] as num?)?.toInt() ?? 0;
+      played = row.playbackPositionTicks == 0;
+      localWins =
+          serverData['Played'] != true &&
+          (played || serverTicks <= row.playbackPositionTicks);
+    } else {
+      final serverTime = phoneUtcDate(serverData['LastPlayedDate']);
+      trace.deltaSeconds = serverTime?.difference(recordedAt).inSeconds;
+      final decision = phoneLocalWins(recordedAt, serverData);
+      if (decision == null) return trace.failed('invalid_server_time');
+      localWins = decision;
+      played = (jsonDecode(row.metadataJson) as Map)[phonePlayedKey] == true;
+    }
+
     final int ticks;
     Map<String, dynamic> resolvedData;
     if (localWins) {
+      trace.stage = 'write';
       ticks = row.playbackPositionTicks;
       final library = client.userLibraryApi;
-      // EmbyView: Emby accepts standalone stop reports without saving the
-      // position. Write the user record itself, then verify the persisted data.
       if (library is EmbyUserLibraryApi) {
         await library.writePhonePlaybackPosition(
           row.itemId,
           positionTicks: ticks,
           played: played,
-          recordedAt: recordedAt,
+          recordedAt: recordedAt ?? DateTime.now().toUtc(),
           cancelToken: _phoneCancelToken,
         );
       } else if (played) {
         await library.markPlayed(row.itemId);
       } else {
-        if (serverData['Played'] == true || ticks == 0) {
+        if (recordedAt != null &&
+            (serverData['Played'] == true || ticks == 0)) {
           await library.unmarkPlayed(row.itemId);
         }
         await library.updatePlayedPosition(row.itemId, positionTicks: ticks);
       }
+      trace.stage = 'readback';
       final item = await readPhoneItem(client, row.itemId);
+      if (phoneOperationCancelled) return trace.failed('cancelled');
       final actual = (item['UserData'] as Map?)?.cast<String, dynamic>();
-      if (actual == null ||
-          (actual['PlaybackPositionTicks'] as num?)?.toInt() != ticks ||
-          actual['Played'] != played) {
-        debugPrint(
-          '[EmbyView:sync] playback write readback mismatch; kept pending',
+      final actualTicks = (actual?['PlaybackPositionTicks'] as num?)?.toInt();
+      final actualPlayed = actual?['Played'];
+      if (actual == null) {
+        return trace.failed('readback', extra: {'error': 'missing_user_data'});
+      }
+      if (actualTicks != ticks || actualPlayed != played) {
+        return trace.failed(
+          'mismatch',
+          extra: {
+            'localTicks': ticks,
+            'serverTicks': actualTicks ?? 'missing',
+            'localPlayed': played,
+            'serverPlayed': actualPlayed is bool ? actualPlayed : 'missing',
+          },
         );
-        return false;
       }
       resolvedData = actual;
-      debugPrint(
-        '[EmbyView:sync] verified playback ticks=$ticks played=$played',
-      );
     } else {
       ticks = serverData['Played'] == true
           ? 0
           : (serverData['PlaybackPositionTicks'] as num?)?.toInt() ?? 0;
       resolvedData = serverData;
     }
-    if (_phoneCancelToken?.isCancelled == true) return false;
-    return repo.commitPhoneProgress(
+    if (phoneOperationCancelled) return trace.failed('cancelled');
+    trace.stage = 'commit';
+    final committed = await repo.commitPhoneProgress(
       row,
       ticks,
       mergeServerUserData(row.metadataJson, resolvedData),
     );
+    if (!committed) {
+      trace.stage = 'commit_rejected';
+      final current = await repo.getItem(row.itemId);
+      trace.retry =
+          current != null &&
+          !current.progressSynced &&
+          current.serverId == row.serverId &&
+          (current.playbackPositionTicks != row.playbackPositionTicks ||
+              phoneRecordedAt(current) != recordedAt);
+      return trace.failed(trace.stage);
+    }
+    trace.log('progress_synced', {
+      ...trace.fields,
+      'result': localWins ? 'written' : 'adopted',
+    });
+    return true;
   }
 
   /// Pushes ratings queued while offline through [client]. Item ids are only

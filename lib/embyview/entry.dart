@@ -2618,6 +2618,7 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
           phoneRepo,
           isOnline: () => downloads?.offline == false,
           onStopped: () async { await downloads?.localPlaybackStopped(); },
+          onStopFailed: (id, error) => downloads?.localPlaybackStopFailed(id, error),
         ),
       );
       final subtitles = subtitleRuntime.bind(
