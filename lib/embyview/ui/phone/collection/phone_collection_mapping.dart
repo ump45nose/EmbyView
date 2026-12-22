@@ -77,7 +77,17 @@ PhoneCollectionState mapPhoneCollectionState({
         item.card.duration!,
   ];
   // Summed from the rounded per-film minutes, so it matches the list below.
-  final totalMinutes = durations.fold<int>(0, (sum, d) => sum + _minutes(d));
+  // A series only reports one episode's length and some films report none; any
+  // of those would make the total too short, so it is left out instead.
+  final totalKnown = durations.length == items.length &&
+      items.every(
+        (item) =>
+            item.card.kind == MediaKind.movie ||
+            item.card.kind == MediaKind.episode,
+      );
+  final totalMinutes = totalKnown
+      ? durations.fold<int>(0, (sum, d) => sum + _minutes(d))
+      : 0;
   final scores = [
     for (final item in items)
       if (item.card.score != null && item.card.score! > 0) item.card.score!,

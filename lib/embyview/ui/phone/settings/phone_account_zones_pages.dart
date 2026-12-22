@@ -156,10 +156,15 @@ class _PhoneInlineField extends StatefulWidget {
     this.accentColor,
     this.onSubmitted,
     this.focusNode,
+    this.underKeyboard = true,
   });
 
   final TextEditingController controller;
   final String placeholder;
+
+  /// Whether the enclosing page extends under the keyboard. A dialog that
+  /// already shrinks above it must not reserve that space twice.
+  final bool underKeyboard;
   final int? maxLength;
   final TextInputType keyboardType;
   final Color? accentColor;
@@ -262,6 +267,15 @@ class _PhoneInlineFieldState extends State<_PhoneInlineField> {
                   ? [LengthLimitingTextInputFormatter(widget.maxLength)]
                   : null,
               maxLines: 1,
+              scrollPadding: EdgeInsets.fromLTRB(
+                20,
+                20,
+                20,
+                20 +
+                    (widget.underKeyboard
+                        ? MediaQuery.viewInsetsOf(context).bottom
+                        : 0),
+              ),
               onSubmitted: widget.onSubmitted,
             ),
           ],
@@ -2318,6 +2332,7 @@ class _PhoneZoneEditorOverlayState extends State<PhoneZoneEditorOverlay> {
                                     key: const Key('ev_phone_zone_name_input'),
                                     controller: _nameCtrl,
                                     placeholder: '比如：科幻、杜比视界',
+                                    underKeyboard: false,
                                     maxLength: 16,
                                     accentColor: zoneColor,
                                     onSubmitted: (_) => unawaited(_save()),

@@ -237,6 +237,49 @@ void main() {
       expect(mapped.entries[1].metaLine, '1963 · 115 分钟 · ★ 7.1');
     });
 
+    test('合集总时长：有条目缺时长或含剧集时不显示', () {
+      List<String> meta(List<MediaCard> cards) => mapPhoneCollectionState(
+            detail: CollectionDetail(
+              card: const MediaCard(
+                id: 'col1',
+                kind: MediaKind.collection,
+                title: '测试合集',
+              ),
+              rawName: '测试合集',
+              items: [
+                for (final card in cards) CollectionItem(card: card, played: false),
+              ],
+            ),
+            loading: false,
+            error: null,
+            next: null,
+            saving: false,
+          ).metaItems;
+      const film = MediaCard(
+        id: 'a',
+        kind: MediaKind.movie,
+        title: '甲',
+        duration: Duration(minutes: 90),
+      );
+      expect(meta(const [film, film]), ['共 3 小时']);
+      expect(
+        meta(const [film, MediaCard(id: 'b', kind: MediaKind.movie, title: '乙')]),
+        isEmpty,
+      );
+      expect(
+        meta(const [
+          film,
+          MediaCard(
+            id: 'c',
+            kind: MediaKind.series,
+            title: '丙',
+            duration: Duration(minutes: 45),
+          ),
+        ]),
+        isEmpty,
+      );
+    });
+
     testWidgets('合集页：大图占满首屏，超过 6 部横向滑动', (tester) async {
       tester.view.physicalSize = const Size(411, 914);
       tester.view.devicePixelRatio = 1.0;
@@ -244,7 +287,7 @@ void main() {
       Widget page(int count) => Directionality(
             textDirection: TextDirection.ltr,
             child: MediaQuery(
-              data: const MediaQueryData(size: Size(411, 914)),
+              data: MediaQueryData(size: tester.view.physicalSize),
               child: EvThemeScope(
                 themeMode: ThemeMode.cinema,
                 child: PhoneCollectionPage(
@@ -286,6 +329,21 @@ void main() {
       await tester.pumpWidget(page(7));
       await tester.pump(const Duration(seconds: 1));
       expect(find.byKey(const Key('ev_phone_collection_track')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Far too many films for one segment each: one continuous bar, no overflow.
+      tester.view.physicalSize = const Size(360, 780);
+      await tester.pumpWidget(page(170));
+      await tester.pump(const Duration(seconds: 1));
+      final segments = find.descendant(
+        of: find.byKey(const Key('ev_phone_collection_progress')),
+        matching: find.byType(FractionallySizedBox),
+      );
+      expect(segments, findsOneWidget);
+      expect(
+        tester.widget<FractionallySizedBox>(segments).widthFactor,
+        closeTo(1 / 170, 1e-9),
+      );
       expect(tester.takeException(), isNull);
     });
 

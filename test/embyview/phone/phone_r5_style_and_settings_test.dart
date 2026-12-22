@@ -44,6 +44,7 @@ Widget _wrapViewport(
   required Size size,
   ThemeMode themeMode = ThemeMode.cinema,
   EdgeInsets padding = const EdgeInsets.only(top: 44, bottom: 20),
+  EdgeInsets viewInsets = EdgeInsets.zero,
 }) {
   return Directionality(
     textDirection: TextDirection.ltr,
@@ -51,6 +52,7 @@ Widget _wrapViewport(
       data: MediaQueryData(
         size: size,
         padding: padding,
+        viewInsets: viewInsets,
         disableAnimations: true,
       ),
       child: EvScaleScope(
@@ -780,6 +782,83 @@ void main() {
         expect(accounts.removeServerCalled, isFalse);
       },
     );
+
+    testWidgets('小屏加地址：聚焦说明框时滚到键盘上方', (tester) async {
+      const size = Size(360, 640);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final prefs = _InteractiveFakePreferences(const LocalPreferences());
+      const address = ServerAddressEntry(
+        id: 'a1',
+        url: 'http://192.0.2.10:8096',
+        label: '内网',
+        subtitle: '在家时用',
+      );
+      final accounts = _InteractiveFakeAccounts(
+        const AccountSnapshot(
+          phase: AccountPhase.signedIn,
+          current: AccountProfile(id: 'u1', displayName: '测试用户', serverId: 's1'),
+          serverName: '家庭影院',
+          connection: ConnectionState.connected,
+          activeAddress: address,
+          addresses: [address],
+        ),
+      );
+      final services = EmbyViewServices(
+        accounts: accounts,
+        preferences: prefs,
+        data: _InteractiveFakeData(prefs),
+      );
+      // The default exporter reads real directories, which never completes here.
+      final logic = SettingsLogic(
+        services: services,
+        diagnosticsExporter: EvDiagnosticsExporter(
+          logDirectoriesLoader: () async => const [],
+          recentInMemoryEntriesLoader: () => const [],
+        ),
+      );
+      addTearDown(() async {
+        logic.dispose();
+        await prefs.close();
+        await accounts.close();
+      });
+      await logic.load();
+      Widget page(double keyboard) => _wrapViewport(
+            PhoneSettingsView(services: services, settingsLogic: logic),
+            size: size,
+            viewInsets: EdgeInsets.only(bottom: keyboard),
+          );
+      await tester.pumpWidget(page(0));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('ev_phone_settings_sec_account')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_phone_settings_sec_account')));
+      await tester.pumpAndSettle();
+      final add = find.byKey(const Key('ev_phone_addr_add_btn'));
+      await tester.ensureVisible(add);
+      await tester.pumpAndSettle();
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      // Put the field in the lower half, focus it, then let the keyboard rise.
+      final field = find.byKey(const Key('ev_phone_addr_sub_input'));
+      final scrollable = Scrollable.of(tester.element(field)).position;
+      scrollable.jumpTo(
+        (scrollable.pixels + tester.getBottomLeft(field).dy - 500)
+            .clamp(0.0, scrollable.maxScrollExtent),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(field).dy, greaterThan(640 - 300));
+      await tester.showKeyboard(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpWidget(page(300));
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(field).dy, lessThanOrEqualTo(640 - 300));
+    });
 
     testWidgets(
       'Zones CRUD/reorder immediately updates bottom tab bar & drawer, and deleting current active zone falls back to Home',

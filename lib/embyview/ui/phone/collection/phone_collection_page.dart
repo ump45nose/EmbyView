@@ -481,6 +481,7 @@ class _CollectionHeroInfo extends StatelessWidget {
 }
 
 /// One segment per film: filled when watched, partly filled while in progress.
+/// Too many films for readable segments fall back to one continuous bar.
 class _CollectionProgress extends StatelessWidget {
   const _CollectionProgress({required this.entries});
 
@@ -494,32 +495,42 @@ class _CollectionProgress extends StatelessWidget {
         ? const Color.fromRGBO(20, 20, 19, 0.12)
         : const Color.fromRGBO(255, 255, 255, 0.22);
     final gap = entries.length > 20 ? 2.0 : 4.0;
+    double fraction(PhoneCollectionEntry e) =>
+        e.played ? 1.0 : (e.progress ?? 0.0).clamp(0.0, 1.0);
+    Widget bar(double value) => ClipRRect(
+      borderRadius: BorderRadius.circular(3),
+      child: Container(
+        height: 5,
+        color: track,
+        alignment: Alignment.centerLeft,
+        child: FractionallySizedBox(
+          widthFactor: value,
+          heightFactor: 1,
+          child: ColoredBox(color: fill),
+        ),
+      ),
+    );
     return Semantics(
       label: '已看 ${entries.where((e) => e.played).length} / ${entries.length} 部',
-      child: Row(
+      child: LayoutBuilder(
         key: const Key('ev_phone_collection_progress'),
-        children: [
-          for (var i = 0; i < entries.length; i++) ...[
-            if (i > 0) SizedBox(width: gap),
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: Container(
-                  height: 5,
-                  color: track,
-                  alignment: Alignment.centerLeft,
-                  child: FractionallySizedBox(
-                    widthFactor: entries[i].played
-                        ? 1.0
-                        : (entries[i].progress ?? 0.0).clamp(0.0, 1.0),
-                    heightFactor: 1,
-                    child: ColoredBox(color: fill),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ],
+        builder: (context, constraints) {
+          final segment =
+              (constraints.maxWidth - gap * (entries.length - 1)) /
+              entries.length;
+          if (segment < 3) {
+            final done = entries.fold<double>(0, (sum, e) => sum + fraction(e));
+            return bar(done / entries.length);
+          }
+          return Row(
+            children: [
+              for (var i = 0; i < entries.length; i++) ...[
+                if (i > 0) SizedBox(width: gap),
+                Expanded(child: bar(fraction(entries[i]))),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

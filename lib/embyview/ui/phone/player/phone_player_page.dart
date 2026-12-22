@@ -2184,30 +2184,43 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
             .toLowerCase() ??
         '';
     if (fmt != 'ass' && fmt != 'ssa' && !fmt.endsWith('/x-ssa')) return false;
-    if (_learning.enabled &&
-        (_learning.hasCues || _learning.maskMode != LearningMaskMode.bilingual)) {
-      return false;
-    }
     final hasText = sub != null &&
         sub.generation == _snap.generation &&
         sub.selectedTrackId == selId &&
         (sub.cues?.isNotEmpty ?? false);
-    return !(hasText && (_snap.secondarySubtitleId?.isNotEmpty ?? false));
+    // Without text the translation cannot be told apart, so the native layer
+    // keeps drawing the whole line rather than leaving the screen empty.
+    if (!hasText) return _subtitleMask != LearningMaskMode.blind;
+    if (_learning.enabled && _learning.hasCues) return false;
+    return _subtitleMask == LearningMaskMode.bilingual &&
+        !(_snap.secondarySubtitleId?.isNotEmpty ?? false);
   }
+
+  /// The mask in force right now: none while learning is off or peeking.
+  LearningMaskMode get _subtitleMask =>
+      widget.services.learning == null ||
+              !_learning.enabled ||
+              _learning.peeking
+          ? LearningMaskMode.bilingual
+          : _learning.maskMode;
 
   void _syncSubtitleCapture({bool forceReassert = false}) {
     final sub = _tracks.state.subtitleSnapshot;
     _customTextSubtitleActive =
         _isSelectedTextSubtitle(_snap, sub) && !_nativeDrawsSelectedAss(sub);
+    // Blind listening hides picture subtitles too, which Flutter never draws.
+    final wantCapture = _customTextSubtitleActive ||
+        (_subtitleMask == LearningMaskMode.blind &&
+            (_snap.selectedSubtitleId?.isNotEmpty ?? false));
     final trackChanged = _snap.selectedSubtitleId != _lastCapturedSubtitleId;
-    if (_customTextSubtitleActive == _captureActive &&
+    if (wantCapture == _captureActive &&
         !forceReassert &&
         !trackChanged) {
       return;
     }
     final shouldReassert =
-        _customTextSubtitleActive && _captureActive && (forceReassert || trackChanged);
-    _captureActive = _customTextSubtitleActive;
+        wantCapture && _captureActive && (forceReassert || trackChanged);
+    _captureActive = wantCapture;
     _lastCapturedSubtitleId = _snap.selectedSubtitleId;
     if (shouldReassert) {
       unawaited(() async {
@@ -3028,12 +3041,25 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   ? (learningState.selectedCue ?? learningState.displayCue)
                   : learningState.displayCue)
             : null;
+    // A second track alone also yields learning cues; they must not be drawn on
+    // top of an ASS line that the native layer is showing.
     final useLearningCue = activeLearningCue != null &&
+        !_nativeDrawsSelectedAss(tracksState.subtitleSnapshot) &&
         activeLearningCue.foreignText.trim().isNotEmpty;
-    final subtitlePrimary =
-        useLearningCue ? activeLearningCue.foreignText.trim() : subTexts.primary;
+    // An open lookup reveals its own sentence, or its words could not be tapped.
+    final mask = _subtitleMask;
+    final masked = mask != LearningMaskMode.bilingual;
+    final showForeignLine = !masked ||
+        (useLearningCue && (mask == LearningMaskMode.foreignOnly || lookupOpen));
+    final subtitlePrimary = !showForeignLine
+        ? null
+        : (useLearningCue
+              ? activeLearningCue.foreignText.trim()
+              : subTexts.primary);
     final learningTranslation = activeLearningCue?.translation?.trim();
-    final subtitleSecondary = useLearningCue
+    final subtitleSecondary = masked
+        ? null
+        : useLearningCue
         ? ((learningTranslation != null && learningTranslation.isNotEmpty)
               ? learningTranslation
               : (subTexts.secondary != null &&
@@ -3042,6 +3068,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     : null))
         : subTexts.secondary;
     final canTapSubtitleWords = useLearningCue &&
+        showForeignLine &&
         !_inPip &&
         !_locked &&
         !panelOpen &&
