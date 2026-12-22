@@ -631,6 +631,9 @@ class _EvSearchPageState extends State<EvSearchPage> {
     );
   }
 
+  /// Display cap only; the stored history keeps every term.
+  static const _maxRecentChips = 6;
+
   Widget _buildLanding(EvTheme t, EvScale s, SearchState state) {
     if (state.loadingLanding && state.landing == null) return Padding(padding: EdgeInsets.only(top: s.rem(3.0)), child: const EvShelf(title: '', loading: true));
     if (state.landingError != null && state.landing == null) return _buildMessage(t, s, title: state.landingError!, subtitle: '检查服务器连接后重试', actionLabel: '重试', onAction: () => unawaited(_logic?.loadLanding()));
@@ -640,7 +643,7 @@ class _EvSearchPageState extends State<EvSearchPage> {
       if (landing.recentTerms.isNotEmpty)
         Padding(padding: EdgeInsets.fromLTRB(s.gutter, s.rem(1.5), s.gutter, s.rem(2.5)), child: Wrap(
           key: const Key('ev_search_recent_terms'), alignment: WrapAlignment.center, spacing: s.rem(0.5), runSpacing: s.rem(0.5),
-          children: [for (var i = 0; i < landing.recentTerms.length; i++) _buildRecentChip(t, s, i, landing.recentTerms[i])],
+          children: [for (final (i, term) in landing.recentTerms.take(_maxRecentChips).indexed) _buildRecentChip(t, s, i, term)],
         ))
       else SizedBox(height: s.rem(2.5)),
       for (final sh in landing.shelves.where((sh) => sh.items.isNotEmpty))

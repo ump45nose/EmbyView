@@ -269,6 +269,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                     child: IgnorePointer(
                       child: Stack(
                         fit: StackFit.expand,
+                        clipBehavior: Clip.none,
                         children: [
                           EvArtwork(
                             plan: paperPlan,
@@ -276,23 +277,33 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                             animateFade: false,
                             showFallbackTitle: false,
                           ),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.centerLeft,
-                                end: Alignment.centerRight,
-                                stops: const [0.0, 0.38],
-                                colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                          // The fades bleed 1px past the picture: on fractional
+                          // edges the still would otherwise show as a hairline.
+                          Positioned.fill(
+                            left: -1,
+                            bottom: -1,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  stops: const [0.0, 0.38],
+                                  colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                                ),
                               ),
                             ),
                           ),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.bottomCenter,
-                                end: Alignment.topCenter,
-                                stops: const [0.0, 0.26],
-                                colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                          Positioned.fill(
+                            left: -1,
+                            bottom: -1,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.bottomCenter,
+                                  end: Alignment.topCenter,
+                                  stops: const [0.0, 0.26],
+                                  colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                                ),
                               ),
                             ),
                           ),

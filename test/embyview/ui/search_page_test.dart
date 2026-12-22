@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/search/ev_search_page.dart';
+import 'package:moonfin/embyview/ui/search/ev_search_top_match.dart';
 
 final Uint8List _kPngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
@@ -822,6 +823,39 @@ void main() {
       );
     }
   }
+
+  testWidgets('landing shows at most six recent terms, newest first', (tester) async {
+    await setViewport(tester, const Size(1440, 900));
+    final terms = [for (var i = 0; i < 12; i++) '词条$i'];
+    final h = _Harness(data: _FakeData(landing: SearchLanding(recentTerms: terms), catalog: _sampleCatalog()));
+    addTearDown(h.dispose);
+
+    await tester.pumpWidget(h.wrap(const EvSearchPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('词条0'), findsOneWidget);
+    expect(find.text('词条5'), findsOneWidget);
+    expect(find.text('词条6'), findsNothing);
+  });
+
+  testWidgets('best match without a titled still keeps the title out of its backdrop', (tester) async {
+    await setViewport(tester, const Size(1440, 900));
+    final card = MediaCard(
+      id: 'x1', kind: MediaKind.series, title: '无剧照的片子',
+      art: CardArtwork(stage: ArtworkPlan(
+        layers: [ArtworkLayer(source: _FakeArt('x1'), fit: ArtworkFit.cover, blurred: true, text: '无剧照的片子')],
+        fallbackTitle: '无剧照的片子',
+      )),
+    );
+    final h = _Harness(data: _FakeData(landing: const SearchLanding(), catalog: _sampleCatalog()));
+    addTearDown(h.dispose);
+
+    await tester.pumpWidget(h.wrap(EvSearchTopMatch(card: card, query: '', onPlay: (_) {}, onOpenDetail: () {})));
+    final backdrop = tester.widget<EvArtwork>(find.descendant(
+      of: find.byKey(const Key('ev_search_top_match')), matching: find.byType(EvArtwork)));
+    expect(backdrop.plan.layers.single.text, isNull);
+    expect(backdrop.plan.layers.single.blurred, isTrue);
+    expect(backdrop.showFallbackTitle, isFalse);
+  });
 
   testWidgets('recent search chips wrap onto multiple rows on narrow viewport without stretching', (tester) async {
     await setViewport(tester, const Size(420, 900));
