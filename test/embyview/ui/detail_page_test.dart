@@ -2137,9 +2137,9 @@ void main() {
     );
   });
 
-  group('Horizontal scroll rows: no system scrollbar & resting EvShelfScrollbar hidden', () {
+  group('Horizontal scroll rows: no system scrollbar, header sliders only', () {
     testWidgets(
-      'detail page horizontal rows disable system scrollbars and keep EvShelfScrollbar hidden until hover or scroll',
+      'detail page horizontal rows disable system scrollbars; episode slider clicks and drags',
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
@@ -2250,6 +2250,23 @@ void main() {
           find.descendant(of: episodesSection, matching: find.byKey(const ValueKey('ev_shelf_header_slider'))),
         );
         expect(epSliderAfter.offset, greaterThan(epSliderBefore.offset));
+
+        // 6. Clicking the slider track jumps the row, dragging the thumb scrolls it back.
+        final epCtrl = epTrack.controller!;
+        final epSlider = find.descendant(of: episodesSection, matching: find.byKey(const ValueKey('ev_shelf_header_slider')));
+        await tester.ensureVisible(epSlider);
+        await tester.pumpAndSettle();
+        final epRect = tester.getRect(epSlider);
+        await tester.tapAt(Offset(epRect.right - 2, epRect.center.dy));
+        await tester.pumpAndSettle();
+        expect(epCtrl.offset, closeTo(epCtrl.position.maxScrollExtent, 1.0));
+        await tester.drag(
+          find.descendant(of: epSlider, matching: find.byKey(const ValueKey('ev_shelf_header_slider_thumb'))),
+          Offset(-epRect.width, 0),
+          warnIfMissed: false,
+        );
+        await tester.pumpAndSettle();
+        expect(epCtrl.offset, closeTo(0.0, 1.0));
       },
     );
 

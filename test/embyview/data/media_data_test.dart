@@ -554,6 +554,18 @@ void main() {
     }
   });
 
+  test('card progress is the resume position over the runtime, null when idle', () {
+    final mapper = MediaMapper(server: 'https://example.test', user: 'viewer', token: 'test');
+    Map<String, dynamic> row(Object? position, Object? runtime) => {
+      'Id': 'm1', 'Type': 'Movie', 'Name': 'M', 'RunTimeTicks': ?runtime,
+      'UserData': {'Played': false, 'PlaybackPositionTicks': ?position},
+    };
+    expect(mapper.card(row(27000000000, 54000000000)).progress, 0.5);
+    expect(mapper.card(row(0, 54000000000)).progress, isNull);
+    expect(mapper.card(row(null, 54000000000)).progress, isNull);
+    expect(mapper.card(row(27000000000, null)).progress, isNull);
+  });
+
   test('W1.9 replaces an episode filename with its episode number, not a real title', () {
     final mapper = MediaMapper(server: 'https://example.test', user: 'viewer', token: 'test');
     final row = <String, dynamic>{

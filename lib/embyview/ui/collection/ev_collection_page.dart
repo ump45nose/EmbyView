@@ -681,6 +681,7 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
               title: '按上映顺序',
               sliderFraction: horizontal ? _trackSliderFraction : null,
               sliderOffset: _trackSliderOffset,
+              sliderController: _trackScroll,
               showAllLabel: '',
             ),
           ),

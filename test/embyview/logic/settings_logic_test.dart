@@ -1102,4 +1102,28 @@ void main() {
       expect(state.prefs.zones.map((z) => z.iconKey).toList(), ['film', 'series', 'nav_movie', 'series']);
     },
   );
+
+  test('renaming a zone keeps its stored automatic icon; picking one stores it', () async {
+    await logic.load();
+    await prefs.update(prefs.current.copyWith(zones: const [
+      ZonePreference(id: 'library', name: '电影', iconKey: 'film', colorSlot: 0, rule: ZoneRule.library('library'), custom: false),
+      ZonePreference(id: 'v_tv', name: '剧集', iconKey: 'series', colorSlot: 1, rule: ZoneRule.library('v_tv'), custom: false),
+    ]));
+    // What the editor shows: the resolved icon, not the stored one.
+    ZonePreference shown(String id, String icon) => ZonePreference(
+      id: id, name: id, iconKey: icon, colorSlot: 0, rule: ZoneRule.library(id), custom: false);
+    Future<ZonePreference> save(ZonePreference initial, String icon) async {
+      expect(
+        await logic.saveZone(initial: initial, name: '改名', iconKey: icon, colorSlot: 0, rule: initial.rule),
+        isTrue,
+      );
+      return prefs.current.zones.firstWhere((z) => z.id == initial.id);
+    }
+
+    final renamed = await save(shown('library', 'nav_movie'), 'nav_movie');
+    expect((renamed.name, renamed.iconKey), ('改名', 'film'));
+    // Without resolved tiles the editor canonicalizes the alias itself.
+    expect((await save(shown('v_tv', 'series'), 'nav_tv')).iconKey, 'series');
+    expect((await save(shown('library', 'nav_movie'), 'rocket')).iconKey, 'rocket');
+  });
 }

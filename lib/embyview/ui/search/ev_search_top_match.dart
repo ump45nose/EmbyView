@@ -155,6 +155,7 @@ class EvSearchTopMatch extends StatelessWidget {
                   child: EvPlayButton(
                     key: const Key('ev_search_top_play'),
                     onImage: false,
+                    progress: card.progress ?? 0.0,
                     semanticLabel: playing ? '正在加载' : '播放',
                     onPressed: playing ? null : () {
                       final box = c.findRenderObject() as RenderBox?;

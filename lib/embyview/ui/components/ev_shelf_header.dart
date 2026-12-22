@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/components/ev_component_glyphs.dart';
 import 'package:moonfin/embyview/ui/theme/ev_controls.dart';
+import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
@@ -16,6 +17,7 @@ class EvShelfHeader extends StatelessWidget {
     this.newBadge,
     this.sliderOffset = 0.0,
     this.sliderFraction,
+    this.sliderController,
     this.showAllLabel = '查看全部',
     this.onShowAll,
     this.showAllFocusNode,
@@ -33,6 +35,9 @@ class EvShelfHeader extends StatelessWidget {
   /// Normalized width of the visible window in `(0.0, 1.0]`. When null, the
   /// position slider is omitted.
   final double? sliderFraction;
+
+  /// Row the slider scrolls when clicked or dragged. Null keeps it display-only.
+  final ScrollController? sliderController;
 
   final String showAllLabel;
   final VoidCallback? onShowAll;
@@ -114,6 +119,7 @@ class EvShelfHeader extends StatelessWidget {
                 width: sliderW,
                 offset: thumbStart,
                 fraction: thumbFrac,
+                controller: sliderController,
               ),
             if (hasSlider && showAllLabel.isNotEmpty) SizedBox(width: s.rem(0.5)),
             if (showAllLabel.isNotEmpty)
@@ -130,50 +136,121 @@ class EvShelfHeader extends StatelessWidget {
   }
 }
 
-class EvShelfHeaderSlider extends StatelessWidget {
+/// Position slider of a horizontal row. With a [controller], clicking the track
+/// jumps there and dragging the thumb scrolls the row.
+class EvShelfHeaderSlider extends StatefulWidget {
   const EvShelfHeaderSlider({
     super.key,
     required this.width,
     required this.offset,
     required this.fraction,
+    this.controller,
   });
 
   final double width;
   final double offset;
   final double fraction;
+  final ScrollController? controller;
+
+  @override
+  State<EvShelfHeaderSlider> createState() => _EvShelfHeaderSliderState();
+}
+
+class _EvShelfHeaderSliderState extends State<EvShelfHeaderSlider> {
+  double _dragStartX = 0.0, _dragStartPixels = 0.0;
+
+  double get _thumbFrac => widget.fraction.clamp(0.08, 1.0);
+  double get _thumbStart =>
+      widget.offset.clamp(0.0, (1.0 - _thumbFrac).clamp(0.0, 1.0));
+
+  ScrollPosition? get _position {
+    final c = widget.controller;
+    if (c == null || !c.hasClients) return null;
+    final pos = c.position;
+    return pos.hasContentDimensions && pos.maxScrollExtent > 0 ? pos : null;
+  }
+
+  /// Scroll offset that centers the thumb under [x].
+  double? _pixelsAt(double x) {
+    final pos = _position;
+    final span = widget.width * (1.0 - _thumbFrac);
+    if (pos == null || span <= 0) return null;
+    return ((x - widget.width * _thumbFrac / 2) / span).clamp(0.0, 1.0) *
+        pos.maxScrollExtent;
+  }
+
+  void _onTapUp(TapUpDetails d) {
+    final target = _pixelsAt(d.localPosition.dx);
+    if (target == null) return;
+    widget.controller!.animateTo(
+      target,
+      duration: EvDurations.normal,
+      curve: EvCurves.out,
+    );
+  }
+
+  void _onDragStart(DragStartDetails d) {
+    final x = d.localPosition.dx, left = widget.width * _thumbStart;
+    if (x < left || x > left + widget.width * _thumbFrac) {
+      final target = _pixelsAt(x);
+      if (target != null) widget.controller!.jumpTo(target);
+    }
+    _dragStartX = x;
+    _dragStartPixels = _position?.pixels ?? 0.0;
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    final pos = _position;
+    final span = widget.width * (1.0 - _thumbFrac);
+    if (pos == null || span <= 0) return;
+    widget.controller!.jumpTo(
+      (_dragStartPixels +
+              (d.localPosition.dx - _dragStartX) * pos.maxScrollExtent / span)
+          .clamp(0.0, pos.maxScrollExtent),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
-    final thumbFrac = fraction.clamp(0.08, 1.0);
-    final thumbStart = offset.clamp(0.0, (1.0 - thumbFrac).clamp(0.0, 1.0));
-    return Container(
-      width: width,
+    final w = widget.width;
+    final radius = BorderRadius.circular(99);
+    final bar = SizedBox(
+      width: w,
       height: 4,
-      decoration: BoxDecoration(
-        color: t.fill2,
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: LayoutBuilder(
-        builder: (_, sliderConstraints) {
-          final w = sliderConstraints.maxWidth;
-          return Stack(
-            children: [
-              Positioned(
-                left: w * thumbStart,
-                top: 0,
-                bottom: 0,
-                width: w * thumbFrac,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: t.ink2,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: t.fill2, borderRadius: radius),
+        child: Stack(
+          children: [
+            Positioned(
+              key: const ValueKey('ev_shelf_header_slider_thumb'),
+              left: w * _thumbStart,
+              top: 0,
+              bottom: 0,
+              width: w * _thumbFrac,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: t.ink2, borderRadius: radius),
               ),
-            ],
-          );
-        },
+            ),
+          ],
+        ),
+      ),
+    );
+    if (widget.controller == null) return bar;
+    // The bar is 4px thin; pad the hit area without growing the title row.
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTapUp: _onTapUp,
+        onHorizontalDragStart: _onDragStart,
+        onHorizontalDragUpdate: _onDragUpdate,
+        child: SizedBox(
+          width: w,
+          height: EvScale.of(context).rem(1.0),
+          child: Center(child: bar),
+        ),
       ),
     );
   }

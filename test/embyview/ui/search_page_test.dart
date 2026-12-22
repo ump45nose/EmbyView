@@ -857,6 +857,17 @@ void main() {
     expect(backdrop.showFallbackTitle, isFalse);
   });
 
+  testWidgets('best match play button shows the resume progress ring', (tester) async {
+    await setViewport(tester, const Size(1440, 900));
+    final h = _Harness(data: _FakeData(landing: const SearchLanding(), catalog: _sampleCatalog()));
+    addTearDown(h.dispose);
+    for (final (progress, ring) in [(0.4, 0.4), (null, 0.0)]) {
+      final card = MediaCard(id: 'p1', kind: MediaKind.movie, title: '看了一半', progress: progress);
+      await tester.pumpWidget(h.wrap(EvSearchTopMatch(card: card, query: '', onPlay: (_) {}, onOpenDetail: () {})));
+      expect(tester.widget<EvPlayButton>(find.byKey(const Key('ev_search_top_play'))).progress, ring);
+    }
+  });
+
   testWidgets('recent search chips wrap onto multiple rows on narrow viewport without stretching', (tester) async {
     await setViewport(tester, const Size(420, 900));
     const terms = ['盗梦空间', '千与千寻', '星际穿越', '攻壳机动队', '银翼杀手 2049', '新世纪福音战士'];

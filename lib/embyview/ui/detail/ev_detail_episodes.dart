@@ -298,6 +298,7 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
                           width: sliderW,
                           offset: _sliderOffset,
                           fraction: _sliderFraction!,
+                          controller: _track,
                         ),
                       ],
                       if (widget.subtitlesEnabled && !hasError) ...[
