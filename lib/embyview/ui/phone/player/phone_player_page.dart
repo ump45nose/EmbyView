@@ -845,12 +845,17 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   Future<void> _loadInitialLevels() async {
-    final volState = await widget.platformBridge.getVolumeState();
-    final bri = await widget.platformBridge.getBrightness();
-    if (!mounted) return;
-    _volumeState = volState;
-    _volume = volState.fraction;
-    _brightness = bri;
+    final bridge = widget.platformBridge;
+    await Future.wait([
+      bridge.getVolumeState().then((state) {
+        if (!mounted) return;
+        _volumeState = state;
+        _volume = state.fraction;
+      }),
+      bridge.getBrightness().then((level) {
+        if (mounted) _brightness = level;
+      }),
+    ]);
   }
 
   void _onHardwareVolumeChanged(PhoneVolumeState state) {
