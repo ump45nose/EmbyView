@@ -736,7 +736,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const ValueKey<String>('ev_wall_card_huge_9999')), findsOneWidget);
-        expect(listing.pageRequests.length, lessThan(40));
+        expect(listing.pageRequests.length, lessThan(48));
 
         // 5 consecutive letter jumps across the 10,000-item wall.
         final scale = EvScale.fromSize(viewport, quietNav: true);
@@ -747,7 +747,7 @@ void main() {
           await tester.pumpAndSettle();
 
           final expectedMetrics = EvWallGridMetrics.compute(
-            viewportWidth: viewport.width, scale: scale, gridTopOffset: scale.rem(5.75),
+            viewportWidth: viewport.width, scale: scale, gridTopOffset: scale.rem(6.25),
           );
           final approxOffset = expectedMetrics
               .scrollOffsetForIndex(targetIndex, leadOffset: leadOffset)
@@ -1140,6 +1140,87 @@ void main() {
         scrollController.jumpTo(200);
         await tester.pumpAndSettle();
         expect(data.requestedOffsets, contains(60));
+      },
+    );
+
+    testWidgets(
+      'R5 wall geometry: desktop 1728x945 aligns header midline, first row at 106.4pt, stride 351pt, row 3 at ~808pt; big 1920x1080 fits 2 full rows',
+      (tester) async {
+        // 1. Desktop 1728x945
+        const deskViewport = Size(1728, 945);
+        tester.view.physicalSize = deskViewport;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final data = _HugeFakeWallData(total: 60);
+        final prefs = _FakePreferences();
+        final accounts = _FakeAccounts();
+        final shell = EvShellController(
+          initial: const EvHomeDestination(),
+          zones: const [ZoneTile(id: 'movie', name: '电影', iconKey: 'nav_movie', colorSlot: 1, total: 60, unit: '部')],
+        )..openWall(_defaultQuery('huge'), title: '电影');
+        addTearDown(() async {
+          shell.dispose();
+          await prefs.close();
+          await accounts.close();
+        });
+
+        await tester.pumpWidget(_hostWall(
+          data: data, shell: shell, prefs: prefs, accounts: accounts,
+          initialQuery: _defaultQuery('huge'), title: '电影', size: deskViewport,
+        ));
+        await tester.pumpAndSettle();
+
+        final backRect = tester.getRect(find.byKey(const Key('ev_topbar_back')));
+        final titleRect = tester.getRect(find.byKey(const Key('ev_wall_title')));
+        final sortRect = tester.getRect(find.byKey(const Key('ev_wall_sort_button')));
+        final searchRect = tester.getRect(find.byKey(const Key('ev_topbar_search')));
+        expect(titleRect.left, closeTo(161.8, 1.0));
+        expect(titleRect.center.dy, closeTo(backRect.center.dy, 2.0));
+        expect(sortRect.center.dy, closeTo(backRect.center.dy, 1.0));
+        expect(sortRect.center.dy, closeTo(searchRect.center.dy, 1.0));
+
+        final row0Card = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_0')));
+        final row1Card = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_7')));
+        final row2Card = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_14')));
+        expect(row0Card.left, closeTo(91.54, 1.0));
+        expect(row0Card.top, closeTo(106.44, 1.5));
+        expect(row1Card.top - row0Card.top, closeTo(351.0, 2.0));
+        expect(row2Card.top, closeTo(808.4, 3.0));
+        expect(row2Card.top, lessThan(deskViewport.height));
+
+        // 2. Big screen 1920x1080
+        const bigViewport = Size(1920, 1080);
+        tester.view.physicalSize = bigViewport;
+        final bigPrefs = _FakePreferences(const LocalPreferences(uiSize: UiSizePreference.big));
+        final bigShell = EvShellController(
+          initial: const EvHomeDestination(),
+          zones: const [ZoneTile(id: 'movie', name: '电影', iconKey: 'nav_movie', colorSlot: 1, total: 60, unit: '部')],
+        )..openWall(_defaultQuery('huge'), title: '电影');
+        addTearDown(() async {
+          bigShell.dispose();
+          await bigPrefs.close();
+        });
+
+        await tester.pumpWidget(_hostWall(
+          data: data, shell: bigShell, prefs: bigPrefs, accounts: accounts,
+          initialQuery: _defaultQuery('huge'), title: '电影', size: bigViewport,
+        ));
+        await tester.pumpAndSettle();
+
+        final bigSortRect = tester.getRect(find.byKey(const Key('ev_wall_sort_button')));
+        final bigSearchRect = tester.getRect(find.byKey(const Key('ev_topbar_search')));
+        expect(bigSortRect.center.dy, closeTo(bigSearchRect.center.dy, 1.5));
+
+        final bigRow0 = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_0')));
+        final bigRow1 = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_6')));
+        expect(bigRow0.left, closeTo(180.94, 1.5));
+        expect(bigRow0.top, closeTo(180.94, 2.0));
+        expect(bigRow1.bottom, lessThanOrEqualTo(bigViewport.height));
+        expect(tester.takeException(), isNull);
       },
     );
   });

@@ -40,20 +40,25 @@ class EvWallGridMetrics {
     return (y <= 0 || rowStride <= 0) ? 0 : (y / rowStride).floor() * crossAxisCount;
   }
 
-  /// Mirrors `.grid` in `mockups/proto/proto.css`:
-  /// - Desktop: `minmax(10.5rem, 1fr)`, `gap: 2.25rem 1.5rem`.
+  /// Mirrors `.grid` in `mockups/proto/proto.css` (R6 tight spacing):
+  /// - Desktop: `minmax(10.5rem, 1fr)`, `row-gap: 0.625rem`, `col-gap: 1.5rem`,
+  ///   label allowance `2.475rem` (first-row top `106.4pt`, stride `351pt` @ 1728w).
   /// - Big screen: `minmax(6.25rem, 1fr)` (via [EvScale.wallMinTileWidth]),
-  ///   `gap: 1.25rem 1rem` (≥ 6 columns at 1920px).
-  /// - Phone: `minmax(6.5rem, 1fr)` (via [EvScale.wallMinTileWidth]).
+  ///   `row-gap: 0.5rem`, `col-gap: 1.0rem`, label allowance `2.55rem` (2 full rows @ 1080h).
+  /// - Phone: `minmax(6.5rem, 1fr)` (unchanged).
   static EvWallGridMetrics compute({
     required double viewportWidth, required EvScale scale, required double gridTopOffset,
   }) {
     final crossGap = scale.isBig
         ? scale.rem(1.0)
         : (scale.isPhone ? scale.rem(0.75) : scale.rem(1.5));
-    final mainGap = (scale.isBig || scale.isPhone) ? scale.rem(1.25) : scale.rem(2.25);
+    final mainGap = scale.isBig
+        ? scale.rem(0.4)
+        : (scale.isPhone ? scale.rem(1.25) : scale.rem(0.45));
     final minW = (scale.isBig || scale.isPhone) ? scale.wallMinTileWidth : scale.rem(10.5);
-    final labelAllowance = (scale.isBig || scale.isPhone) ? scale.rem(3.5) : scale.rem(4.75);
+    final labelAllowance = scale.isBig
+        ? scale.rem(2.65)
+        : (scale.isPhone ? scale.rem(3.5) : scale.rem(2.65));
     final contentW = math.max(minW, viewportWidth - scale.gutter * 2);
     final cols = math.max(1, ((contentW + crossGap) / (minW + crossGap)).floor());
     final itemW = (contentW - (cols - 1) * crossGap) / cols;
@@ -737,7 +742,7 @@ class _EvWallPageState extends State<EvWallPage> {
         final filterCount = activeWallFilterCount(query), applied = _appliedChips(state);
         final stickyExtent = scale.rem(scale.isBig ? 4.0 : 4.25);
         _headerFadeSpan = scale.rem(3.5);
-        final estApplied = scale.rem(applied.isEmpty ? 1.5 : 4.75);
+        final estApplied = scale.rem(applied.isEmpty ? (scale.isBig ? 1.25 : 2.0) : 4.75);
         final bannerError = state.pageErrors.values.firstOrNull?.reason ?? state.facetsError?.reason;
         final showBack = !scale.isBig &&
             ((_scope?.shell.canPop ?? false) || (Navigator.maybeOf(context)?.canPop() ?? false));
@@ -836,7 +841,7 @@ class _EvWallPageState extends State<EvWallPage> {
                                         ],
                                       ),
                                     )
-                                  : SizedBox(height: scale.rem(0.75)),
+                                  : SizedBox(height: scale.rem(scale.isBig ? 0.5 : 1.25)),
                             ),
                           ),
                         ),
@@ -981,6 +986,7 @@ class _EvWallPageState extends State<EvWallPage> {
     posterHeight: metrics.posterHeight,
     animateArtworkFade: false,
     alwaysShowLabel: true,
+    compactLabel: true,
     subtitle: _cardSubtitle(card, query),
     onHoverChanged: (h) => _onCardHover(card, h),
     onFocusChanged: (f) => _onCardHover(card, f),
@@ -1260,15 +1266,15 @@ class _WallCardPlaceholder extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(height: scale.rem(0.875)),
+        SizedBox(height: scale.rem(scale.isBig ? 0.375 : 0.5)),
         SizedBox(
-          width: width * 0.72, height: scale.rem(0.875),
-          child: DecoratedBox(decoration: BoxDecoration(color: theme.fill2, borderRadius: BorderRadius.circular(scale.rem(0.4375)))),
+          width: width * 0.72, height: scale.rem(0.75),
+          child: DecoratedBox(decoration: BoxDecoration(color: theme.fill2, borderRadius: BorderRadius.circular(scale.rem(0.375)))),
         ),
-        SizedBox(height: scale.rem(0.375)),
+        SizedBox(height: scale.rem(0.25)),
         SizedBox(
-          width: width * 0.44, height: scale.rem(0.75),
-          child: DecoratedBox(decoration: BoxDecoration(color: theme.fill, borderRadius: BorderRadius.circular(scale.rem(0.375)))),
+          width: width * 0.44, height: scale.rem(0.625),
+          child: DecoratedBox(decoration: BoxDecoration(color: theme.fill, borderRadius: BorderRadius.circular(scale.rem(0.3125)))),
         ),
       ],
     );

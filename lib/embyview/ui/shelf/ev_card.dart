@@ -30,6 +30,7 @@ class EvCard extends StatefulWidget {
     this.showSubtitle = true,
     this.subtitle,
     this.alwaysShowLabel = false,
+    this.compactLabel = false,
     this.accentColor,
     this.artworkOverlay,
     this.restingBorder,
@@ -52,6 +53,7 @@ class EvCard extends StatefulWidget {
   final bool showSubtitle;
   final String? subtitle;
   final bool alwaysShowLabel;
+  final bool compactLabel;
   final Color? accentColor;
   final Widget? artworkOverlay;
   final BoxBorder? restingBorder;
@@ -200,23 +202,32 @@ class _EvCardState extends State<EvCard> {
 
     Widget? titleBlock;
     if (widget.showTitle) {
+      final compact = widget.compactLabel;
+      final labelTop = compact
+          ? scale.rem(scale.isBig ? 0.25 : 0.375)
+          : scale.rem(0.375);
+      final titleFont = compact ? scale.font(0.9375) : scale.font(1.0);
+      final titleWeight = compact ? FontWeight.w500 : FontWeight.w600;
+      final lineH = compact ? (scale.isBig ? 1.15 : 1.2) : 1.25;
+      final subFont = compact ? scale.font(0.8125) : scale.font(0.875);
+      final subTop = compact ? 0.0 : scale.rem(0.1875);
       Widget label = Padding(
-        padding: EdgeInsets.only(top: scale.rem(0.375)),
+        padding: EdgeInsets.only(top: labelTop),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               widget.card.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: theme.bodyStyle(scale.font(1.0), fontWeight: FontWeight.w600, color: theme.ink, height: 1.25).copyWith(
+              style: theme.bodyStyle(titleFont, fontWeight: titleWeight, color: theme.ink, height: lineH).copyWith(
                 decoration: theme.isPaper && _highlighted ? TextDecoration.underline : TextDecoration.none,
                 decorationColor: theme.brand, decorationThickness: 2.0,
               ),
             ),
             if (sub.isNotEmpty)
               Padding(
-                padding: EdgeInsets.only(top: scale.rem(0.1875)),
-                child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(scale.font(0.875), color: theme.ink3, height: 1.25)),
+                padding: EdgeInsets.only(top: subTop),
+                child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.bodyStyle(subFont, color: theme.ink3, height: lineH)),
               ),
           ],
         ),
