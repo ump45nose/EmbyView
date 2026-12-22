@@ -114,6 +114,35 @@ class _PhoneWriteGate {
   Set<String> retryIds = const {};
   int epoch = 0;
   int? remaining;
+  bool loggedClosed = false;
+
+  void logClosed(PhoneProgressLog log, Map<String, Object?> round, int count) {
+    if (count <= 0 || loggedClosed) return;
+    loggedClosed = true;
+    log('progress_round', {
+      ...round,
+      'pending': count,
+      'synced': 0,
+      'failed': 0,
+      'reason': 'closed',
+    });
+  }
+
+  // EmbyView: serialize only progress passes. The enclosing account operations
+  // (including final flush and remove-watched) must never queue behind themselves.
+  Future<void>? progressTail;
+  Future<T> enqueue<T>(Future<T> Function() work) {
+    final result = (progressTail ?? Future<void>.value()).then((_) => work());
+    late final Future<void> tail;
+    tail = result
+        .then<void>((_) {}, onError: (Object _, StackTrace _) {})
+        .whenComplete(() {
+          if (identical(progressTail, tail)) progressTail = null;
+        });
+    progressTail = tail;
+    return result;
+  }
+
   void dropRetry(String itemId) {
     if (!retryIds.contains(itemId)) return;
     retryIds.remove(itemId);
@@ -159,6 +188,10 @@ class SyncService extends ChangeNotifier {
 
   static final _phoneZone = Object();
   static final _sourceZone = Object();
+  static final _reportedSkips = <(String, String, String, String)>{};
+
+  static bool phoneProgressBusy(MediaServerClient client) =>
+      _sessionGate(client)?.progressTail != null;
 
   static MediaServerClient phoneOnlineClient(MediaServerClient client) =>
       client is ConnectivityAwareMediaServerClient
@@ -241,13 +274,16 @@ class SyncService extends ChangeNotifier {
     T refused,
     Future<T> Function() work, {
     PhoneSyncSource? progressSource,
+    VoidCallback? onClosed,
   }) {
     final gate = _gate(client);
     final inherited = Zone.current[_phoneZone];
     final nested = identical(inherited, gate);
     if (inherited != null && !nested) return Future.value(refused);
-    if (gate.token.isCancelled || (gate.closed && !nested))
+    if (gate.token.isCancelled || (gate.closed && !nested)) {
+      if (gate.closed) onClosed?.call();
       return Future.value(refused);
+    }
     if (nested && progressSource == null) return work();
     final result = runZoned(
       work,
@@ -376,46 +412,66 @@ class SyncService extends ChangeNotifier {
     MediaServerClient client,
     DownloadedItem row,
     Map<String, dynamic>? serverData,
-  ) => runPhoneOperation(client, false, () async {
-    const round = {'source': 'stop', 'attempt': 0};
-    final attempt = _PhoneAttempt(row, _recordProgress, round);
-    if (attempt.recordedAt == null) return false;
-    final gate = _gate(client);
-    final epoch = gate.epoch;
-    var ok = false;
-    try {
-      if (gate.offline) return false;
-      ok = await _resolvePhoneRecord(
-        phoneRepositoryFor(client) ?? repo,
-        phoneOnlineClient(client),
-        attempt,
-        serverData,
-      );
-      return ok;
-    } catch (error) {
-      attempt.failed(attempt.stage, error: error);
-      rethrow;
-    } finally {
-      if (!attempt.retry && epoch == gate.epoch) gate.dropRetry(row.itemId);
-      if (attempt.retry && epoch == gate.epoch && gate.repository != null) {
-        _queueStopped(
-          gate,
-          client,
-          row.serverId,
-          row.itemId,
-          repo,
-          _recordProgress,
-        );
-      }
-      _recordProgress('progress_round', {
-        ...round,
-        'pending': 1,
-        'synced': ok ? 1 : 0,
-        'failed': ok || gate.offline ? 0 : 1,
-        if (gate.offline) 'reason': 'offline',
+  ) => runPhoneOperation(
+    client,
+    false,
+    () {
+      final gate = _gate(client);
+      final queued = gate.progressTail != null;
+      return gate.enqueue(() async {
+        if (gate.token.isCancelled) return false;
+        final scoped = gate.repository ?? repo;
+        // The caller may have read the row before a different pass completed.
+        final current = (await scoped.getUnsyncedProgress())
+            .where((r) => r.serverId == row.serverId && r.itemId == row.itemId)
+            .firstOrNull;
+        if (current == null || gate.token.isCancelled) return false;
+        const round = {'source': 'stop', 'attempt': 0};
+        final attempt = _PhoneAttempt(current, _recordProgress, round);
+        if (attempt.recordedAt == null) return false;
+        final epoch = gate.epoch;
+        var ok = false;
+        try {
+          if (gate.offline) return false;
+          ok = await _resolvePhoneRecord(
+            scoped,
+            phoneOnlineClient(client),
+            attempt,
+            queued || current != row ? null : serverData,
+          );
+          return ok;
+        } catch (error) {
+          attempt.failed(attempt.stage, error: error);
+          rethrow;
+        } finally {
+          if (!attempt.retry && epoch == gate.epoch) gate.dropRetry(row.itemId);
+          if (attempt.retry && epoch == gate.epoch && gate.repository != null) {
+            _queueStopped(
+              gate,
+              client,
+              row.serverId,
+              row.itemId,
+              repo,
+              _recordProgress,
+            );
+          }
+          _recordProgress('progress_round', {
+            ...round,
+            'pending': 1,
+            'synced': ok ? 1 : 0,
+            'failed': ok || gate.offline ? 0 : 1,
+            if (gate.offline) 'reason': 'offline',
+          });
+        }
       });
-    }
-  });
+    },
+    onClosed: () {
+      if (!row.progressSynced) {
+        const round = {'source': 'stop', 'attempt': 0};
+        _gate(client).logClosed(_recordProgress, round, 1);
+      }
+    },
+  );
 
   static void setPhoneOffline(MediaServerClient client, bool offline) {
     final gate = _gate(client);
@@ -423,8 +479,13 @@ class SyncService extends ChangeNotifier {
     if (offline) gate.resetRetry();
   }
 
-  static void cancelPhoneRetries(MediaServerClient client) =>
-      _sessionGate(client)?.resetRetry();
+  static void cancelPhoneRetries(MediaServerClient client) {
+    // A queued stop may still resume after DownloadsLogic.dispose.
+    final gate = _sessionGate(client);
+    if (gate == null) return;
+    gate.offline = true;
+    gate.resetRetry();
+  }
 
   static const _delays = [
     Duration(seconds: 5),
@@ -449,11 +510,25 @@ class SyncService extends ChangeNotifier {
       'error': cause.name,
       'retryable': cause.retry,
     });
-    if (cause.retry) {
-      _queueStopped(gate, client, serverId, itemId, _offlineRepo, _progressLog);
-    } else {
-      gate.dropRetry(itemId);
-    }
+    // Merge after the running pass has published its remaining retries.
+    unawaited(
+      gate.enqueue(() async {
+        if (gate.closed || gate.offline || !identical(_gate(client), gate))
+          return;
+        if (cause.retry) {
+          _queueStopped(
+            gate,
+            client,
+            serverId,
+            itemId,
+            _offlineRepo,
+            _progressLog,
+          );
+        } else {
+          gate.dropRetry(itemId);
+        }
+      }),
+    );
   }
 
   static void _queueStopped(
@@ -520,6 +595,49 @@ class SyncService extends ChangeNotifier {
     _progressLog,
   );
 
+  void logClosedProgress(
+    MediaServerClient client,
+    PhoneSyncSource source,
+    int visiblePending,
+  ) {
+    final gate = _gate(client);
+    final count = visiblePending > 0 ? visiblePending : gate.remaining ?? 0;
+    gate.logClosed(_progressLog, {'source': source.name, 'attempt': 0}, count);
+  }
+
+  // Compare only this account's completed, playable rows with the full queue,
+  // before applying a retry's item filter. Diagnostic differences never grant
+  // permission to sync an excluded row.
+  static void _logExcluded(
+    String userId,
+    String serverId,
+    List<DownloadedItem> visible,
+    List<DownloadedItem> all,
+    List<DownloadedItem> pending,
+    PhoneProgressLog log,
+    Map<String, Object?> round,
+  ) {
+    final queued = pending.map((r) => r.itemId).toSet();
+    final recorded = all.map((r) => r.itemId).toSet();
+    for (final row in visible) {
+      if (row.progressSynced ||
+          queued.contains(row.itemId) ||
+          (row.type != 'Movie' && row.type != 'Episode')) {
+        continue;
+      }
+      final reason = recorded.contains(row.itemId)
+          ? 'server_mismatch'
+          : 'flag_mismatch';
+      if (_reportedSkips.add((serverId, userId, row.itemId, reason))) {
+        log('progress_skipped', {
+          ...round,
+          'itemId': row.itemId,
+          'reason': reason,
+        });
+      }
+    }
+  }
+
   static Future<SyncResult> _phonePass(
     MediaServerClient client,
     String serverId,
@@ -543,27 +661,45 @@ class SyncService extends ChangeNotifier {
     };
     // Reading the repository can claim legacy rows. Never do that after
     // release, or in a continuation belonging to a different account.
-    if (refused || cancelled) {
+    if (refused) {
+      gate.logClosed(log, round, gate.remaining ?? 0);
+      return empty;
+    }
+    if (cancelled) {
       if (gate.remaining != 0) {
         log('progress_round', {
           ...round,
           'pending': gate.remaining ?? 'unknown',
           'synced': 0,
           'failed': 0,
-          'reason': refused ? 'closed' : 'cancelled',
+          'reason': 'cancelled',
         });
       }
       return empty;
     }
-    if (attempt == 0) gate.resetRetry();
-    final epoch = gate.epoch;
-    final repo = gate.repository ?? fallback;
+
     Future<SyncResult> run() async {
+      if (gate.token.isCancelled ||
+          (only != null && !identical(only, gate.retryIds))) {
+        return empty;
+      }
+      if (attempt == 0) gate.resetRetry();
+      final epoch = gate.epoch;
+      final repo = gate.repository ?? fallback;
       var synced = 0, failed = 0;
       final retry = <String>{};
-      final pending = (await repo.getUnsyncedProgress())
+      final userId = repo is PhoneOfflineRepository ? repo.userId : null;
+      final visible = userId == null
+          ? null
+          : await repo.getItems(onlyCompleted: true);
+      if (gate.token.isCancelled) return empty;
+      final all = await repo.getUnsyncedProgress();
+      final pending = all
           .where((r) => _isFromServer(r, phoneOnlineClient(client), serverId))
           .toList();
+      if (visible != null && userId != null) {
+        _logExcluded(userId, serverId, visible, all, pending, log, round);
+      }
       final rows = only == null
           ? pending
           : pending.where((r) => only.contains(r.itemId)).toList();
@@ -615,7 +751,7 @@ class SyncService extends ChangeNotifier {
     }
 
     try {
-      return await runPhoneOperation(client, empty, run);
+      return await runPhoneOperation(client, empty, () => gate.enqueue(run));
     } catch (error) {
       log('progress_round', {
         ...round,
@@ -667,6 +803,21 @@ class SyncService extends ChangeNotifier {
     final int ticks;
     Map<String, dynamic> resolvedData;
     if (localWins) {
+      // Playback can advance while the initial GET is in flight. A write
+      // already sent is still protected locally by commitPhoneProgress.
+      if (repo is PhoneOfflineRepository) {
+        final current = await repo.getItem(row.itemId);
+        if (phoneOperationCancelled) return trace.failed('cancelled');
+        if (current != null &&
+            (current.progressSynced ||
+                current.playbackPositionTicks != row.playbackPositionTicks ||
+                phoneRecordedAt(current) != recordedAt ||
+                current.parsedMetadata[phonePlayedKey] !=
+                    row.parsedMetadata[phonePlayedKey])) {
+          trace.retry = !current.progressSynced;
+          return trace.failed('local_changed');
+        }
+      }
       trace.stage = 'write';
       ticks = row.playbackPositionTicks;
       final library = client.userLibraryApi;

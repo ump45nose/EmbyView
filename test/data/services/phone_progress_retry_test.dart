@@ -3,15 +3,22 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/database/offline_database.dart';
+import 'package:moonfin/data/services/download_service.dart';
 import 'package:moonfin/data/services/pending_rating_store.dart';
 import 'package:moonfin/data/services/sync_service.dart';
 import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
+import 'package:moonfin/embyview/downloads/download_platform.dart';
+import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
 import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
+import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/playback/phone_local_playback.dart';
+import 'package:moonfin/preference/user_preferences.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 
@@ -83,6 +90,8 @@ class _Fixture {
     when(() => client.baseUrl).thenReturn(_secret);
     when(() => client.userLibraryApi).thenReturn(library);
     when(() => repo.userId).thenReturn('SecretUser');
+    when(() => repo.getItems(onlyCompleted: true))
+        .thenAnswer((_) async => pending.values.toList());
     when(() => repo.getUnsyncedProgress())
         .thenAnswer((_) async => pending.values.toList());
     when(() => repo.getItem(any()))
@@ -119,8 +128,287 @@ class _Fixture {
   }
 }
 
+class _Downloads extends Mock implements DownloadService {}
+
+class _Transfer extends Mock implements PhoneTransferHook {}
+
+class _Prefs extends Mock implements UserPreferences {}
+
+DownloadsLogic _downloads(
+  _Client client,
+  PhoneOfflineRepository repo,
+  SyncService sync, {
+  bool desktop = false,
+}) {
+  final service = _Downloads(), prefs = _Prefs();
+  when(() => service.activeDownloads).thenReturn({});
+  when(() => service.phoneStorageShortfalls).thenReturn({});
+  when(() => service.deviceFreeBytes()).thenAnswer((_) async => 1);
+  when(() => prefs.get(UserPreferences.downloadRemoveWatchedAfterHours))
+      .thenReturn(-1);
+  return DownloadsLogic(
+    client: client,
+    repository: repo,
+    sync: sync,
+    service: service,
+    transfer: _Transfer(),
+    prefs: prefs,
+    isAnime: (_) => false,
+    supportsWifiOnly: !desktop,
+  );
+}
+
+// The first retry can be paused either before or after the write is sent.
+class _Race extends _Fixture {
+  final release = Completer<void>();
+  final server = <String, int>{};
+  final positions = <int>[];
+  _Race({bool holdWrite = false, bool failRetry = false}) {
+    when(() => repo.serverId).thenReturn('s');
+    when(() => items.getItem(any(), fields: any(named: 'fields'))).thenAnswer((
+      call,
+    ) async {
+      final id = call.positionalArguments.first as String;
+      reads++;
+      if (reads == 1) throw TimeoutException(_secret);
+      if (reads == 2 && !holdWrite) {
+        await release.future;
+        if (failRetry) throw TimeoutException(_secret);
+      }
+      return {
+        'UserData': {'Played': false, 'PlaybackPositionTicks': server[id] ?? 0},
+      };
+    });
+    when(
+      () => library.updatePlayedPosition(
+        any(),
+        positionTicks: any(named: 'positionTicks'),
+      ),
+    ).thenAnswer((call) async {
+      final ticks = call.namedArguments[#positionTicks] as int;
+      positions.add(ticks);
+      if (holdWrite && positions.length == 1) await release.future;
+      server[call.positionalArguments.first as String] = ticks;
+    });
+    when(() => repo.commitPhoneProgress(any(), any(), any()))
+        .thenAnswer((call) async {
+          final row = call.positionalArguments.first as DownloadedItem;
+          if (pending[row.itemId] != row) return false;
+          pending.remove(row.itemId);
+          return true;
+        });
+  }
+  void blockRetry(FakeAsync clock) {
+    run(clock);
+    clock.elapse(const Duration(seconds: 5));
+    expect(reads, 2);
+  }
+}
+
 void main() {
   setUpAll(() => registerFallbackValue(_row));
+  for (final desktop in [false, true]) {
+    for (final holdWrite in [false, true]) {
+      test(
+        '重试与停止补传串行，保住 300 desktop=$desktop holdWrite=$holdWrite',
+        () => fakeAsync((clock) {
+          final f = _Race(holdWrite: holdWrite);
+          final db = OfflineDatabase(NativeDatabase.memory());
+          final platform = DownloadPlatform.resolve(
+            isAndroid: !desktop,
+            isPhone: !desktop,
+            isTv: false,
+            isMacOS: desktop,
+            isWindows: false,
+          );
+          final repo = platform.repository(db, 's', 'user')!;
+          final sync = SyncService(repo, _Ratings(), progressLog: (_, _) {});
+          SyncService.openPhoneWrites(f.client, repository: repo);
+          final logic = _downloads(f.client, repo, sync, desktop: desktop);
+          var done = false;
+          Future<void> setup() async {
+            await repo.upsertItem(_row.toCompanion(false));
+            await repo.recordUserPosition(
+              '42',
+              100,
+              false,
+              '2026-01-01T00:00:00Z',
+            );
+            await sync.syncPlaybackProgress(f.client, serverId: 's');
+          }
+
+          unawaited(setup());
+          clock.elapse(const Duration(seconds: 5));
+          expect(f.reads, 2);
+          Future<void> stop() async {
+            await repo.recordUserPosition(
+              '42',
+              300,
+              false,
+              '2026-01-01T00:00:10Z',
+            );
+            await logic.localPlaybackStopped();
+            done = true;
+          }
+
+          unawaited(stop());
+          clock.elapse(Duration.zero);
+          expect(done, true, reason: '退出不能等待挂起的重试');
+          final readsBeforeRelease = f.reads;
+          f.release.complete();
+          clock.elapse(Duration.zero);
+          expect(f.server['42'], 300);
+          expect(readsBeforeRelease, 2);
+          expect(f.positions, holdWrite ? [100, 300] : [300]);
+          late DownloadedItem saved;
+          Future<void> refresh() async {
+            await sync.refreshMetadata(f.client, serverId: 's');
+            saved = (await repo.getItem('42'))!;
+            await db.close();
+          }
+
+          unawaited(refresh());
+          clock.elapse(Duration.zero);
+          expect(saved.playbackPositionTicks, 300);
+          expect(saved.progressSynced, true);
+          expect(clock.nonPeriodicTimerCount, 0);
+          logic.dispose();
+        }),
+      );
+    }
+  }
+  test(
+    '嵌套单条补传排到时重读本机，客户端就绪链不抢写',
+    () => fakeAsync((clock) {
+      final f = _Race(failRetry: true);
+      f.blockRetry(clock);
+      var finished = false;
+      unawaited(
+        SyncService.runPhoneOperation<bool>(
+          f.client,
+          false,
+          () => SyncService.syncPhoneRecordFromServer(f.repo, f.client, _row),
+        ).then((ok) => finished = ok),
+      );
+      f.run(clock);
+      final readsBeforeRelease = f.reads;
+      f.pending['42'] = _row.copyWith(playbackPositionTicks: 300);
+      f.release.complete();
+      clock.flushMicrotasks();
+      expect(f.positions, [300]);
+      expect(finished, true);
+      expect(readsBeforeRelease, 2);
+      expect(f.pending, isEmpty);
+    }),
+  );
+
+  test(
+    '42 重试途中 43 停止上报失败，两条都能补上',
+    () => fakeAsync((clock) {
+      final f = _Race(failRetry: true);
+      f.blockRetry(clock);
+      f.pending['43'] = _row.copyWith(itemId: '43', playbackPositionTicks: 300);
+      f.sync.phoneStopFailed(
+        f.client,
+        serverId: 's',
+        itemId: '43',
+        error: TimeoutException(_secret),
+      );
+      clock.flushMicrotasks();
+      f.release.complete();
+      clock.elapse(const Duration(seconds: 5));
+      expect(f.server['43'], 300);
+      clock.elapse(const Duration(seconds: 500));
+      expect(f.server['42'], 100);
+      expect(f.pending, isEmpty);
+      expect(clock.nonPeriodicTimerCount, 0);
+    }),
+  );
+
+  test(
+    '释放下载逻辑时已排队的停止失败不能重启计时器',
+    () => fakeAsync((clock) {
+      final f = _Race(failRetry: true);
+      final logic = _downloads(f.client, f.repo, f.sync);
+      f.blockRetry(clock);
+      logic.localPlaybackStopFailed('43', TimeoutException(_secret));
+      logic.dispose();
+      f.release.complete();
+      clock.flushMicrotasks();
+      expect(clock.nonPeriodicTimerCount, 0);
+      expect(f.reads, 2);
+    }),
+  );
+
+  for (final reason in ['server_mismatch', 'flag_mismatch', 'closed']) {
+    test('下载页待传被跳过只记一次 $reason', () async {
+      final db = OfflineDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = PhoneOfflineRepository(db, 's', userId: 'owner');
+      final client = _Client();
+      when(() => client.baseUrl).thenReturn(_secret);
+      final events = <Map<String, Object?>>[];
+      final sync = SyncService(
+        repo,
+        _Ratings(),
+        progressLog: (e, d) => events.add({'event': e, ...d}),
+      );
+      SyncService.openPhoneWrites(client, repository: repo);
+      final logic = _downloads(client, repo, sync);
+      addTearDown(logic.dispose);
+      await repo.upsertItem(_row.toCompanion(false));
+      await repo.recordUserPosition('42', 100, false, '2026-01-01T00:00:00Z');
+      final table = db.phonePlaybackRecords;
+      if (reason == 'server_mismatch') {
+        final current = (await repo.getUnsyncedProgress()).single;
+        await db
+            .update(table)
+            .write(
+              PhonePlaybackRecordsCompanion(
+                snapshotJson: Value(
+                  jsonEncode(
+                    current.copyWith(serverId: 'alien-server').toJson(),
+                  ),
+                ),
+              ),
+            );
+      } else if (reason == 'flag_mismatch') {
+        await db
+            .update(table)
+            .write(const PhonePlaybackRecordsCompanion(synced: Value(true)));
+      }
+      final other = PhoneOfflineRepository(db, 's', userId: 'other');
+      await other.upsertItem(_row.copyWith(itemId: '43').toCompanion(false));
+      await other.recordUserPosition('43', 300, false, '2026-01-01T00:00:10Z');
+      await logic.refresh();
+      expect(logic.pendingSyncCount, 1);
+      if (reason == 'closed') logic.beginClose();
+      await logic.flushProgress();
+      await logic.flushProgress(PhoneSyncSource.resume);
+      if (reason == 'closed') await SyncService.closePhoneWrites(client);
+      final skipped = events.where((e) => e['reason'] == reason).single;
+      if (reason != 'closed') expect(skipped['itemId'], '42');
+      expect(events.where((e) => e['itemId'] == '43'), isEmpty);
+      expect((await other.getUnsyncedProgress()).single.itemId, '43');
+      expect(
+        jsonEncode(events),
+        isNot(matches(RegExp('alien-server|SecretFilm|owner|serverId'))),
+      );
+      verifyNever(() => client.itemsApi);
+      expect((await repo.getItem('42'))!.progressSynced, false);
+    });
+  }
+
+  test('没有待传时关闭入口仍静默', () async {
+    final f = _Race();
+    f.pending.clear();
+    final logic = _downloads(f.client, f.repo, f.sync);
+    logic.beginClose();
+    await logic.flushProgress();
+    await SyncService.closePhoneWrites(f.client);
+    expect(f.events, isEmpty);
+    logic.dispose();
+  });
 
   test('实际导出的诊断包可定位回读差异，不含请求和异常原文', () async {
     final dir = await Directory.current.createTemp('progress-export-');

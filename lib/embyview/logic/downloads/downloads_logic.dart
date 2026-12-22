@@ -236,8 +236,6 @@ class DownloadsLogic extends ChangeNotifier
   final _deleting = <String>{};
   bool _refreshAgain = false, _draining = false;
   Future<void>? _refreshFuture;
-  Future<void>? _pendingFlush;
-  PhoneSyncSource? _nextFlush;
   bool _lifecycleObserved = false;
 
   bool _batteryOptimizationExempt = true;
@@ -446,11 +444,16 @@ class DownloadsLogic extends ChangeNotifier
     }
   }
 
-  // The final local position may have arrived during an earlier flush.
+  // Enqueue the final position without keeping the player open behind a pass.
   Future<void> localPlaybackStopped() async {
     if (_closing || _closed) return;
-    await _pendingFlush;
-    if (!_closing && !_closed) await flushProgress(PhoneSyncSource.stop);
+    final queued = SyncService.phoneProgressBusy(client);
+    final task = flushProgress(PhoneSyncSource.stop);
+    if (queued) {
+      unawaited(task);
+    } else {
+      await task;
+    }
   }
 
   void localPlaybackStopFailed(String itemId, Object error) {
@@ -945,42 +948,33 @@ class DownloadsLogic extends ChangeNotifier
   Future<void> setWifiOnly(bool enabled) =>
       prefs.set(UserPreferences.downloadWifiOnly, enabled);
 
-  Future<void> flushProgress([PhoneSyncSource source = PhoneSyncSource.startup]) {
-    final pending = _pendingFlush;
-    if (pending != null) {
-      // A reconnect may arrive while the offline pass is reading the queue.
-      if (source != PhoneSyncSource.startup) _nextFlush = source;
-      return pending;
-    }
-    final task = _flushProgress(source).whenComplete(() {
-      _pendingFlush = null;
-      final next = _nextFlush;
-      _nextFlush = null;
-      if (next != null && !_closed && !_closing) {
-        return flushProgress(next);
-      }
-    });
-    _pendingFlush = task;
-    return task;
-  }
-
-  Future<void> _flushProgress(PhoneSyncSource source) async {
+  Future<void> flushProgress([
+    PhoneSyncSource source = PhoneSyncSource.startup,
+  ]) async {
     try {
-      await SyncService.runPhoneOperation(client, false, () async {
-        await sync.syncPhoneProgress(client, serverId: repository.serverId);
-        if (offline || SyncService.phoneOperationCancelled) return false;
-        final deleted =
-            await removeWatched?.runSafely(
-              client,
-              serverId: repository.serverId,
-            ) ??
-            0;
-        if (deleted > 0) {
-          await _wakeStorageFailures();
-          await refresh();
-        }
-        return true;
-      }, progressSource: source);
+      await SyncService.runPhoneOperation(
+        client,
+        false,
+        () async {
+          await sync.syncPhoneProgress(client, serverId: repository.serverId);
+          if (offline || SyncService.phoneOperationCancelled) return false;
+          final deleted =
+              await removeWatched?.runSafely(
+                client,
+                serverId: repository.serverId,
+              ) ??
+              0;
+          if (deleted > 0) {
+            await _wakeStorageFailures();
+            await refresh();
+          }
+          return true;
+        },
+        progressSource: source,
+        onClosed: () {
+          sync.logClosedProgress(client, source, pendingSyncCount);
+        },
+      );
     } catch (_) {
       // Failed or cancelled requests retain pending progress.
     }
@@ -998,7 +992,7 @@ class DownloadsLogic extends ChangeNotifier
     unawaited(_connectivity?.cancel());
     await SyncService.closePhoneWrites(
       client,
-      finalFlush: () => _flushProgress(PhoneSyncSource.account),
+      finalFlush: () => flushProgress(PhoneSyncSource.account),
     );
     transfer.dispose();
     dispose();
