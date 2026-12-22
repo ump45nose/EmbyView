@@ -547,13 +547,13 @@ Widget buildStageFivePlayerPage(
     art: art,
     clipCapturer: native is MacClipNativePlayback ? native : null,
     transparentVideoSurface: androidTv,
-    onChromeLayoutChanged: androidTv
-        ? (layout) => unawaited(
-            session.setSubtitleSafeInsets(
-              resolveAndroidTvSubtitleSafeInsets(layout),
-            ),
-          )
-        : null,
+    onChromeLayoutChanged: (layout) => unawaited(
+      session.setSubtitleSafeInsets(
+        androidTv
+            ? resolveAndroidTvSubtitleSafeInsets(layout)
+            : resolveDesktopSubtitleSafeInsets(layout),
+      ),
+    ),
   );
   if (!androidTv) return page;
   return _AndroidTvPlayerBackGuardScope(

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -278,7 +280,14 @@ class MediaKitNativePlayback implements EmbyViewNativePlayback {
 
   @override
   Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
-    if (_disposed || !Platform.isAndroid) return;
+    if (_disposed) return;
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      final view = PlatformDispatcher.instance.implicitView;
+      final height = view == null ? 0.0 : view.physicalSize.height / view.devicePixelRatio;
+      await backend.setEmbyViewSubtitleLift(height > 0 ? insets.bottom / height : 0);
+      return;
+    }
+    if (!Platform.isAndroid) return;
     // mpv's sub-margin-x is symmetric and cannot inset only the right side
     // for a side panel; apply bottom inset via sub-margin-y on Android.
     await backend.setEmbyViewSubtitleSafeBottomInset(insets.bottom);

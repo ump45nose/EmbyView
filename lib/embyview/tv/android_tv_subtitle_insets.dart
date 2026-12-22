@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../ui/player/ev_player_page.dart';
@@ -19,3 +21,9 @@ EdgeInsets resolveAndroidTvSubtitleSafeInsets(EvPlayerChromeLayout layout) {
   }
   return EdgeInsets.zero;
 }
+
+/// Mac and Windows draw the controls and the drawer over a full-window picture,
+/// so native subtitles only need room at the bottom.
+EdgeInsets resolveDesktopSubtitleSafeInsets(EvPlayerChromeLayout layout) => EdgeInsets.only(
+  bottom: math.max(layout.drawerBottomHeight, layout.controlsHeight),
+);

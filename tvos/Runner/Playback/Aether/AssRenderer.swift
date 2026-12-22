@@ -18,6 +18,7 @@ final class AssRenderer {
     private var track: UnsafeMutablePointer<ASS_Track>?
     private var frameWidth: Int32 = 0
     private var frameHeight: Int32 = 0
+    private var linePosition: Double = 0
 
     func configure(header: Data?, fontsDir: String? = nil) -> Bool {
         close()
@@ -28,6 +29,7 @@ final class AssRenderer {
             return false
         }
         self.renderer = renderer
+        linePosition = 0
         // Falling back to bundledFontsDirectory() here would drop embedded fonts,
         // mis-rendering any \fn-styled subtitle line with a substituted system font.
         if let fontsDir = fontsDir ?? SubtitleFontLocator.bundledFontsDirectory() {
@@ -65,6 +67,14 @@ final class AssRenderer {
         frameHeight = height
         ass_set_storage_size(renderer, width, height)
         ass_set_frame_size(renderer, width, height)
+    }
+
+    /// Raises bottom-aligned dialogue by a percentage of the frame. libass leaves
+    /// signs with an authored position, and top or middle lines, where they are.
+    func setLinePosition(_ percent: Double) {
+        guard let renderer, percent != linePosition else { return }
+        linePosition = percent
+        ass_set_line_position(renderer, percent)
     }
 
     func processEvent(_ assLine: String, startMs: Int64, durationMs: Int64) {
@@ -209,6 +219,7 @@ final class AssRenderer {
 #else
     func configure(header: Data?, fontsDir: String? = nil) -> Bool { false }
     func setFrameSize(width: Int32, height: Int32) {}
+    func setLinePosition(_ percent: Double) {}
     func processEvent(_ assLine: String, startMs: Int64, durationMs: Int64) {}
     func render(atTimeMs ms: Int64) -> AssRenderResult { .unchanged }
     func reset() {}

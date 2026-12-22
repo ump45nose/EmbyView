@@ -3382,7 +3382,8 @@ void main() {
         const ep2 = EpisodeCard(
           card: MediaCard(id: 'ep_r5_2', title: '转折', kind: MediaKind.episode, duration: Duration(minutes: 48)),
           episodeNumber: 2,
-          resumePosition: Duration(minutes: 17),
+          // 30:40 left: the card and the line above the row both round up.
+          resumePosition: Duration(minutes: 17, seconds: 20),
         );
         final data = _FakeDetailData(
           details: {
@@ -3398,13 +3399,22 @@ void main() {
                   episodeNumber: 2,
                   startAt: const Duration(minutes: 17),
                 ),
-                position: const Duration(minutes: 17),
+                position: const Duration(minutes: 17, seconds: 20),
                 duration: const Duration(minutes: 48),
               ),
               collectionItems: [
                 for (var i = 0; i < 3; i++)
                   _makeCard(id: 'col_$i', title: '合集片 $i', year: 2020 + i),
               ],
+            ),
+            // Series carry no media specs; the next episode supplies them.
+            ep2.card.id: MediaDetail(
+              card: _makeCard(
+                id: ep2.card.id,
+                title: '转折',
+                kind: MediaKind.episode,
+                quality: const MediaQuality(resolution: '1080p', audioLabel: '5.1'),
+              ),
             ),
           },
           seasonsBySeries: {'s_r5': const [s1]},
@@ -3459,6 +3469,8 @@ void main() {
 
         // 2. Cast shelf and collection shelf titles omit count badges, while season progress remains.
         expect(find.text('演职员'), findsOneWidget);
+        expect(find.widgetWithText(EvNeutralSpecBadge, '1080p'), findsOneWidget);
+        expect(find.widgetWithText(EvNeutralSpecBadge, '5.1'), findsOneWidget);
         expect(find.text('4 位'), findsNothing);
         expect(find.text('合集内容'), findsOneWidget);
         expect(find.text('3 部'), findsNothing);

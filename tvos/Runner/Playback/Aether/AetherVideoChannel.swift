@@ -70,7 +70,7 @@ final class AetherVideoChannel: NSObject, FlutterStreamHandler {
                 return
             }
             #if os(macOS)
-            if ["setAnime4k", "setAnime4kComparison", "setPictureInPicture", "loadExternalSubtitle", "cancelExternalSubtitleSelection", "setLearningSubtitleCapture"].contains(call.method) {
+            if ["setAnime4k", "setAnime4kComparison", "setPictureInPicture", "loadExternalSubtitle", "cancelExternalSubtitleSelection", "setLearningSubtitleCapture", "setSubtitleBottomClearance"].contains(call.method) {
                 Task { @MainActor in
                     guard let self else { result(nil); return }
                     let args = call.arguments as? [String: Any] ?? [:]
@@ -82,6 +82,9 @@ final class AetherVideoChannel: NSObject, FlutterStreamHandler {
                             self.player.setLearningSubtitleCapture(
                                 enabled: args["enabled"] as? Bool == true,
                                 hideNative: args["hideNative"] as? Bool == true)
+                        case "setSubtitleBottomClearance":
+                            self.player.setSubtitleBottomClearance(
+                                CGFloat((args["points"] as? NSNumber)?.doubleValue ?? 0))
                         case "loadExternalSubtitle":
                             guard let string = args["url"] as? String, let url = self.urlFrom(string),
                                   (args["sourceGeneration"] as? NSNumber)?.intValue == self.player.sourceGeneration,

@@ -972,7 +972,15 @@ class _EvDetailPageState extends State<EvDetailPage> {
 
     final subsOn = _scope?.services.subtitles != null;
     final activeVer = logic.activeVersion;
-    final effectiveQuality = activeVer?.toQuality() ?? state.quality ?? d.card.quality;
+    // A series has no media of its own; show the specs of the episode Play starts.
+    final sample = d.card.kind == MediaKind.series ? state.sampleEpisodeDetail : null;
+    final effectiveQuality = [
+      activeVer?.toQuality(),
+      state.quality,
+      d.card.quality,
+      sample?.card.quality,
+      sample?.versions.firstOrNull?.toQuality(),
+    ].nonNulls.where(_hasSpecs).firstOrNull;
     final nextUpEp = logic.nextUpEpisode;
     final curSeasonError = state.currentSeason != null ? state.seasonErrors[state.currentSeason!.id] : null;
     final primaryTarget = logic.primaryTarget();
@@ -1190,3 +1198,8 @@ class _EvDetailPageState extends State<EvDetailPage> {
     return t.isPaper ? ColoredBox(color: t.bg, child: bodyColumn) : bodyColumn;
   }
 }
+
+bool _hasSpecs(MediaQuality q) =>
+    (q.resolution?.isNotEmpty ?? false) ||
+    (q.videoRange?.isNotEmpty ?? false) ||
+    (q.audioLabel?.isNotEmpty ?? false);

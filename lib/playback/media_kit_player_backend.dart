@@ -3796,6 +3796,20 @@ class MediaKitPlayerBackend extends PlayerBackend
     await _refreshStackedSecondaryPosition(force: true);
   }
 
+  int _embyViewSubtitlePosition = 100;
+
+  /// Raises subtitles by [fraction] of the window height while controls cover
+  /// the bottom. mpv applies `sub-pos` to plain text, bottom-aligned ASS dialogue
+  /// and image subtitles alike, and leaves positioned signs alone.
+  Future<void> setEmbyViewSubtitleLift(double fraction) async {
+    final position = 100 - (fraction.clamp(0.0, 0.6) * 100).ceil();
+    if (position == _embyViewSubtitlePosition) return;
+    _embyViewSubtitlePosition = position;
+    final native = _player.platform;
+    if (native is! NativePlayer) return;
+    await _nativeSetProperty(native, 'sub-pos', '$position');
+  }
+
   double _embyViewSafeBottomInsetDp = 0;
 
   Future<void> setEmbyViewSubtitleSafeBottomInset(double bottomDp) async {

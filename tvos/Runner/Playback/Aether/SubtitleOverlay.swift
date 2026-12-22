@@ -297,7 +297,21 @@ final class SubtitleOverlay: PlatformView {
         canvasHeight * 0.5 * CGFloat(100 - subtitlePositionBase) / 60.0
     }
 
+    /// Points at the bottom of the view taken by on-screen controls. Text and
+    /// image cues that would land there move up; middle and top cues stay put.
+    var bottomClearance: CGFloat = 0 {
+        didSet {
+            guard bottomClearance != oldValue else { return }
+            for overlay in extraTextOverlays { overlay.bottomClearance = bottomClearance }
+            requestLayout()
+        }
+    }
+
     private var textBottomOffset: CGFloat {
+        max(authoredTextBottomOffset, bottomClearance)
+    }
+
+    private var authoredTextBottomOffset: CGFloat {
         let authoredOffset = videoBox.height * authoredVerticalOffset
         let normalPosition =
             100 - Int((Double(authoredVerticalOffset) * 60).rounded())
@@ -646,6 +660,7 @@ final class SubtitleOverlay: PlatformView {
         overlay.subtitleUserFontSize = subtitleUserFontSize
         overlay.subtitlePositionBase = subtitlePositionBase
         overlay.authoredVerticalOffset = authoredVerticalOffset
+        overlay.bottomClearance = bottomClearance
         overlay.subtitleFontWeight = subtitleFontWeight
         overlay.subtitleTextColor = subtitleTextColor
         overlay.subtitleBgColor = subtitleBgColor
@@ -927,7 +942,7 @@ final class SubtitleOverlay: PlatformView {
             return picture.minY + min(max(y, 0), picture.height)
         } ?? (row == 0 ? bounds.height - textBottomOffset
                 : row == 1 ? bounds.height / 2
-                    : textBottomOffset)
+                    : authoredTextBottomOffset)
         var x = xAnchor - size.width * CGFloat(column) / 2
         var y = yAnchor - size.height * CGFloat(2 - row) / 2
         let gap = 8 * canvasScale
@@ -989,10 +1004,31 @@ final class SubtitleOverlay: PlatformView {
     }
 
     private func layoutBitmapViews() {
+        let lift = bitmapLift
         for (index, event) in activeBitmapEvents.enumerated() {
             let view = index == 0 ? bitmapView : extraBitmapViews[index - 1]
-            if let frame = bitmapFrame(for: event) { view.frame = frame }
+            if let frame = bitmapFrame(for: event) {
+                view.frame = isLowerHalf(frame) ? frame.offsetBy(dx: 0, dy: -lift) : frame
+            }
         }
+    }
+
+    private func isLowerHalf(_ frame: CGRect) -> Bool { frame.midY > bounds.midY }
+
+    /// One shared distance, so the lines of a composed caption keep their spacing.
+    private var bitmapLift: CGFloat {
+        guard bottomClearance > 0 else { return 0 }
+        let lowest = activeBitmapEvents.compactMap { bitmapFrame(for: $0) }
+            .filter(isLowerHalf).map(\.maxY).max() ?? 0
+        return max(0, lowest - (bounds.height - bottomClearance))
+    }
+
+    /// Share of the ASS canvas, in percent, that bottom dialogue has to move up.
+    var assLinePosition: Double {
+        let canvas = assCanvas
+        guard bottomClearance > 0, canvas.height > 0 else { return 0 }
+        let covered = bottomClearance - (bounds.maxY - canvas.maxY)
+        return Double(min(max(covered / canvas.height * 100, 0), 100))
     }
 
     private func bitmapFrame(for event: SubtitleEvent) -> CGRect? {

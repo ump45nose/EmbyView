@@ -149,9 +149,8 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
   String _subtitleLine(EpisodeCard ep, double? prog) {
     final dur = ep.card.duration;
     if (prog != null && dur != null && dur > Duration.zero) {
-      final rem = dur - (ep.resumePosition ?? Duration.zero);
-      final mins = math.max(1, rem.inMinutes);
-      return '剩 $mins 分钟';
+      // Same rounding as the resume line above the episode row.
+      return EvCard.formatRemaining(dur - (ep.resumePosition ?? Duration.zero));
     }
     if (ep.played == true) return '已看';
     if (dur != null && dur > Duration.zero) {

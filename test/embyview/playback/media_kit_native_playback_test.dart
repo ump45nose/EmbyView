@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -439,6 +441,21 @@ void main() {
       player.stream.playingController.add(true);
       await _flush();
       expect(port.snapshot.firstFrame, isTrue);
+    });
+
+    test('Windows raises subtitles above the controls and puts them back', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final port = MediaKitNativePlayback(backend);
+      addTearDown(port.dispose);
+      final view = PlatformDispatcher.instance.implicitView!;
+      final height = view.physicalSize.height / view.devicePixelRatio;
+
+      await port.setSubtitleSafeInsets(EdgeInsets.only(bottom: height * 0.18));
+      expect(player.native.properties['sub-pos'], '82');
+      await port.setSubtitleSafeInsets(EdgeInsets.zero);
+      expect(player.native.properties['sub-pos'], '100');
+      debugDefaultTargetPlatformOverride = null;
     });
 
     test('hasMountedSubtitle is true and loadExternalSubtitle converts file:// URIs and calls mpv sub-add without reopening', () async {
