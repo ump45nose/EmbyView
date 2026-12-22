@@ -188,6 +188,7 @@ class _FakePlaybackSession implements PlaybackSession {
   @override PlaybackSnapshot get snapshot => PlaybackSnapshot(generation: 1, target: target);
   @override Stream<PlaybackSnapshot> get changes => _changes.stream;
   @override Widget videoSurface({Key? key}) => ColoredBox(key: key ?? const Key('fake_player_surface'), color: const Color(0xFF000000));
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   @override Future<void> close() async { closed = true; await _changes.close(); }
   @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
