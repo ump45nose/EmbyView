@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -911,6 +912,9 @@ void main() {
             .setMockMethodCallHandler(pickerChannel, (call) async {
               if (call.method == 'saveFile' || call.method == 'save') {
                 saveCalls++;
+                if (saveCompleter.isCompleted) {
+                  throw PlatformException(code: 'save_failed');
+                }
                 return saveCompleter.future;
               }
               return null;
@@ -985,7 +989,16 @@ void main() {
           find.descendant(of: exportRow, matching: find.byType(Opacity)),
           findsNothing,
         );
+        expect(settingsLogic.state.error, isNull);
+        expect(settingsLogic.state.notice, isNull);
+
+        await tester.tap(exportRow);
+        await tester.pumpAndSettle();
+        expect(saveCalls, 2);
+        expect(find.text('导出诊断日志失败，请重试。'), findsOneWidget);
+        expect(find.text('导出中…'), findsNothing);
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
 
     testWidgets(

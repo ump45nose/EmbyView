@@ -656,6 +656,15 @@ typedef _StageSnap = ({
   bool hideTabs, bool hideAvatar, bool showBack,
 });
 
+// Menu actions run without the About page's error handler.
+Future<void> _exportDiagnosticsFromMenu() async {
+  try {
+    await evExportDiagnosticsViaDialog();
+  } catch (_) {
+    EvDiagnosticsLog.instance.record('app', 'diagnostics_export_failed', level: 'ERROR');
+  }
+}
+
 class _StageFourShellHost extends StatefulWidget {
   const _StageFourShellHost({
     required this.services,
@@ -1335,7 +1344,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       await widget.onExportDiagnostics!();
       return;
     }
-    await evExportDiagnosticsViaDialog();
+    await _exportDiagnosticsFromMenu();
   }
 
   Future<void> _handleRetryConnection() async {
@@ -3506,7 +3515,7 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
         unawaited(
           widget.onExportDiagnostics != null
               ? widget.onExportDiagnostics!()
-              : evExportDiagnosticsViaDialog(),
+              : _exportDiagnosticsFromMenu(),
         );
         return true;
       case EvMenuAction.back:
