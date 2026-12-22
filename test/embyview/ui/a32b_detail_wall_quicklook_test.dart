@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart' hide Page, ThemeMode;
 import 'package:flutter/services.dart';
@@ -719,4 +720,102 @@ void main() {
     expect(subBox.borderRadius, verBox.borderRadius);
     expect(subBox.color, verBox.color);
   });
+
+  testWidgets('R5 paper theme: bold shelf header weight, serif wordmark over image logo on detail, and terracotta dot on topbar search icon', (tester) async {
+    _setSize(tester, const Size(1728, 945));
+    final paperPrefs = _MemPrefs(const LocalPreferences(theme: ThemeMode.paper));
+    final cinemaPrefs = _MemPrefs(const LocalPreferences(theme: ThemeMode.cinema));
+    addTearDown(() async {
+      await paperPrefs.close();
+      await cinemaPrefs.close();
+    });
+
+    final movieWithLogo = MediaCard(
+      id: 'm_logo',
+      kind: MediaKind.movie,
+      libraryId: 'movie',
+      title: '盗梦空间',
+      year: 2010,
+      art: CardArtwork(
+        logo: _LogoArtworkRef('logo_m_logo'),
+      ),
+    );
+
+    Widget buildScene(EmbyViewPreferences prefs) => MaterialApp(
+      home: EvThemeScope(
+        preferences: prefs,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const EvTopBar(onSearchTap: _noop),
+            const EvShelfHeader(title: '继续观看', showAllLabel: ''),
+            Expanded(
+              child: EvDetailHero(
+                detail: MediaDetail(card: movieWithLogo),
+                people: const [],
+                backdropCount: 1,
+                backdropIndex: 0,
+                onSelectBackdrop: (_) {},
+                canTrailer: false,
+                isTrailerClip: false,
+                trailerLive: false,
+                countdownSeconds: 0,
+                countdownTotalSeconds: 0,
+                onToggleTrailer: () {},
+                onPlay: (_, _, _) {},
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    // Paper theme: shelf title uses shelfStyle (w600), detail uses serif wordmark (no image logo),
+    // topbar search icon has active terracotta dot.
+    await tester.pumpWidget(buildScene(paperPrefs));
+    await tester.pumpAndSettle();
+    final paperShelfText = tester.widget<Text>(find.text('继续观看'));
+    expect(paperShelfText.style?.fontWeight, FontWeight.w600);
+    expect(paperShelfText.style?.fontFamily, EvTheme.paper.shelfFamily);
+    expect(find.byKey(const Key('ev_detail_wordmark')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('ev_detail_logo_test_logo_m_logo')), findsNothing);
+    final paperSearchIcon = tester.widget<EvIcon>(
+      find.descendant(of: find.byKey(const Key('ev_topbar_search')), matching: find.byType(EvIcon)),
+    );
+    expect(paperSearchIcon.active, isTrue);
+
+    // Cinema theme: detail still displays image logo, topbar search icon stays clean when inactive.
+    await tester.pumpWidget(buildScene(cinemaPrefs));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('ev_detail_logo_test_logo_m_logo')), findsOneWidget);
+    expect(find.byKey(const Key('ev_detail_wordmark')), findsNothing);
+    final cinemaSearchIcon = tester.widget<EvIcon>(
+      find.descendant(of: find.byKey(const Key('ev_topbar_search')), matching: find.byType(EvIcon)),
+    );
+    expect(cinemaSearchIcon.active, isFalse);
+  });
+}
+
+void _noop() {}
+
+final _kTestPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+);
+
+class _LogoArtworkRef implements ArtworkRef {
+  _LogoArtworkRef(this.id)
+    : cacheKey = 'test_$id',
+      image = MemoryImage(_kTestPng);
+  @override
+  final String id, cacheKey;
+  @override
+  final ImageProvider<Object> image;
+  @override
+  double? get aspectRatio => 3.0;
+  @override
+  int? get width => 300;
+  @override
+  int? get height => 100;
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
 }

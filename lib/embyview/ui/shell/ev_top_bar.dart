@@ -298,7 +298,7 @@ class _EvTopRightCircleButtonState extends State<_EvTopRightCircleButton> {
             widget.icon,
             size: widget.iconSize,
             color: fg,
-            active: widget.active,
+            active: widget.active || (theme.isPaper && widget.icon == EvIcons.navSearch),
           ),
         ],
       ),

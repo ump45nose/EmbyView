@@ -47,9 +47,7 @@ class EvShelfHeader extends StatelessWidget {
     final s = EvScale.of(context);
 
     final titleSize = s.isBig ? s.fontTitle : s.font(1.375);
-    final titleStyle = t.isPaper
-        ? t.serifStyle(titleSize, fontWeight: FontWeight.w500, color: t.ink)
-        : t.shelfStyle(titleSize, color: t.ink);
+    final titleStyle = t.shelfStyle(titleSize, color: t.ink);
 
     final hasSlider = sliderFraction != null && sliderFraction! > 0;
     final thumbFrac = (sliderFraction ?? 0.35).clamp(0.08, 1.0);

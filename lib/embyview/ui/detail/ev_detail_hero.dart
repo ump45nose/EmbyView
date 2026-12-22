@@ -633,7 +633,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
         height: 1.06,
       ),
     );
-    if (logo == null || _failedLogoKey == logo.cacheKey) {
+    if (t.isPaper || logo == null || _failedLogoKey == logo.cacheKey) {
       return ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
         child: Align(
