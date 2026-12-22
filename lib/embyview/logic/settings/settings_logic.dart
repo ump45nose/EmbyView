@@ -16,6 +16,7 @@ import '../../contracts/shortcuts.dart';
 import '../../data/build_info.dart';
 import '../../data/diagnostics_exporter.dart';
 import '../../prefs/machine_preferences.dart';
+import '../downloads/downloads_logic.dart';
 import 'settings_state.dart';
 
 export 'settings_state.dart';
@@ -1294,7 +1295,7 @@ final class SettingsLogic extends ChangeNotifier {
       }
       final sp = await SharedPreferences.getInstance();
       if (!_valid('dl_prefs', token)) return;
-      final storedLimit = sp.getInt(_kDownloadLimitKey);
+      final storedLimit = DownloadsLogic.current?.limitMb ?? sp.getInt(_kDownloadLimitKey);
       final storedHours = sp.getInt(_kDownloadRemoveWatchedKey);
       _emit(
         _state.copyWith(
@@ -1312,8 +1313,11 @@ final class SettingsLogic extends ChangeNotifier {
     final normalized = limitMb < 0 ? 0 : limitMb;
     _emit(_state.copyWith(downloadLimitMb: normalized));
     try {
-      if (_writeDownloadLimitMb != null) {
-        await _writeDownloadLimitMb(normalized);
+      // The active queue uses account-scoped preferences and listens to
+      // their changes. A direct global write bypasses both.
+      final write = _writeDownloadLimitMb ?? DownloadsLogic.current?.setLimitMb;
+      if (write != null) {
+        await write(normalized);
       } else {
         final sp = await SharedPreferences.getInstance();
         await sp.setInt(_kDownloadLimitKey, normalized);
