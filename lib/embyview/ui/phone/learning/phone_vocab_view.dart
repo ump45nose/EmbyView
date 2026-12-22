@@ -1,8 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/services.dart';
-import '../../components/components.dart';
-import '../../icons/ev_icons.dart';
+import '../kit/phone_widgets.dart';
 import '../../learning/ev_vocab_page.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
@@ -43,12 +42,8 @@ class PhoneVocabView extends StatelessWidget {
             Positioned(
               left: PhoneMetrics.topBarPaddingHorizontal,
               top: backTop,
-              child: EvIconButton(
+              child: PhoneBackButton(
                 key: const Key('ev_phone_vocab_back'),
-                icon: EvIcons.left,
-                size: PhoneMetrics.iconBtnSize,
-                iconSize: 22,
-                semanticLabel: '返回',
                 onPressed: onBack,
               ),
             ),

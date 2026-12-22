@@ -794,12 +794,8 @@ class _WallToolbarRow extends StatelessWidget {
       child: Row(
         children: [
           if (state.showBack) ...[
-            EvIconButton(
+            PhoneBackButton(
               key: const Key('ev_phone_wall_back'),
-              icon: EvIcons.left,
-              size: PhoneMetrics.iconBtnSize,
-              iconSize: 20,
-              semanticLabel: '返回',
               onPressed: onBack,
             ),
             const SizedBox(width: 10),

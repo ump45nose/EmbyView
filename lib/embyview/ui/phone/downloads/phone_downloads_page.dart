@@ -613,12 +613,8 @@ class _PhoneDownloadedSeriesPageState extends State<PhoneDownloadedSeriesPage> {
                   ),
                   child: Row(
                     children: [
-                      EvIconButton(
+                      PhoneBackButton(
                         key: const Key('ev_phone_dl_series_back'),
-                        icon: EvIcons.left,
-                        size: PhoneMetrics.iconBtnSize,
-                        iconSize: 22,
-                        semanticLabel: '返回',
                         onPressed: onBack,
                       ),
                       if (offline) ...[

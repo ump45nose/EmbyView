@@ -373,24 +373,16 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
             top: backTop,
             child: Row(
               children: [
-                EvIconButton(
+                PhoneBackButton(
                   key: const Key('ev_phone_collection_back'),
-                  icon: EvIcons.left,
-                  size: PhoneMetrics.iconBtnSize,
-                  iconSize: 22,
-                  semanticLabel: '返回',
-                  onImage: !theme.isPaper,
                   onPressed: widget.onBack,
                 ),
                 const Spacer(),
                 if (state.entries.isNotEmpty)
-                  EvIconButton(
+                  PhoneRoundButton(
                     key: const Key('ev_phone_collection_shuffle'),
                     icon: EvIcons.shuffle,
-                    size: PhoneMetrics.iconBtnSize,
-                    iconSize: 22,
                     semanticLabel: '随机播放',
-                    onImage: !theme.isPaper,
                     onPressed: widget.onShuffle,
                   ),
               ],
@@ -529,11 +521,7 @@ class _CollectionLoadingBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: EvIconButton(
-            icon: EvIcons.left,
-            size: PhoneMetrics.iconBtnSize,
-            iconSize: 22,
-            semanticLabel: '返回',
+          child: PhoneBackButton(
             onPressed: onBack,
           ),
         ),
@@ -593,11 +581,7 @@ class _CollectionErrorBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: EvIconButton(
-            icon: EvIcons.left,
-            size: PhoneMetrics.iconBtnSize,
-            iconSize: 22,
-            semanticLabel: '返回',
+          child: PhoneBackButton(
             onPressed: onBack,
           ),
         ),

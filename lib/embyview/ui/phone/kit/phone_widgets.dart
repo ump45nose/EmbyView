@@ -965,17 +965,33 @@ class _PhoneAmbientPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// Circular back button (`44×44`, `border-radius: 50%`) matching `.chrome .back`
-/// in `proto.css` across both cinema and paper themes.
+/// Round "back" control used at the top left of every phone page.
 class PhoneBackButton extends StatelessWidget {
-  const PhoneBackButton({
+  const PhoneBackButton({super.key, this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => PhoneRoundButton(
+    icon: EvIcons.left,
+    semanticLabel: '返回',
+    onPressed: onPressed,
+  );
+}
+
+/// Circular top-bar button (`44×44`, `border-radius: 50%`) matching `.chrome .back`
+/// in `proto.css` across both cinema and paper themes.
+class PhoneRoundButton extends StatelessWidget {
+  const PhoneRoundButton({
     super.key,
+    required this.icon,
+    required this.semanticLabel,
     this.onPressed,
     this.size = PhoneMetrics.iconBtnSize,
     this.iconSize = 22,
-    this.semanticLabel = '返回',
   });
 
+  final EvIconData icon;
   final VoidCallback? onPressed;
   final double size;
   final double iconSize;
@@ -1016,7 +1032,7 @@ class PhoneBackButton extends StatelessWidget {
       ),
       alignment: Alignment.center,
       child: EvIcon(
-        EvIcons.left,
+        icon,
         size: iconSize,
         color: theme.ink,
         active: false,

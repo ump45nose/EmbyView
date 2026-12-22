@@ -293,12 +293,8 @@ class _SearchBar extends StatelessWidget {
     return Row(
       children: [
         if (onBack != null) ...[
-          EvIconButton(
+          PhoneBackButton(
             key: const Key('ev_phone_search_back'),
-            icon: EvIcons.left,
-            size: PhoneMetrics.iconBtnSize,
-            iconSize: 22,
-            semanticLabel: '返回',
             onPressed: onBack,
           ),
           const SizedBox(width: 10),

@@ -970,30 +970,13 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
           Positioned(
             left: PhoneMetrics.topBarPaddingHorizontal,
             top: backTop,
-            child: _DetailBackButton(onBack: widget.onBack),
+            child: PhoneBackButton(
+              key: const Key('ev_phone_detail_back'),
+              onPressed: widget.onBack,
+            ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _DetailBackButton extends StatelessWidget {
-  const _DetailBackButton({this.onBack});
-
-  final VoidCallback? onBack;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    return EvIconButton(
-      key: const Key('ev_phone_detail_back'),
-      icon: EvIcons.left,
-      size: PhoneMetrics.iconBtnSize,
-      iconSize: 22,
-      semanticLabel: '返回',
-      onImage: !theme.isPaper,
-      onPressed: onBack,
     );
   }
 }
@@ -2033,7 +2016,10 @@ class _DetailLoadingBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: _DetailBackButton(onBack: onBack),
+          child: PhoneBackButton(
+            key: const Key('ev_phone_detail_back'),
+            onPressed: onBack,
+          ),
         ),
         const Positioned(
           left: PhoneMetrics.pagePadding,
@@ -2099,7 +2085,10 @@ class _DetailErrorBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: _DetailBackButton(onBack: onBack),
+          child: PhoneBackButton(
+            key: const Key('ev_phone_detail_back'),
+            onPressed: onBack,
+          ),
         ),
         Positioned(
           left: 0,

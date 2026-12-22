@@ -318,13 +318,8 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
             top: backTop,
             child: Row(
               children: [
-                EvIconButton(
+                PhoneBackButton(
                   key: const Key('ev_phone_person_back'),
-                  icon: EvIcons.left,
-                  size: PhoneMetrics.iconBtnSize,
-                  iconSize: 22,
-                  semanticLabel: '返回',
-                  onImage: !theme.isPaper,
                   onPressed: widget.onBack,
                 ),
                 const Spacer(),
@@ -355,11 +350,7 @@ class _PersonLoadingBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: EvIconButton(
-            icon: EvIcons.left,
-            size: PhoneMetrics.iconBtnSize,
-            iconSize: 22,
-            semanticLabel: '返回',
+          child: PhoneBackButton(
             onPressed: onBack,
           ),
         ),
@@ -438,11 +429,7 @@ class _PersonErrorBody extends StatelessWidget {
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
           top: PhoneMetrics.topBarPaddingTop,
-          child: EvIconButton(
-            icon: EvIcons.left,
-            size: PhoneMetrics.iconBtnSize,
-            iconSize: 22,
-            semanticLabel: '返回',
+          child: PhoneBackButton(
             onPressed: onBack,
           ),
         ),

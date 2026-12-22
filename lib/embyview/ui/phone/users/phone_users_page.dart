@@ -274,12 +274,8 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
               child: Row(
                 children: [
                   if (widget.onBack != null)
-                    EvIconButton(
+                    PhoneBackButton(
                       key: const Key('ev_phone_users_back_btn'),
-                      icon: EvIcons.left,
-                      size: PhoneMetrics.iconBtnSize,
-                      iconSize: 22,
-                      semanticLabel: '返回',
                       onPressed: state.busy ? null : widget.onBack,
                     )
                   else

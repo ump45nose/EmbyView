@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
@@ -595,17 +596,24 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
                     maxHeight: 74,
                   ),
                   child: hero.logo != null
-                      ? Image(
-                          image: hero.logo!,
-                          height: 68,
-                          fit: BoxFit.contain,
+                      ? Stack(
                           alignment: Alignment.bottomLeft,
-                          errorBuilder: (_, _, _) => Text(
-                            hero.displayTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: PhoneText.title(theme, size: 30),
-                          ),
+                          children: [
+                            // White title art would vanish into the pale fog.
+                            if (theme.isPaper) _HeroLogoShadow(logo: hero.logo!),
+                            Image(
+                              image: hero.logo!,
+                              height: 68,
+                              fit: BoxFit.contain,
+                              alignment: Alignment.bottomLeft,
+                              errorBuilder: (_, _, _) => Text(
+                                hero.displayTitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: PhoneText.title(theme, size: 30),
+                              ),
+                            ),
+                          ],
                         )
                       : Text(
                           hero.displayTitle,
@@ -977,6 +985,35 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
       ),
     );
   }
+}
+
+class _HeroLogoShadow extends StatelessWidget {
+  const _HeroLogoShadow({required this.logo});
+
+  final ImageProvider<Object> logo;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Transform.translate(
+      offset: const Offset(0, 1),
+      child: ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+        child: ColorFiltered(
+          colorFilter: const ColorFilter.mode(
+            Color.fromRGBO(20, 20, 19, 0.60),
+            BlendMode.srcIn,
+          ),
+          child: Image(
+            image: logo,
+            height: 68,
+            fit: BoxFit.contain,
+            alignment: Alignment.bottomLeft,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _HeroMetaRow extends StatelessWidget {
