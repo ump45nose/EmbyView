@@ -63,9 +63,8 @@ String formatEndClock(DateTime now, Duration remaining) {
   return '$hh:$mm 结束';
 }
 
-final RegExp _kLossyGbkChapterPattern = RegExp(r'绗\?\s*\d+\s*绔\?');
-final RegExp _kQuestionWedgedPattern = RegExp(
-  r'[\u4E00-\u9FFF]\?[\dA-Za-z]|[\dA-Za-z]\?[\u4E00-\u9FFF]',
+final RegExp _kGarbledChapterPattern = RegExp(
+  r'[\uFFFD\x00-\x1F\x7F-\x9F]|\?\?|绗\?\s*\d+\s*绔\?|鑺\?',
 );
 final RegExp _kGenericChapterPattern = RegExp(
   r'^(?:'
@@ -94,47 +93,6 @@ bool _isLatin1MojibakeCandidate(String s) {
   return hasUtf8Pair;
 }
 
-bool _isCjkCodeUnit(int u) => u >= 0x4E00 && u <= 0x9FFF;
-
-bool _hasUnrecoverableGarbling(String s) {
-  final units = s.codeUnits;
-  var nonSpace = 0;
-  var qCount = 0;
-  var hasConsecutiveQ = false;
-  var cjkWordChars = 0;
-
-  for (var i = 0; i < units.length; i++) {
-    final u = units[i];
-    if (u == 0xFFFD || u < 0x20 || (u >= 0x80 && u <= 0x9F)) {
-      return true;
-    }
-    if (u == 0x20 || u == 0x3000) continue;
-    nonSpace++;
-    if (u == 0x3F) {
-      qCount++;
-      if (i > 0 && units[i - 1] == 0x3F) {
-        hasConsecutiveQ = true;
-      }
-    } else if (_isCjkCodeUnit(u)) {
-      final prevCjk = i > 0 && _isCjkCodeUnit(units[i - 1]);
-      final nextCjk = i + 1 < units.length && _isCjkCodeUnit(units[i + 1]);
-      if (prevCjk || nextCjk) {
-        cjkWordChars++;
-      }
-    }
-  }
-  if (_kLossyGbkChapterPattern.hasMatch(s)) return true;
-  if (qCount == 0 || nonSpace == 0) return false;
-  // Consecutive ASCII question marks (e.g. "章节??") or high question-mark
-  // ratio (>= 1/3 of non-space chars) indicates lossy decoding replacement.
-  if (hasConsecutiveQ) return true;
-  if (qCount >= 2 && qCount * 3 >= nonSpace) return true;
-  // ASCII '?' wedged between CJK and alphanumeric with no real multi-char CJK
-  // words (e.g. UTF-8 decoded as GBK: "鑺?01 绔?").
-  if (cjkWordChars == 0 && _kQuestionWedgedPattern.hasMatch(s)) return true;
-  return false;
-}
-
 /// Cleans a raw Emby chapter name:
 /// - Restores reversible UTF-8-decoded-as-Latin-1 mojibake.
 /// - Returns `null` for empty or unrecoverable garbled names (e.g. U+FFFD,
@@ -148,7 +106,7 @@ String? sanitizeChapterName(String? raw) {
     final bytes = Uint8List.fromList(raw.codeUnits);
     try {
       final decoded = utf8.decode(bytes, allowMalformed: false).trim();
-      if (decoded.isNotEmpty && !_hasUnrecoverableGarbling(decoded)) {
+      if (decoded.isNotEmpty && !_kGarbledChapterPattern.hasMatch(decoded)) {
         return decoded;
       }
     } catch (_) {}
@@ -156,7 +114,7 @@ String? sanitizeChapterName(String? raw) {
 
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
-  if (_hasUnrecoverableGarbling(trimmed)) return null;
+  if (_kGarbledChapterPattern.hasMatch(trimmed)) return null;
   return trimmed;
 }
 

@@ -3078,6 +3078,10 @@ void main() {
       // 真实章节名保留（含半角问号正常句子，显示「N · 名字」）
       expect(formatChapterDrawerLabel('你是谁?你在哪?', 0), '1 · 你是谁?你在哪?');
       expect(formatChapterDrawerLabel('What?', 0), '1 · What?');
+      expect(formatChapterDrawerLabel('Me? Us?', 0), '1 · Me? Us?');
+      expect(formatChapterDrawerLabel('A? B?', 0), '1 · A? B?');
+      expect(formatChapterDrawerLabel('我?You?', 0), '1 · 我?You?');
+      expect(formatChapterDrawerLabel('章\u0001节', 0), '第 1 章');
       expect(
         formatChapterDrawerLabel('Opening Titles', 0),
         '1 · Opening Titles',
