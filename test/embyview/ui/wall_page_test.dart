@@ -739,7 +739,7 @@ void main() {
         expect(listing.pageRequests.length, lessThan(40));
 
         // 5 consecutive letter jumps across the 10,000-item wall.
-        final scale = EvScale.fromSize(viewport);
+        final scale = EvScale.fromSize(viewport, quietNav: true);
         final leadOffset = scale.rem(5.5);
         for (final letter in const ['C', 'K', 'R', 'W', '#']) {
           final targetIndex = data.letterOffsets[letter]!;

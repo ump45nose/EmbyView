@@ -155,9 +155,11 @@ class _EvUsersPageState extends State<EvUsersPage> {
   @override
   Widget build(BuildContext context) {
     final logic = _logic!;
-    return ListenableBuilder(
-      listenable: logic,
-      builder: (context, _) => _buildPage(context, logic, logic.state),
+    return EvGutterScope.quiet(
+      child: ListenableBuilder(
+        listenable: logic,
+        builder: (context, _) => _buildPage(context, logic, logic.state),
+      ),
     );
   }
 

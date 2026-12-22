@@ -190,7 +190,8 @@ void main() {
       final s1440 = EvScale.fromSize(const Size(1440, 900));
       expect(s1440.remSize, 16.0);
       expect(s1440.factor, 1.0);
-      expect(s1440.gutter, 72.0);
+      expect(s1440.gutter, 104.0);
+      expect(s1440.quietGutter, 86.0);
       expect(s1440.peek, 136.0);
       expect(s1440.vh(1), 9.0);
       expect(s1440.vh(100), 900.0);
@@ -203,7 +204,8 @@ void main() {
       final s2560 = EvScale.fromSize(const Size(2560, 1440));
       expect(s2560.remSize, 20.0);
       expect(s2560.factor, 1.25);
-      expect(s2560.gutter, 90.0);
+      expect(s2560.gutter, 130.0);
+      expect(s2560.quietGutter, 107.5);
       expect(s2560.peek, 170.0);
       expect(s2560.vh(1), 14.4);
       expect(s2560.vh(100), 1440.0);

@@ -403,25 +403,27 @@ class _EvSearchPageState extends State<EvSearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
     final logic = _logic!;
-    return ListenableBuilder(
-      listenable: logic,
-      builder: (context, _) {
-        final state = logic.state;
-        return ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: SingleChildScrollView(
-            key: const Key('ev_search_scroller'), controller: _scrollController, padding: EdgeInsets.only(top: s.rem(7.0), bottom: s.rem(6.0)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Padding(padding: EdgeInsets.symmetric(horizontal: s.gutter), child: _buildSearchField(t, s)),
-              if (s.isBig)
-                Padding(padding: EdgeInsets.symmetric(horizontal: s.gutter), child: _buildInitialsKeyboard(t, s)),
-              _isQueryMode(state) ? _buildResults(t, s, state) : _buildLanding(t, s, state),
-            ]),
-          ),
-        );
-      },
+    return EvGutterScope.quiet(
+      child: ListenableBuilder(
+        listenable: logic,
+        builder: (context, _) {
+          final t = EvTheme.of(context), s = EvScale.of(context);
+          final state = logic.state;
+          return ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              key: const Key('ev_search_scroller'), controller: _scrollController, padding: EdgeInsets.only(top: s.rem(7.0), bottom: s.rem(6.0)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Padding(padding: EdgeInsets.symmetric(horizontal: s.gutter), child: _buildSearchField(t, s)),
+                if (s.isBig)
+                  Padding(padding: EdgeInsets.symmetric(horizontal: s.gutter), child: _buildInitialsKeyboard(t, s)),
+                _isQueryMode(state) ? _buildResults(t, s, state) : _buildLanding(t, s, state),
+              ]),
+            ),
+          );
+        },
+      ),
     );
   }
 

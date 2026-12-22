@@ -203,18 +203,24 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
     final logic = _logic!;
-    return ScrollConfiguration(
-      key: const Key('ev_collection_page'),
-      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: SingleChildScrollView(
-        key: const Key('ev_collection_scroller'),
-        controller: _scroll,
-        child: ListenableBuilder(
-          listenable: logic,
-          builder: (_, _) => _buildBody(t, s, logic.state),
-        ),
+    return EvGutterScope.quiet(
+      child: Builder(
+        builder: (context) {
+          final t = EvTheme.of(context), s = EvScale.of(context);
+          return ScrollConfiguration(
+            key: const Key('ev_collection_page'),
+            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              key: const Key('ev_collection_scroller'),
+              controller: _scroll,
+              child: ListenableBuilder(
+                listenable: logic,
+                builder: (_, _) => _buildBody(t, s, logic.state),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

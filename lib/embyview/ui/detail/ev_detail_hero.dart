@@ -223,9 +223,12 @@ class _EvDetailHeroState extends State<EvDetailHero> {
 
   @override
   Widget build(BuildContext context) {
-    final outerTheme = EvTheme.of(context);
-    final isPaper = outerTheme.isPaper;
-    final s = EvScale.of(context);
+    return EvGutterScope.quiet(
+      child: Builder(
+        builder: (context) {
+          final outerTheme = EvTheme.of(context);
+          final isPaper = outerTheme.isPaper;
+          final s = EvScale.of(context);
     final isBig = s.isBig;
     final isSeries = widget.detail.card.kind == MediaKind.series;
     final stripReserve = isBig
@@ -320,6 +323,9 @@ class _EvDetailHeroState extends State<EvDetailHero> {
             ],
           );
         }),
+      ),
+    );
+        },
       ),
     );
   }

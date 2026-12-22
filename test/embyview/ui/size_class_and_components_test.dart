@@ -14,13 +14,25 @@ import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
 void main() {
   group('EvScale & EvSizeClass', () {
-    test('desktop 1440w preserves legacy rem = 16.00 and 2560w rem = 20.00', () {
+    test('desktop 1440w preserves legacy rem = 16.00 and splits primary/quiet gutters', () {
       final s1440 = EvScale.fromSize(const Size(1440, 900));
       expect(s1440.sizeClass, EvSizeClass.desk);
       expect(s1440.remSize, 16.0);
       expect(s1440.factor, 1.0);
-      expect(s1440.gutter, 16.0 * 4.5);
+      expect(s1440.homeGutter, 16.0 * 6.5);
+      expect(s1440.quietGutter, 16.0 * 5.375);
+      expect(s1440.gutter, 16.0 * 6.5);
       expect(s1440.minFontSize, 13.0);
+
+      final s1440Quiet = EvScale.fromSize(const Size(1440, 900), quietNav: true);
+      expect(s1440Quiet.gutter, 16.0 * 5.375);
+
+      final s1728 = EvScale.fromSize(const Size(1728, 945));
+      expect(s1728.gutter, closeTo(110.7, 0.1));
+      expect(
+        EvScale.fromSize(const Size(1728, 945), quietNav: true).gutter,
+        closeTo(91.54, 0.1),
+      );
 
       final s2560 = EvScale.fromSize(const Size(2560, 1440));
       expect(s2560.remSize, 20.0);
@@ -48,7 +60,15 @@ void main() {
       expect(big.font(0.75), greaterThanOrEqualTo(28.0));
 
       // Layout & component tokens in big mode.
+      expect(big.homeGutter, closeTo(5.75 * big.remSize, 0.01));
+      expect(big.quietGutter, closeTo(5.25 * big.remSize, 0.01));
       expect(big.gutter, closeTo(5.75 * big.remSize, 0.01));
+      final bigQuiet = EvScale.fromSize(
+        const Size(1920, 1080),
+        sizeClass: EvSizeClass.big,
+        quietNav: true,
+      );
+      expect(bigQuiet.gutter, closeTo(5.25 * big.remSize, 0.01));
       expect(big.buttonHeight, closeTo(2.5 * big.remSize, 0.01));
       expect(big.iconButtonSize, closeTo(2.5 * big.remSize, 0.01));
       expect(big.iconButtonIconSize, closeTo(1.25 * big.remSize, 0.01));
@@ -224,6 +244,15 @@ void main() {
       expect(phone.remSize, 16.0);
       expect(phone.factor, 1.0);
       expect(phone.gutter, closeTo(1.25 * 16.0, 0.001));
+      expect(phone.quietGutter, closeTo(1.25 * 16.0, 0.001));
+      expect(
+        EvScale.fromSize(
+          const Size(390, 844),
+          sizeClass: EvSizeClass.phone,
+          quietNav: true,
+        ).gutter,
+        closeTo(1.25 * 16.0, 0.001),
+      );
       expect(phone.cardGap, closeTo(0.75 * 16.0, 0.001));
       expect(phone.minFontSize, greaterThanOrEqualTo(14.0));
       expect(phone.fontAux, greaterThanOrEqualTo(14.0));

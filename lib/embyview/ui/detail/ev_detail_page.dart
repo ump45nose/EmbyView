@@ -176,7 +176,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
           final s = EvScale.of(context);
           final rect = box != null && box.hasSize
               ? (box.localToGlobal(Offset.zero) & box.size)
-              : Rect.fromLTWH(s.gutter + s.rem(8), s.vh(68), s.rem(14), s.rem(3.0));
+              : Rect.fromLTWH(s.quietGutter + s.rem(8), s.vh(68), s.rem(14), s.rem(3.0));
           setState(() {
             _versionAnchorRect = rect;
             _versionPopoverOpen = true;
@@ -794,7 +794,8 @@ class _EvDetailPageState extends State<EvDetailPage> {
     final listenable = downloads != null
         ? Listenable.merge([logic, downloads])
         : logic;
-    return ListenableBuilder(
+    return EvGutterScope.quiet(
+      child: ListenableBuilder(
       listenable: listenable,
       builder: (context, _) {
         final state = logic.state;
@@ -921,6 +922,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
           ],
         );
       },
+      ),
     );
   }
 

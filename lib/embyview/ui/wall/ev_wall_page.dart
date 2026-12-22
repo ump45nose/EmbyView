@@ -717,12 +717,13 @@ class _EvWallPageState extends State<EvWallPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvScale.of(context), gutter = scale.gutter;
     final logic = _logic!;
 
-    return ListenableBuilder(
-      listenable: logic,
-      builder: (context, _) {
+    return EvGutterScope.quiet(
+      child: ListenableBuilder(
+        listenable: logic,
+        builder: (context, _) {
+          final theme = EvTheme.of(context), scale = EvScale.of(context), gutter = scale.gutter;
         final state = logic.state;
         final query = state.query;
         final total = state.info?.total ?? 0;
@@ -902,6 +903,7 @@ class _EvWallPageState extends State<EvWallPage> {
           ),
         );
       },
+      ),
     );
   }
 
