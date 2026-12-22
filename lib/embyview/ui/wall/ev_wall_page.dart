@@ -76,6 +76,7 @@ class EvWallPage extends StatefulWidget {
     super.key, required this.initialQuery, this.title, this.unit,
     this.pageSize = defaultPageSize,
     this.scrollController, this.onOpenItem, this.onPlayItem,
+    this.windowDragBuilder,
   });
 
   /// Default page size (divisible by 2, 3, 4, 5, 6, 10, 12 grid columns).
@@ -86,6 +87,7 @@ class EvWallPage extends StatefulWidget {
   final int pageSize;
   final ScrollController? scrollController;
   final ValueChanged<MediaCard>? onOpenItem, onPlayItem;
+  final WidgetBuilder? windowDragBuilder;
 
   @override
   State<EvWallPage> createState() => _EvWallPageState();
@@ -810,6 +812,7 @@ class _EvWallPageState extends State<EvWallPage> {
                             title: _resolvedTitle(query),
                             showBack: showBack,
                             tools: _buildHeaderTools(theme, scale, state, filterCount),
+                            windowDragBuilder: widget.windowDragBuilder,
                           ),
                         ),
                         SliverToBoxAdapter(
@@ -1145,6 +1148,7 @@ class _EvWallStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.title,
     required this.showBack,
     required this.tools,
+    this.windowDragBuilder,
   });
 
   final double extent;
@@ -1161,6 +1165,7 @@ class _EvWallStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
   final String title;
   final bool showBack;
   final Widget tools;
+  final WidgetBuilder? windowDragBuilder;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
@@ -1209,6 +1214,8 @@ class _EvWallStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
                   ),
                 ),
               ),
+            if (windowDragBuilder != null)
+              Positioned.fill(child: windowDragBuilder!(context)),
             Padding(
               padding: EdgeInsets.only(left: leftPad, right: rightPad),
               child: Row(
@@ -1242,7 +1249,8 @@ class _EvWallStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
       oldDelegate.scale != scale ||
       oldDelegate.title != title ||
       oldDelegate.showBack != showBack ||
-      oldDelegate.tools != tools;
+      oldDelegate.tools != tools ||
+      oldDelegate.windowDragBuilder != windowDragBuilder;
 }
 
 /// Static, zero-ticker placeholder tile for unpaged grid cells during fast scrolling.

@@ -1959,7 +1959,11 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
                                 onConfigureWindow: () => _macWin(() => windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true)),
                                 windowDragBuilder: _buildMacWindowDragArea,
                                 homeBuilder: (_) => const EvHomePage(), zoneBuilder: (_, z) => EvZonePage(zoneId: z),
-                                wallBuilder: (_, q, t) => EvWallPage(initialQuery: q, title: t),
+                                wallBuilder: (_, q, t) => EvWallPage(
+                                  initialQuery: q,
+                                  title: t,
+                                  windowDragBuilder: _buildMacWindowDragArea,
+                                ),
                               ),
                             ),
                           ),
@@ -2124,6 +2128,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
         onOpenItem: _openDetail),
       _S4Wall(:final id, :final query, :final title) => EvWallPage(
         key: ValueKey('s4_wall_$id'), initialQuery: query, title: title,
+        windowDragBuilder: _buildMacWindowDragArea,
         onOpenItem: _shell.openCard),
       _S4Search(:final id, :final zoneId, :final initialQuery) => EvSearchPage(
         key: ValueKey('s4_search_$id'),
@@ -2215,7 +2220,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
                       downloading: _downloadsPort?.hasActiveTransfer ?? (_nav?.state.downloading ?? false),
                       downloadProgress: _downloadsPort?.activeProgress ?? 0.0,
                       currentProfile: _account.current, avatarMenuOpen: _avatarMenuOpen,
-                      windowDragBuilder: _buildMacWindowDragArea,
+                      enableWindowDrag: entry is! _S4Wall,
+                      windowDragBuilder: entry is! _S4Wall ? _buildMacWindowDragArea : null,
                       onBack: _handleUnifiedBack,
                       onSearchTap: _openSearch,
                       onDownloadsTap: _shell.onOpenDownloads,
