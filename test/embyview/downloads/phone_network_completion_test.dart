@@ -1081,16 +1081,17 @@ void main() {
     });
   }
 
-  for (final origin in ['complete plugin savePath', 'generation directory']) {
-    test('Mac original recovers missing database path from $origin', () async {
+  for (final scoped in [false, true]) {
+    test('Mac original recovers missing database path from complete plugin savePath (scoped: $scoped)', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      final job = (await repo.beginJob('ep'))!;
+      final owner = scoped ? PhoneOfflineRepository(db, 's', userId: 'b') : repo;
+      service.installPhoneTransfer(owner, service.phoneTransferHook!);
+      final job = (await owner.beginJob('ep'))!;
       final dir = await job.directory(root).create(recursive: true);
-      final plugin = origin.startsWith('complete');
-      final file = File('${dir.path}/${plugin ? 'published' : 'Fixture'}.mkv')
+      final file = File('${dir.path}/published.mkv')
         ..writeAsBytesSync(mediaBytes);
-      await repo.upsertItem(DownloadedItemsCompanion(
+      await owner.upsertItem(DownloadedItemsCompanion(
         itemId: const Value('ep'),
         serverId: const Value('s'),
         type: const Value('Movie'),
@@ -1098,24 +1099,23 @@ void main() {
         downloadStatus: const Value(1),
         metadataJson: Value(jsonEncode({...raw, 'EmbyViewDownloadQueued': true})),
       ));
-      if (plugin) {
-        final task = bgd.DownloadTask(
-          taskId: 'ep::complete',
-          url: '${client.baseUrl}/file',
-          baseDirectory: bgd.BaseDirectory.root,
-          directory: dir.path.substring(1),
-          filename: 'published.mkv',
-          group: BackgroundDownloadCoordinator.mediaGroup,
-          metaData: jsonEncode({
-            'itemId': 'ep', 'quality': 'original', 'savePath': file.path,
-            'EmbyViewJobServerId': 's', 'EmbyViewJobGeneration': job.generation,
-          }),
-        );
-        pluginStorage.records[task.taskId] =
-            bgd.TaskRecord(task, bgd.TaskStatus.complete, 1, mediaBytes.length);
-      }
+      final task = bgd.DownloadTask(
+        taskId: 'ep::complete',
+        url: '${client.baseUrl}/file',
+        baseDirectory: bgd.BaseDirectory.root,
+        directory: dir.path.substring(1),
+        filename: 'published.mkv',
+        group: BackgroundDownloadCoordinator.mediaGroup,
+        metaData: jsonEncode({
+          'itemId': 'ep', 'quality': 'original', 'savePath': file.path,
+          'EmbyViewJobServerId': 's', 'EmbyViewJobGeneration': job.generation,
+          if (scoped) 'EmbyViewJobUserId': 'b',
+        }),
+      );
+      pluginStorage.records[task.taskId] =
+          bgd.TaskRecord(task, bgd.TaskStatus.complete, 1, mediaBytes.length);
       await service.recoverIncompleteDownloads();
-      final recovered = (await repo.getItem('ep'))!;
+      final recovered = (await owner.getItem('ep'))!;
       expect(recovered.downloadStatus, 2);
       expect(recovered.localFilePath, file.path);
       expect(recovered.fileSizeBytes, mediaBytes.length);
@@ -1127,6 +1127,111 @@ void main() {
       expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
       expect(enqueued.isCompleted, false);
     });
+  }
+
+  for (final evidence in [
+    'foreign snapshot',
+    'foreign plugin',
+    'foreign plugin without a database path',
+    'foreign plugin added before retry',
+    'foreign database row on another server',
+    'unclaimed directory',
+  ]) {
+    for (final corrupt in [false, true]) {
+      final lateClaim = evidence.endsWith('before retry');
+      if (lateClaim && !corrupt) continue;
+      test('Mac original leaves ${corrupt ? 'bad' : 'complete'} file untouched: $evidence', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final current = PhoneOfflineRepository(db, 's', userId: 'b');
+        final otherServer = evidence.contains('another server');
+        final other = PhoneOfflineRepository(db, otherServer ? 'other' : 's', userId: 'a');
+        final job = (await current.beginJob('ep'))!;
+        final dir = await job.directory(root).create(recursive: true);
+        final original = corrupt ? [0, 1, 2, 3] : mediaBytes;
+        final file = File('${dir.path}/Fixture.mkv')..writeAsBytesSync(original);
+        final occupied = await PhoneDownloadJob('s', 'ep', job.generation + 1, null)
+            .directory(root).create(recursive: true);
+        final adjacent = File('${occupied.path}/Fixture.mkv')..writeAsBytesSync(original);
+        DownloadedItemsCompanion row(String server, String? path) => DownloadedItemsCompanion(
+          itemId: const Value('ep'),
+          serverId: Value(server),
+          type: const Value('Movie'),
+          name: const Value('Fixture'),
+          downloadStatus: const Value(1),
+          localFilePath: Value(path),
+          metadataJson: Value(jsonEncode({...raw, if (server == 's') 'UserData': {}, 'EmbyViewDownloadQueued': true})),
+        );
+        if (otherServer || evidence == 'foreign snapshot') {
+          await other.upsertItem(row(other.serverId, file.path));
+        }
+        final foreignRows = await db.select(db.phonePlaybackRecords).get();
+        final foreignDevice = otherServer ? await other.getItem('ep') : null;
+        // The current row may itself claim the same file. A different owner's
+        // snapshot or task must take priority even over that explicit path.
+        final pathMissing = evidence == 'unclaimed directory' || evidence.contains('without a database path');
+        await current.upsertItem(row('s', pathMissing ? null : file.path));
+        void addForeignPlugin() {
+          final task = bgd.DownloadTask(
+            taskId: 'a::ep', url: '${client.baseUrl}/file',
+            baseDirectory: bgd.BaseDirectory.root,
+            directory: dir.path.substring(1), filename: 'Fixture.mkv',
+            group: BackgroundDownloadCoordinator.mediaGroup,
+            metaData: jsonEncode({
+              'itemId': 'ep', 'quality': 'original', 'savePath': file.path,
+              'EmbyViewJobServerId': 's', 'EmbyViewJobUserId': 'a',
+              'EmbyViewJobGeneration': job.generation,
+            }),
+          );
+          pluginStorage.records[task.taskId] =
+              bgd.TaskRecord(task, bgd.TaskStatus.complete, 1, mediaBytes.length);
+        }
+        if (evidence.startsWith('foreign plugin') && !lateClaim) addForeignPlugin();
+        final foreignTasks = Map.of(pluginStorage.records);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        when(() => client.baseUrl).thenReturn('http://127.0.0.1:${server.port}');
+        when(() => client.userId).thenReturn('b');
+        final requests = <String?>[];
+        server.listen((request) async {
+          requests.add(request.headers.value('range'));
+          request.response.headers.contentType = ContentType.binary;
+          request.response.contentLength = mediaBytes.length;
+          request.response.add(mediaBytes);
+          await request.response.close();
+        });
+        final resolver = _Resolver();
+        when(() => resolver.resolve(any(), mediaSourceId: any(named: 'mediaSourceId')))
+            .thenAnswer((_) async => null);
+        final hook = _FallbackHook(resolver, _Subtitles());
+        addTearDown(hook.dispose);
+        service.installPhoneTransfer(current, hook, storage: _Storage(root));
+        await service.recoverIncompleteDownloads();
+        if (lateClaim) {
+          expect(current.pendingMacMigrations, contains('ep'));
+          addForeignPlugin();
+          foreignTasks.addAll(pluginStorage.records);
+          expect(await service.retryMacOriginalMigration('ep'), isTrue);
+        }
+        final queued = (await current.getItem('ep'))!;
+        expect(current.pendingMacMigrations, isEmpty);
+        expect(queued.downloadStatus, 0);
+        expect(queued.localFilePath, isNull);
+        expect(queued.parsedMetadata['EmbyViewDownloadQueued'], true);
+        await service.downloadItem(AggregatedItem.fromOffline(queued));
+        final done = (await current.getItem('ep'))!;
+        expect(done.downloadStatus, 2);
+        expect(done.jobGeneration, greaterThan(job.generation + 1));
+        expect(adjacent.readAsBytesSync(), original);
+        expect(done.localFilePath, isNot(file.path));
+        expect(requests, [null]);
+        expect(file.readAsBytesSync(), original);
+        expect(dir.listSync().map((f) => f.path), [file.path]);
+        expect(pluginStorage.records, foreignTasks);
+        expect((await db.select(db.phonePlaybackRecords).get()).where((r) => r.userId == 'a'), foreignRows);
+        if (otherServer) expect(await other.getItem('ep'), foreignDevice);
+      });
+    }
   }
 
   for (final scenario in [

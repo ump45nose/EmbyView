@@ -77,11 +77,23 @@ class PhoneOfflineRepository extends OfflineRepository {
         );
   }
 
-  Future<PhoneDownloadJob?> beginJob(String id, {bool Function()? allowed}) =>
+  Future<PhoneDownloadJob?> beginJob(
+    String id, {
+    bool Function()? allowed,
+    Future<Directory> Function()? macRoot,
+  }) =>
       db.transaction(() async {
         if (allowed?.call() == false) return null;
         final previous = await _rawItem(id);
-        final next = await generation(id) + 1;
+        var next = await generation(id) + 1;
+        // The directory layout predates user ownership. Skip occupied
+        // generations so even later cleanup stays away from another account.
+        if (macRoot != null) {
+          final root = await macRoot();
+          while (await PhoneDownloadJob(serverId, id, next, previous).directory(root).exists()) {
+            next++;
+          }
+        }
         if (allowed?.call() == false) return null;
         await _setEpoch(id, next);
         await (db.update(db.downloadedItems)..where((t) => _item(t, id))).write(
@@ -147,12 +159,53 @@ class PhoneOfflineRepository extends OfflineRepository {
     ));
   });
 
+  /// The device row is shared. Do not use the current user's synthesized
+  /// playback overlay as proof that they own a file in a generation folder.
+  Future<Set<String>> ownedMacOriginalPaths(
+    DownloadedItem previous,
+    Iterable<String> pluginPaths,
+  ) async {
+    final owned = pluginPaths.map(macOriginalPathKey).toSet();
+    final protected = <String>{};
+    for (final row in await allDeviceRows()) {
+      for (final asset in [row.posterPath, row.backdropPath, row.logoPath, row.thumbPath]) {
+        if (asset != null) protected.add(macOriginalPathKey(asset));
+      }
+      final path = row.localFilePath;
+      if (path == null || path.isEmpty) continue;
+      final key = macOriginalPathKey(path);
+      final owner = row.parsedMetadata[evMacOriginalOwnerKey];
+      if (row.serverId != serverId || row.itemId != previous.itemId ||
+          (owner != null && owner != userId)) {
+        protected.add(key);
+      } else if (owner == userId && row.jobGeneration == previous.jobGeneration) {
+        owned.add(key);
+      }
+    }
+    // Playback snapshots survive deletion and can reference the same file
+    // across accounts, including another account on this very server.
+    for (final record in await db.select(db.phonePlaybackRecords).get()) {
+      final snapshot = _snapshot(record);
+      final path = snapshot.localFilePath;
+      if (path == null || path.isEmpty) continue;
+      final key = macOriginalPathKey(path);
+      if (record.serverId != serverId || record.userId != userId ||
+          record.itemId != previous.itemId) {
+        protected.add(key);
+      } else if (snapshot.jobGeneration == previous.jobGeneration) {
+        owned.add(key);
+      }
+    }
+    return owned..removeAll(protected);
+  }
+
   /// Commit the engine handoff and any recovered completion together. Keep
   /// the destination so an older whole-file job can still adopt its .partial.
   Future<void> recoverMacOriginal(
     DownloadedItem previous, {
     ({String path, int size})? completed,
     Map<String, FileStat> quarantine = const {},
+    bool clearPath = false,
   }) =>
       db.transaction(() async {
         final row = await _rawItem(previous.itemId);
@@ -189,7 +242,7 @@ class PhoneOfflineRepository extends OfflineRepository {
           row.itemId,
           DownloadedItemsCompanion(
             metadataJson: Value(jsonEncode(raw)),
-            localFilePath: completed == null && quarantine.isEmpty
+            localFilePath: !clearPath && completed == null && quarantine.isEmpty
                 ? const Value.absent()
                 : Value(completed?.path),
             fileSizeBytes: Value(completed?.size ?? 0),

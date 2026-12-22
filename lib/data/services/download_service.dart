@@ -2873,7 +2873,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       audioStreamIndex,
     );
     final repo = phoneRepository;
-    if (repo != null) queued.phoneLease = repo.beginJob(item.id, allowed: () => !queued.abandoned);
+    if (repo != null) {
+      queued.phoneLease = repo.beginJob(
+        item.id,
+        allowed: () => !queued.abandoned,
+        macRoot: PlatformDetection.isMacOS ? _storagePath.getOfflineRoot : null,
+      );
+    }
     _sources[item.id] = source;
     _pendingDownloadByItemId[item.id] = queued;
     _pendingDownloads.addLast(queued);
@@ -3222,7 +3228,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (job == null && phoneAlreadyAssembled && previousPhone?.localFilePath != savePath) {
           phoneAlreadyAssembled = false;
         }
-        if (!phoneAlreadyAssembled && await stale.exists()) await stale.delete();
+        final macOriginal = PlatformDetection.isMacOS && job != null &&
+            ownedOriginal && phonePlan == null;
+        if (!macOriginal && !phoneAlreadyAssembled && await stale.exists()) await stale.delete();
         if (retained > 0 && oldPath != null) {
           await _phoneRepo!.mutateJob(() async {
             if (cancelToken.isCancelled) return;
@@ -3298,8 +3306,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
                       if (phonePlan == null) ...metadata,
                       if (phonePlan == null && (ownedOriginal || mediaSourceId != null))
                         evDownloadMediaSourceKey: sourceId,
-                      if (phonePlan == null && ownedOriginal && PlatformDetection.isMacOS)
+                      if (phonePlan == null && ownedOriginal && PlatformDetection.isMacOS) ...{
                         evMacNativeOriginalKey: true,
+                        evMacOriginalOwnerKey: _phoneRepo?.userId,
+                      },
                       'EmbyViewDownloadQueued': true,
                       if (phoneWifiRequired.contains(item.id))
                         'EmbyViewDownloadWifi': true,
@@ -4861,6 +4871,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }) async {
     final repo = _phoneRepo;
     if (repo == null || await repo.isCurrent(job)) return;
+    if (preserveOriginals && job.previous?.localFilePath == null) return;
     try {
       final dir = job.directory(await _storagePath.getOfflineRoot());
       if (!await dir.exists()) return;
@@ -5038,28 +5049,70 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   bool _mayNeedMacPluginMigration(DownloadedItem row) =>
       _isPendingMacOriginal(row) && row.parsedMetadata[evMacNativeOriginalKey] != true;
 
+  Future<Set<String>> _foreignMacPluginPaths() async {
+    final downloader = bgd.FileDownloader();
+    final paths = <String>{};
+    // Include final records and other groups, not only migration candidates.
+    for (final task in [
+      for (final record in await downloader.database.allRecords()) record.task,
+      ...await downloader.allTasks(allGroups: true),
+    ]) {
+      if (_phoneTaskMatchesSession(task)) continue;
+      if (_phoneTaskServerId(task) == null && phoneRepository!.userId == null &&
+          !task.metaData.contains(evMacOriginalOwnerKey)) {
+        continue;
+      }
+      final saved = _savePathForTask(task);
+      if (saved != null) paths.add(macOriginalPathKey(saved));
+      final target = await task.filePath();
+      if (target.isNotEmpty) paths.add(macOriginalPathKey(target));
+    }
+    return paths;
+  }
+
   Future<void> _recoverMacOriginal(DownloadedItem row, {bool manual = false}) async {
     final repo = phoneRepository!;
-    final root = await _storagePath.getOfflineRoot();
-    final job = PhoneDownloadJob(repo.serverId, row.itemId, row.jobGeneration, row);
-    final raw = row.parsedMetadata;
-    final item = withPreferredMediaSource(
-      AggregatedItem(id: row.itemId, serverId: row.serverId, rawData: {
-        'Name': row.name, 'Type': row.type,
-        'IndexNumber': row.indexNumber, 'ParentIndexNumber': row.parentIndexNumber,
-        ...raw,
-      }),
-      raw[evDownloadMediaSourceKey] as String?,
-    );
-    final dir = job.directory(root);
-    final filename = _buildFileName(item, DownloadQuality.original);
+    final plugin = repo.macMigrations[row.itemId]?.destinations(row.jobGeneration);
+    // No directory guessing: the job directory has no user component.
     final paths = <String, int>{
       if (row.localFilePath case final path? when path.isNotEmpty) path: 0,
-      ...?repo.macMigrations[row.itemId]?.destinations(row.jobGeneration),
+      ...?plugin,
     };
-    if (row.jobGeneration > 0 && p.basename(filename) == filename) {
-      paths.putIfAbsent(p.join(dir.path, filename), () => 0);
+    if (paths.isEmpty) {
+      if (_mayNeedMacPluginMigration(row) || row.downloadStatus == 1 ||
+          row.parsedMetadata['EmbyViewDownloadQueued'] != true) {
+        await repo.recoverMacOriginal(row);
+      }
+      return;
     }
+    final foreign = await _foreignMacPluginPaths();
+    final root = await _storagePath.getOfflineRoot();
+    // Hold the database transaction through validation and any rename. A
+    // manual retry repeats both ownership checks, even for a marked job.
+    await repo.mutateJob(() async {
+      final owned = await repo.ownedMacOriginalPaths(row, plugin?.keys ?? const []);
+      owned.removeAll(foreign);
+      paths.removeWhere((path, _) =>
+          !owned.contains(macOriginalPathKey(path)) || isMacOriginalQuarantine(path));
+      if (paths.isEmpty) {
+        await repo.recoverMacOriginal(row, clearPath: true);
+        return;
+      }
+      await _validateMacOriginal(repo, row, paths, root, manual: manual);
+    });
+  }
+
+  Future<void> _validateMacOriginal(
+    PhoneOfflineRepository repo,
+    DownloadedItem row,
+    Map<String, int> paths,
+    Directory root, {
+    required bool manual,
+  }) async {
+    final raw = row.parsedMetadata;
+    final item = withPreferredMediaSource(
+      AggregatedItem.fromOffline(row), raw[evDownloadMediaSourceKey] as String?,
+    );
     // A .strm size may describe the pointer. Never infer completeness
     // from a valid header alone, or borrow the size of another version.
     final sourceId = raw[evDownloadMediaSourceKey];
@@ -5074,7 +5127,6 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final invalid = <String, FileStat>{};
     var failure = MacOriginalFileFailure.invalid;
     for (final candidate in paths.entries) {
-      if (isMacOriginalQuarantine(candidate.key)) continue;
       final file = File(candidate.key);
       if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
         continue;
@@ -5106,7 +5158,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       await repo.recoverMacOriginal(row, quarantine: invalid);
     } else if (_mayNeedMacPluginMigration(row)) {
-      await repo.recoverMacOriginal(row);
+      await repo.recoverMacOriginal(row, clearPath: !paths.containsKey(row.localFilePath));
     }
   }
 
@@ -5140,6 +5192,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       if (_phoneTaskServerId(task) != null) {
         if (!_phoneTaskMatchesSession(task)) continue;
       } else {
+        if (task.metaData.contains(evMacOriginalOwnerKey)) continue;
         // Before account metadata, require both the current server and
         // the desktop download root. Never claim a task by item id alone.
         final uri = Uri.tryParse(task.url);
@@ -5158,7 +5211,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final path = p.normalize(_savePathForTask(task) ?? await task.filePath());
       final job = PhoneDownloadJob(repo.serverId, id, generation ?? 0, row);
       final inJobTree = p.isWithin(p.join(root.path, 'EmbyViewPhone'), path);
-      final owned = p.isWithin(root.path, path) &&
+      final owned = (_phoneTaskServerId(task) != null || repo.userId == null) &&
+          p.isWithin(root.path, path) &&
           !p.isWithin(p.join(root.path, '.incoming'), path) &&
           (!inJobTree || p.equals(p.dirname(path), job.directory(root).path));
       repo.macMigrations.putIfAbsent(id, MacOriginalMigration.new).track(

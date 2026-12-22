@@ -6,6 +6,9 @@ import 'package:path/path.dart' as p;
 /// Only the Mac whole-file engine writes this flag. Older plugin jobs also
 /// persisted a generation, media source and final path before completion.
 const evMacNativeOriginalKey = 'EmbyViewMacNativeOriginal';
+const evMacOriginalOwnerKey = 'EmbyViewJobUserId';
+
+String macOriginalPathKey(String path) => p.normalize(path).toLowerCase();
 
 final _quarantineName = RegExp(r'(^invalid-[0-9]+[.]quarantine|[.]invalid-[0-9]+)$');
 
