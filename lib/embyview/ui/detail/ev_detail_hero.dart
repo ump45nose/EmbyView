@@ -231,8 +231,9 @@ class _EvDetailHeroState extends State<EvDetailHero> {
           final s = EvScale.of(context);
     final isBig = s.isBig;
     final isSeries = widget.detail.card.kind == MediaKind.series;
+    final isBigMovie = isBig && widget.detail.card.kind == MediaKind.movie;
     final stripReserve = isBig
-        ? (isSeries ? s.rem(10.0) : s.peek)
+        ? (isSeries ? s.rem(10.0) : (isBigMovie ? s.rem(9.25) : s.peek))
         : (isSeries ? s.rem(19.25) : s.rem(10.5));
     final heroH = math.max(s.rem(isBig ? 18.0 : 22.0), s.vh(100) - stripReserve);
     final compactH = s.size.height <= 860;
@@ -251,7 +252,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
               ? math.min(maxW * 0.62, math.max(0.0, maxW - s.gutter * 2))
               : math.min(math.min(s.rem(44), maxW * 0.50), math.max(0.0, maxW - s.gutter * 2));
           final topPad = s.rem(isBig ? 1.5 : 5.75);
-          final bottomPad = s.rem(isBig ? 0.75 : 1.25);
+          final bottomPad = s.rem(isBigMovie ? 1.0 : (isBig ? 0.75 : 1.25));
           final availH = math.max(0.0, maxH - topPad - bottomPad);
           return Stack(
             fit: StackFit.expand,

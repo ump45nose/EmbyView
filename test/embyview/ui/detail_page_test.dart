@@ -3239,6 +3239,105 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'R5 big-screen movie detail raises hero (play center ~63%, similar title ~73%, posters peeking) without shifting big series or desktop movie',
+      (tester) async {
+        const bigSize = Size(1920, 1080);
+        tester.view.physicalSize = bigSize;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final movieCard = _makeCard(
+          id: 'm_big',
+          title: '沙丘 2',
+          kind: MediaKind.movie,
+          duration: const Duration(minutes: 166),
+        );
+        final seriesCard = _makeCard(
+          id: 's_big',
+          title: '绝命毒师',
+          kind: MediaKind.series,
+          childCount: 5,
+        );
+        final similar = [
+          for (var i = 1; i <= 8; i++) _makeCard(id: 'sim_b_$i', title: '相似电影 $i'),
+        ];
+        final data = _FakeDetailData(
+          details: {
+            'm_big': MediaDetail(card: movieCard),
+            's_big': MediaDetail(card: seriesCard, episodeCount: 62),
+          },
+          similarByItem: {'m_big': similar, 's_big': similar},
+        );
+
+        // 1. Big-screen movie @ 1920x1080: Play button center ~63%, Similar title center ~73%, posters revealed.
+        final bigHarness = _createHarness(
+          initialPrefs: const LocalPreferences(
+            uiSize: UiSizePreference.big,
+            detailTrailerDelay: null,
+            themeMusic: false,
+          ),
+          data: data,
+        );
+        addTearDown(bigHarness.dispose);
+
+        await tester.pumpWidget(_wrapDetail(
+          bigHarness,
+          size: bigSize,
+          child: const EvDetailPage(itemId: 'm_big', enableAnimations: false),
+        ));
+        await tester.pumpAndSettle();
+
+        final playRect = tester.getRect(find.byKey(const Key('ev_detail_play_btn')));
+        final similarTitleRect = tester.getRect(find.text('相似推荐'));
+        final firstSimilarCard = tester.getRect(
+          find.descendant(
+            of: find.byKey(const Key('ev_detail_similar_shelf')),
+            matching: find.byType(EvCard),
+          ).first,
+        );
+        expect(playRect.center.dy / bigSize.height, closeTo(0.633, 0.03));
+        expect(similarTitleRect.center.dy / bigSize.height, closeTo(0.73, 0.03));
+        expect(firstSimilarCard.top, lessThan(bigSize.height - 150));
+
+        // 2. Big-screen series @ 1920x1080 keeps 10.0rem stripReserve unchanged.
+        await tester.pumpWidget(_wrapDetail(
+          bigHarness,
+          size: bigSize,
+          child: const EvDetailPage(itemId: 's_big', enableAnimations: false),
+        ));
+        await tester.pumpAndSettle();
+        final bigScale = EvScale.fromSize(bigSize, sizeClass: EvSizeClass.big, quietNav: true);
+        final bigSeriesHero = tester.getRect(find.byKey(const Key('ev_detail_hero')));
+        expect(bigSeriesHero.height, closeTo(bigSize.height - bigScale.rem(10.0), 1.0));
+
+        // 3. Desktop movie @ 1728x945 keeps 10.5rem stripReserve unchanged.
+        const deskSize = Size(1728, 945);
+        tester.view.physicalSize = deskSize;
+        final deskHarness = _createHarness(
+          initialPrefs: const LocalPreferences(
+            uiSize: UiSizePreference.desk,
+            detailTrailerDelay: null,
+            themeMusic: false,
+          ),
+          data: data,
+        );
+        addTearDown(deskHarness.dispose);
+        await tester.pumpWidget(_wrapDetail(
+          deskHarness,
+          size: deskSize,
+          child: const EvDetailPage(itemId: 'm_big', enableAnimations: false),
+        ));
+        await tester.pumpAndSettle();
+        final deskScale = EvScale.fromSize(deskSize, sizeClass: EvSizeClass.desk, quietNav: true);
+        final deskMovieHero = tester.getRect(find.byKey(const Key('ev_detail_hero')));
+        expect(deskMovieHero.height, closeTo(deskSize.height - deskScale.rem(10.5), 1.0));
+      },
+    );
   });
 }
 
