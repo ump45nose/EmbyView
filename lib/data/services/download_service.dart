@@ -3320,8 +3320,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         ),
       );
       if (job?.previous case final previous?) {
-        await _cleanupPhoneGeneration(PhoneDownloadJob(job!.serverId, job.itemId,
-            previous.jobGeneration, previous));
+        await _cleanupPhoneGeneration(
+          PhoneDownloadJob(job!.serverId, job.itemId, previous.jobGeneration, previous),
+          preserveOriginals: PlatformDetection.isMacOS && _isPendingMacOriginal(previous),
+        );
       }
 
 
@@ -4847,7 +4849,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     } catch (_) {}
   }
 
-  Future<void> _cleanupPhoneGeneration(PhoneDownloadJob job) async {
+  Future<void> _cleanupPhoneGeneration(
+    PhoneDownloadJob job, {
+    bool preserveOriginals = false,
+  }) async {
     final repo = _phoneRepo;
     if (repo == null || await repo.isCurrent(job)) return;
     try {
@@ -4858,6 +4863,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         .whereType<String>().toSet();
       await for (final entry in dir.list(recursive: true, followLinks: false)) {
         if (entry is File && !referenced.contains(entry.path)) {
+          // A plugin may have published a movie before saving its path. Only
+          // discard known drafts at the top level of a replaced Mac job.
+          if (preserveOriginals && p.equals(entry.parent.path, dir.path) &&
+              !entry.path.endsWith('.partial') &&
+              !entry.path.endsWith('.partial.resume.json')) {
+            continue;
+          }
           try { await entry.delete(); } catch (_) {}
         }
       }
@@ -5018,23 +5030,50 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       _isPendingMacOriginal(row) && row.parsedMetadata[evMacNativeOriginalKey] != true;
 
   Future<void> _recoverMacOriginal(DownloadedItem row) async {
-    // The plugin saved the validated size before status 2. The new engine
-    // publishes a verified .partial to the final path before either DB write.
-    final path = row.localFilePath;
-    if (path != null && path.isNotEmpty) {
-      final file = File(path);
-      if (await file.exists()) {
-        final size = await file.length();
-        if (row.fileSizeBytes > 0 && size != row.fileSizeBytes) {
+    final repo = phoneRepository!;
+    final root = await _storagePath.getOfflineRoot();
+    final job = PhoneDownloadJob(repo.serverId, row.itemId, row.jobGeneration, row);
+    final raw = row.parsedMetadata;
+    final item = withPreferredMediaSource(
+      AggregatedItem(id: row.itemId, serverId: row.serverId, rawData: {
+        'Name': row.name, 'Type': row.type,
+        'IndexNumber': row.indexNumber, 'ParentIndexNumber': row.parentIndexNumber,
+        ...raw,
+      }),
+      raw[evDownloadMediaSourceKey] as String?,
+    );
+    final dir = job.directory(root);
+    final filename = _buildFileName(item, DownloadQuality.original);
+    final paths = <String, int>{
+      if (row.localFilePath case final path? when path.isNotEmpty) path: 0,
+      ...?repo.macMigrations[row.itemId]?.destinations(row.jobGeneration),
+    };
+    if (row.jobGeneration > 0 && p.basename(filename) == filename) {
+      paths.putIfAbsent(p.join(dir.path, filename), () => 0);
+    }
+    StateError? invalid;
+    for (final candidate in paths.entries) {
+      final file = File(candidate.key);
+      if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
+        continue;
+      }
+      final size = await file.length();
+      final expected = row.fileSizeBytes > 0 ? row.fileSizeBytes : candidate.value;
+      try {
+        if (expected > 0 && size != expected) {
           throw StateError('Original size changed during recovery');
         }
         await _validateDownloadedFile(file, DownloadQuality.original, bytesReceived: 0);
-        await phoneRepository!.recoverMacOriginal(row, completedSize: size);
-        return;
+      } on StateError catch (error) {
+        invalid = error;
+        continue;
       }
+      await repo.recoverMacOriginal(row, completed: (path: file.path, size: size));
+      return;
     }
+    if (invalid != null) throw invalid;
     if (_mayNeedMacPluginMigration(row)) {
-      await phoneRepository!.recoverMacOriginal(row);
+      await repo.recoverMacOriginal(row);
     }
   }
 
@@ -5047,12 +5086,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final live = await bgd.FileDownloader().allTasks(
       group: BackgroundDownloadCoordinator.mediaGroup,
     );
-    final unfinished = {
+    final byId = {
       for (final record in records)
-        if (!record.status.isFinalState) record.taskId: record,
+        if (!record.status.isFinalState || record.status == bgd.TaskStatus.complete)
+          record.taskId: record,
     };
+    final liveIds = live.map((task) => task.taskId).toSet();
     final candidates = {
-      for (final record in unfinished.values) record.taskId: record.task,
+      for (final record in byId.values) record.taskId: record.task,
       for (final task in live) task.taskId: task,
     };
     final originals = <String, DownloadedItem?>{};
@@ -5075,10 +5116,25 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           continue;
         }
       }
-      repo.macMigrations
-          .putIfAbsent(id, MacOriginalMigration.new)
-          .track(task, unfinished[task.taskId]);
-      originals[id] ??= (generation ?? 0) == row.jobGeneration ? row : null;
+      final record = byId[task.taskId];
+      final current = (generation ?? 0) == row.jobGeneration;
+      if (!current && record?.status == bgd.TaskStatus.complete &&
+          !liveIds.contains(task.taskId)) {
+        continue;
+      }
+      final path = p.normalize(_savePathForTask(task) ?? await task.filePath());
+      final job = PhoneDownloadJob(repo.serverId, id, generation ?? 0, row);
+      final inJobTree = p.isWithin(p.join(root.path, 'EmbyViewPhone'), path);
+      final owned = p.isWithin(root.path, path) &&
+          !p.isWithin(p.join(root.path, '.incoming'), path) &&
+          (!inJobTree || p.equals(p.dirname(path), job.directory(root).path));
+      repo.macMigrations.putIfAbsent(id, MacOriginalMigration.new).track(
+        task, record,
+        live: liveIds.contains(task.taskId),
+        generation: generation ?? 0,
+        destination: owned ? path : null,
+      );
+      originals[id] ??= current ? row : null;
     }
     return originals;
   }

@@ -149,7 +149,10 @@ class PhoneOfflineRepository extends OfflineRepository {
 
   /// Commit the engine handoff and any recovered completion together. Keep
   /// the destination so an older whole-file job can still adopt its .partial.
-  Future<void> recoverMacOriginal(DownloadedItem previous, {int? completedSize}) =>
+  Future<void> recoverMacOriginal(
+    DownloadedItem previous, {
+    ({String path, int size})? completed,
+  }) =>
       db.transaction(() async {
         final row = await _rawItem(previous.itemId);
         if (row == null ||
@@ -159,15 +162,20 @@ class PhoneOfflineRepository extends OfflineRepository {
           return;
         }
         final raw = rowToRawData(row)..[evMacNativeOriginalKey] = true;
-        if (completedSize == null) raw['EmbyViewDownloadQueued'] = true;
+        if (completed == null) {
+          raw['EmbyViewDownloadQueued'] = true;
+        } else {
+          raw.remove('EmbyViewDownloadQueued');
+        }
         await _write(
           row.itemId,
           DownloadedItemsCompanion(
             metadataJson: Value(jsonEncode(raw)),
-            fileSizeBytes: Value(completedSize ?? 0),
-            downloadStatus: Value(completedSize == null ? 0 : 2),
-            downloadProgress: Value(completedSize == null ? 0 : 1),
-            downloadedAt: completedSize == null ? const Value.absent() : Value(DateTime.now()),
+            localFilePath: completed == null ? const Value.absent() : Value(completed.path),
+            fileSizeBytes: Value(completed?.size ?? 0),
+            downloadStatus: Value(completed == null ? 0 : 2),
+            downloadProgress: Value(completed == null ? 0 : 1),
+            downloadedAt: completed == null ? const Value.absent() : Value(DateTime.now()),
           ),
         );
       });

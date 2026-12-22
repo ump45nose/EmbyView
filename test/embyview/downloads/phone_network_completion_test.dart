@@ -918,6 +918,88 @@ void main() {
     expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
   });
 
+  test('Mac original ignores completed records for other owners and generations', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await repo.beginJob('ep');
+    await repo.upsertItem(DownloadedItemsCompanion(
+      itemId: const Value('ep'),
+      serverId: const Value('s'),
+      type: const Value('Movie'),
+      name: const Value('Fixture'),
+      downloadStatus: const Value(1),
+      metadataJson: Value(jsonEncode(raw)),
+    ));
+    for (final (server, user, generation) in [('other', null, 1), ('s', 'other', 1), ('s', null, 2)]) {
+      final file = File('${root.path}/$server-$user-$generation.mkv')..writeAsBytesSync(mediaBytes);
+      final task = bgd.DownloadTask(
+        taskId: 'ep::$server-$user-$generation',
+        url: '${client.baseUrl}/file',
+        filename: file.uri.pathSegments.last,
+        group: BackgroundDownloadCoordinator.mediaGroup,
+        metaData: jsonEncode({
+          'itemId': 'ep', 'quality': 'original', 'savePath': file.path,
+          'EmbyViewJobServerId': server, 'EmbyViewJobUserId': user,
+          'EmbyViewJobGeneration': generation,
+        }),
+      );
+      pluginStorage.records[task.taskId] =
+          bgd.TaskRecord(task, bgd.TaskStatus.complete, 1, mediaBytes.length);
+    }
+    await service.recoverIncompleteDownloads();
+    expect((await repo.getItem('ep'))!.localFilePath, isNull);
+    expect(pluginStorage.records, hasLength(3));
+    expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+  });
+
+  for (final origin in ['complete plugin savePath', 'generation directory']) {
+    test('Mac original recovers missing database path from $origin', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final job = (await repo.beginJob('ep'))!;
+      final dir = await job.directory(root).create(recursive: true);
+      final plugin = origin.startsWith('complete');
+      final file = File('${dir.path}/${plugin ? 'published' : 'Fixture'}.mkv')
+        ..writeAsBytesSync(mediaBytes);
+      await repo.upsertItem(DownloadedItemsCompanion(
+        itemId: const Value('ep'),
+        serverId: const Value('s'),
+        type: const Value('Movie'),
+        name: const Value('Fixture'),
+        downloadStatus: const Value(1),
+        metadataJson: Value(jsonEncode({...raw, 'EmbyViewDownloadQueued': true})),
+      ));
+      if (plugin) {
+        final task = bgd.DownloadTask(
+          taskId: 'ep::complete',
+          url: '${client.baseUrl}/file',
+          baseDirectory: bgd.BaseDirectory.root,
+          directory: dir.path.substring(1),
+          filename: 'published.mkv',
+          group: BackgroundDownloadCoordinator.mediaGroup,
+          metaData: jsonEncode({
+            'itemId': 'ep', 'quality': 'original', 'savePath': file.path,
+            'EmbyViewJobServerId': 's', 'EmbyViewJobGeneration': job.generation,
+          }),
+        );
+        pluginStorage.records[task.taskId] =
+            bgd.TaskRecord(task, bgd.TaskStatus.complete, 1, mediaBytes.length);
+      }
+      await service.recoverIncompleteDownloads();
+      final recovered = (await repo.getItem('ep'))!;
+      expect(recovered.downloadStatus, 2);
+      expect(recovered.localFilePath, file.path);
+      expect(recovered.fileSizeBytes, mediaBytes.length);
+      expect(recovered.parsedMetadata[evMacNativeOriginalKey], true);
+      expect(recovered.parsedMetadata['EmbyViewDownloadQueued'], isNot(true));
+      expect(recovered.jobGeneration, job.generation);
+      expect(file.readAsBytesSync(), mediaBytes);
+      expect(pluginStorage.records, isEmpty);
+      expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
+      expect(enqueued.isCompleted, false);
+    });
+  }
+
   for (final scenario in [
     'plugin',
     'plugin after saving path',
@@ -1009,6 +1091,7 @@ void main() {
     'upgrade manual force running',
     'upgrade manual force unknown',
     'new job with zero-size strm',
+    'new job preserves published original in previous generation',
     'new job direct download during list failure',
     'new job during list failure alongside old plugin job',
     'new job retry after list failure',
@@ -1204,6 +1287,12 @@ void main() {
         tasks[task.taskId] = task;
         pluginStorage.records[task.taskId] =
             bgd.TaskRecord(task, bgd.TaskStatus.running, .25, 8192);
+      }
+      File? previous;
+      if (scenario.endsWith('previous generation')) {
+        final dir = await PhoneDownloadJob('s', id, 1, null)
+            .directory(owned).create(recursive: true);
+        previous = File('${dir.path}/published.mkv')..writeAsBytesSync(bytes);
       }
       final ranges = <String?>[];
       server.listen((request) async {
@@ -1453,6 +1542,7 @@ void main() {
           mediaSourceId: source,
         );
       }
+      if (previous != null) expect(previous.readAsBytesSync(), bytes);
       expect(ranges, [upgrade ? null : 'bytes=2048-']);
       expect((await repo.getItem(id))!.parsedMetadata[evMacNativeOriginalKey], true);
       expect(enqueued.isCompleted, false);

@@ -20,6 +20,12 @@ typedef RetireMacTask = Future<void> Function(
 class MacOriginalMigration {
   static const _unknown = '暂时无法确认旧版下载是否已停止，请稍后重试';
   final _tasks = <String, (Task, TaskRecord?)>{};
+  final _records = <String>{};
+  final _destinations = <int, Map<String, int>>{};
+
+  Map<String, int> destinations(int generation) =>
+      _destinations[generation] ?? const {};
+
   int _failures = 0;
   bool _busy = false;
   bool _needsDiscovery = false;
@@ -31,8 +37,20 @@ class MacOriginalMigration {
     error = _unknown;
   }
 
-  void track(Task task, TaskRecord? record) {
-    _tasks[task.taskId] = (task, record);
+  void track(
+    Task task,
+    TaskRecord? record, {
+    required bool live,
+    required int generation,
+    required String? destination,
+  }) {
+    if (destination != null) {
+      (_destinations[generation] ??= {})[destination] = record?.expectedFileSize ?? 0;
+    }
+    _records.add(task.taskId);
+    if (live || record?.status != TaskStatus.complete) {
+      _tasks[task.taskId] = (task, record);
+    }
   }
 
   Future<bool> run({
@@ -61,6 +79,14 @@ class MacOriginalMigration {
         _tasks.remove(task.taskId);
       }
       await requeue();
+      // Retain the only durable destination until the row has been committed.
+      for (final id in _records) {
+        try {
+          await FileDownloader().database.deleteRecordWithId(id);
+        } catch (_) {
+          // The worker is stopped and the committed row owns recovery now.
+        }
+      }
       return true;
     } catch (failure) {
       _failures++;
@@ -142,7 +168,6 @@ Future<void> retireMacPluginTask(
   } else if (record != null && staging != null) {
     await _removeInterruptedOriginal(record, Directory(staging));
   }
-  await downloader.database.deleteRecordWithId(task.taskId);
 }
 
 // The desktop worker removes its resume mapping while running. After a
