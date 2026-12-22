@@ -658,4 +658,65 @@ void main() {
     expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
     expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyAtmos'))), findsOneWidget);
   });
+
+  testWidgets('R5 subtitle chip matches sibling button glass surface in cinema and 0.625rem radius in paper', (tester) async {
+    _setSize(tester, const Size(1728, 945));
+    final movie = _card('m_sub', '沙丘');
+    const v4k = MediaVersion(id: 'v1', name: '4K', resolution: '4K', width: 3840, height: 2160);
+
+    Future<void> pumpTheme(ThemeMode mode) async {
+      final prefs = _MemPrefs(LocalPreferences(theme: mode));
+      addTearDown(prefs.close);
+      await tester.pumpWidget(MaterialApp(
+        home: EvThemeScope(
+          preferences: prefs,
+          child: EvDetailHero(
+            detail: MediaDetail(card: movie, versions: const [v4k, v4k]),
+            people: const [],
+            backdropCount: 1,
+            backdropIndex: 0,
+            onSelectBackdrop: (_) {},
+            canTrailer: false,
+            isTrailerClip: false,
+            trailerLive: false,
+            countdownSeconds: 0,
+            countdownTotalSeconds: 0,
+            onToggleTrailer: () {},
+            onPlay: (_, _, _) {},
+            versionCount: 2,
+            activeVersion: v4k,
+            onOpenVersionPicker: (_) {},
+            showSubtitlePicker: true,
+            subtitleChipLabel: '简中',
+            onOpenSubtitlePicker: (_) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    // Cinema: EvGlass with t.glass color and 999 pill radius matching EvVersionButton.
+    await pumpTheme(ThemeMode.cinema);
+    final subGlass = tester.widget<EvGlass>(
+      find.descendant(of: find.byKey(const Key('ev_detail_sub_btn')), matching: find.byType(EvGlass)),
+    );
+    final verGlass = tester.widget<EvGlass>(
+      find.descendant(of: find.byKey(const Key('ev_detail_version_btn')), matching: find.byType(EvGlass)),
+    );
+    expect(subGlass.color, verGlass.color);
+    expect(subGlass.borderRadius, verGlass.borderRadius);
+
+    // Paper: AnimatedContainer with 0.625rem corner radius matching EvVersionButton.
+    await pumpTheme(ThemeMode.paper);
+    final subBox = tester.widget<AnimatedContainer>(
+      find.descendant(of: find.byKey(const Key('ev_detail_sub_btn')), matching: find.byType(AnimatedContainer)),
+    ).decoration! as BoxDecoration;
+    final verBox = tester.widget<AnimatedContainer>(
+      find.descendant(of: find.byKey(const Key('ev_detail_version_btn')), matching: find.byType(AnimatedContainer)),
+    ).decoration! as BoxDecoration;
+    final scale = EvScale.fromSize(const Size(1728, 945), quietNav: true);
+    expect(subBox.borderRadius, BorderRadius.circular(scale.rem(0.625)));
+    expect(subBox.borderRadius, verBox.borderRadius);
+    expect(subBox.color, verBox.color);
+  });
 }

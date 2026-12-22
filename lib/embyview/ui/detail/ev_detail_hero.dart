@@ -1023,10 +1023,11 @@ class _EvSubtitleChipButtonState extends State<_EvSubtitleChipButton> {
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(t.isPaper ? s.rem(0.625) : 999.0);
     final Color fgColor;
     final Color bgColor;
     final Color borderColor;
+    List<BoxShadow>? shadows;
     var useGlass = false;
 
     if (t.isPaper && t.onImage) {
@@ -1040,8 +1041,9 @@ class _EvSubtitleChipButtonState extends State<_EvSubtitleChipButton> {
       borderColor = const Color(0xFFD1CFC5);
     } else {
       fgColor = t.ink;
-      bgColor = _hi ? t.fill3 : t.fill2;
+      bgColor = _hi ? t.fill3 : t.glass;
       borderColor = t.glassBorder;
+      shadows = t.glassShadow;
       useGlass = !_hi;
     }
 
@@ -1066,11 +1068,23 @@ class _EvSubtitleChipButtonState extends State<_EvSubtitleChipButton> {
     );
 
     final surface = useGlass
-        ? EvGlass(borderRadius: radius, color: bgColor, borderColor: borderColor, blurSigma: t.isPaper ? 20 : null, child: inner)
+        ? EvGlass(
+            borderRadius: radius,
+            color: bgColor,
+            borderColor: borderColor,
+            shadows: shadows,
+            blurSigma: t.isPaper ? 20 : null,
+            child: inner,
+          )
         : AnimatedContainer(
             duration: EvDurations.fast,
             curve: EvCurves.soft,
-            decoration: BoxDecoration(color: bgColor, borderRadius: radius, border: Border.all(color: borderColor)),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: radius,
+              border: Border.all(color: borderColor),
+              boxShadow: shadows,
+            ),
             child: inner,
           );
 
