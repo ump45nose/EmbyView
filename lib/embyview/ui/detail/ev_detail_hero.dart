@@ -839,33 +839,6 @@ class _EvDetailHeroState extends State<EvDetailHero> {
               onPressed: () => _restart(c),
             ),
           ),
-        EvToggleIconButton.favorite(
-          key: const Key('ev_detail_favorite_btn'),
-          value: widget.isFavorite,
-          onImage: onImage,
-          onChanged: widget.favoriteBusy || widget.onToggleFavorite == null
-              ? null
-              : (_) => widget.onToggleFavorite!(),
-        ),
-        EvToggleIconButton.watched(
-          key: const Key('ev_detail_played_btn'),
-          value: widget.isPlayed,
-          onImage: onImage,
-          onChanged: widget.playedBusy || widget.onTogglePlayed == null
-              ? null
-              : (_) => widget.onTogglePlayed!(),
-        ),
-        if (widget.showDownload)
-          EvDownloadButton(
-            key: const Key('ev_detail_download_btn'),
-            phase: widget.downloadPhase,
-            progress: widget.downloadProgress,
-            sizeLabel: widget.downloadSizeLabel,
-            onImage: onImage,
-            onStartDownload: widget.onStartDownload,
-            onDownloadingTap: widget.onDownloadingTap,
-            onConfirmDelete: widget.onConfirmDeleteDownload,
-          ),
         if (widget.versionCount > 1 && widget.activeVersion != null)
           Builder(
             key: widget.versionButtonKey,
@@ -896,6 +869,33 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                 widget.onOpenSubtitlePicker!(rect);
               },
             ),
+          ),
+        EvToggleIconButton.favorite(
+          key: const Key('ev_detail_favorite_btn'),
+          value: widget.isFavorite,
+          onImage: onImage,
+          onChanged: widget.favoriteBusy || widget.onToggleFavorite == null
+              ? null
+              : (_) => widget.onToggleFavorite!(),
+        ),
+        EvToggleIconButton.watched(
+          key: const Key('ev_detail_played_btn'),
+          value: widget.isPlayed,
+          onImage: onImage,
+          onChanged: widget.playedBusy || widget.onTogglePlayed == null
+              ? null
+              : (_) => widget.onTogglePlayed!(),
+        ),
+        if (widget.showDownload)
+          EvDownloadButton(
+            key: const Key('ev_detail_download_btn'),
+            phase: widget.downloadPhase,
+            progress: widget.downloadProgress,
+            sizeLabel: widget.downloadSizeLabel,
+            onImage: onImage,
+            onStartDownload: widget.onStartDownload,
+            onDownloadingTap: widget.onDownloadingTap,
+            onConfirmDelete: widget.onConfirmDeleteDownload,
           ),
       ],
     );

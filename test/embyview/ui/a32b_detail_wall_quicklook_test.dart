@@ -446,4 +446,127 @@ void main() {
     );
     expect(focusWidget.focusNode?.hasFocus, isTrue);
   });
+
+  testWidgets('R5 detail action order (play -> restart -> version -> subtitle -> fav -> played -> download) matches ArrowRight/Left focus traversal across optional combinations', (tester) async {
+    _setSize(tester, const Size(1728, 945));
+    final prefs = _MemPrefs();
+    addTearDown(prefs.close);
+
+    final movie = _card(
+      'm_ord',
+      '沙丘',
+      duration: const Duration(minutes: 155),
+      quality: const MediaQuality(resolution: '4K', videoRange: 'Dolby Vision', audioLabel: 'Dolby Atmos'),
+    );
+    final resume = ResumeCard(
+      card: movie,
+      position: const Duration(minutes: 40),
+      duration: const Duration(minutes: 155),
+      target: const PlayTarget(itemId: 'm_ord', startAt: Duration(minutes: 40)),
+    );
+    const v4k = MediaVersion(
+      id: 'v1',
+      name: '4K HDR',
+      resolution: '4K',
+      width: 3840,
+      height: 2160,
+      videoRange: 'HDR',
+      videoCodec: 'HEVC',
+      audioLabel: 'Dolby Atmos',
+    );
+    final playFocus = FocusNode();
+    addTearDown(playFocus.dispose);
+
+    Future<void> verifyOrder({
+      required bool withResume,
+      required bool withVersion,
+      required bool withSubtitle,
+    }) async {
+      await tester.pumpWidget(MaterialApp(
+        home: EvThemeScope(
+          preferences: prefs,
+          child: EvFocusRoot(
+            child: EvDetailHero(
+              detail: MediaDetail(
+                card: movie,
+                resume: withResume ? resume : null,
+                versions: withVersion ? const [v4k, v4k] : const [v4k],
+              ),
+              quality: movie.quality,
+              people: const [],
+              backdropCount: 1,
+              backdropIndex: 0,
+              onSelectBackdrop: (_) {},
+              canTrailer: false,
+              isTrailerClip: false,
+              trailerLive: false,
+              countdownSeconds: 0,
+              countdownTotalSeconds: 0,
+              onToggleTrailer: () {},
+              onPlay: (_, _, _) {},
+              playFocusNode: playFocus,
+              versionCount: withVersion ? 2 : 1,
+              activeVersion: withVersion ? v4k : null,
+              onOpenVersionPicker: withVersion ? (_) {} : null,
+              showSubtitlePicker: withSubtitle,
+              subtitleChipLabel: '简中',
+              onOpenSubtitlePicker: withSubtitle ? (_) {} : null,
+              onToggleFavorite: () {},
+              onTogglePlayed: () {},
+              showDownload: true,
+              onStartDownload: () {},
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final expectedKeys = <String>[
+        'ev_detail_play_btn',
+        if (withResume) 'ev_detail_restart_btn',
+        if (withVersion) 'ev_detail_version_btn',
+        if (withSubtitle) 'ev_detail_sub_btn',
+        'ev_detail_favorite_btn',
+        'ev_detail_played_btn',
+        'ev_detail_download_btn',
+      ];
+      // Visual left-to-right order matches expectedKeys.
+      final centers = [for (final k in expectedKeys) tester.getCenter(find.byKey(Key(k))).dx];
+      for (var i = 1; i < centers.length; i++) {
+        expect(centers[i], greaterThan(centers[i - 1]), reason: 'expected ${expectedKeys[i]} right of ${expectedKeys[i - 1]}');
+      }
+
+      // Keyboard ArrowRight / ArrowLeft focus traversal matches the same sequence.
+      playFocus.requestFocus();
+      await tester.pump();
+      bool isFocusedKey(String key) {
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary == null || primary.context == null) return false;
+        return find.descendant(
+          of: find.byKey(Key(key)),
+          matching: find.byWidgetPredicate((w) => w is Focus && w.focusNode == primary),
+        ).evaluate().isNotEmpty ||
+            tester.element(find.byKey(Key(key))) == primary.context ||
+            find.ancestor(of: find.byElementPredicate((e) => e == primary.context), matching: find.byKey(Key(key))).evaluate().isNotEmpty;
+      }
+
+      expect(isFocusedKey(expectedKeys.first), isTrue);
+      for (var i = 1; i < expectedKeys.length; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(isFocusedKey(expectedKeys[i]), isTrue, reason: 'ArrowRight step $i should focus ${expectedKeys[i]}');
+      }
+      for (var i = expectedKeys.length - 2; i >= 0; i--) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump();
+        expect(isFocusedKey(expectedKeys[i]), isTrue, reason: 'ArrowLeft step $i should focus ${expectedKeys[i]}');
+      }
+    }
+
+    await verifyOrder(withResume: true, withVersion: true, withSubtitle: true);
+    await verifyOrder(withResume: false, withVersion: true, withSubtitle: true);
+    await verifyOrder(withResume: true, withVersion: false, withSubtitle: true);
+    await verifyOrder(withResume: true, withVersion: true, withSubtitle: false);
+    await verifyOrder(withResume: false, withVersion: false, withSubtitle: false);
+  });
 }
