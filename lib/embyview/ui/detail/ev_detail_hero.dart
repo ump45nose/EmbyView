@@ -391,21 +391,37 @@ class _EvDetailHeroState extends State<EvDetailHero> {
         enabled: widget.enableAnimations,
         child: _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
       ),
-      if (showTagline) ...[
-        SizedBox(height: gap),
-        EvStaggerRise(
-          key: ValueKey('ev_detail_stagger_tagline_${card.id}'),
-          index: 1,
-          enabled: widget.enableAnimations,
-          child: Text(
-            d.tagline!.trim(),
-            key: const Key('ev_detail_tagline'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: t.displayStyle(s.font(isBig ? 1.0625 : 1.2), color: t.ink, height: 1.35).copyWith(fontWeight: FontWeight.w600),
+      if (showTagline)
+        // Laid out last: the tagline gives way before it pushes the buttons out.
+        Flexible(
+          child: LayoutBuilder(
+            builder: (_, box) {
+              final style = t
+                  .displayStyle(s.font(isBig ? 1.0625 : 1.2), color: t.ink, height: 1.35)
+                  .copyWith(fontWeight: FontWeight.w600);
+              final lineH = MediaQuery.textScalerOf(ctx).scale(style.fontSize!) * style.height!;
+              if (box.maxHeight < gap + lineH + 1) return const SizedBox.shrink();
+              return Padding(
+                padding: EdgeInsets.only(top: gap),
+                child: EvStaggerRise(
+                  key: ValueKey('ev_detail_stagger_tagline_${card.id}'),
+                  index: 1,
+                  enabled: widget.enableAnimations,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: textW),
+                    child: Text(
+                      d.tagline!.trim(),
+                      key: const Key('ev_detail_tagline'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style,
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
-      ],
       SizedBox(height: gap),
       EvStaggerRise(
         key: ValueKey('ev_detail_stagger_meta_${card.id}'),
@@ -538,7 +554,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final row in rows)
-          identical(row, actions)
+          row is Flexible || identical(row, actions)
               ? row
               : ConstrainedBox(constraints: BoxConstraints(maxWidth: textW), child: row),
       ],
