@@ -339,6 +339,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       isFailed: () => _snap.phase == PlaybackPhase.failed || _notebookOpen || _personVisit != null,
     );
     EvPlayer.registerActivePlayer(_menuDelegate);
+    unawaited(EvMenuChannel.instance.syncNextEpisode(_snap.nextEpisode != null));
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
   }
 
@@ -840,6 +841,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _discardPersonVisit();
       _leavingPlayer = false;
       unawaited(_sessionSub?.cancel());
+      _syncNextEpisode(widget.session.snapshot);
       _snap = widget.session.snapshot;
       _snapNotifier.value = _snap;
       _retryAttempt = 1;
@@ -1050,8 +1052,16 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _sameTracks(prev.audioTracks, next.audioTracks) &&
       _sameTracks(prev.subtitleTracks, next.subtitleTracks);
 
+  void _syncNextEpisode(PlaybackSnapshot next) {
+    final enabled = next.nextEpisode != null;
+    if (enabled != (_snap.nextEpisode != null) && EvPlayer.activePlayerActions == _menuDelegate) {
+      unawaited(EvMenuChannel.instance.syncNextEpisode(enabled));
+    }
+  }
+
   void _onSessionSnapshot(PlaybackSnapshot next) {
     if (!mounted) return;
+    _syncNextEpisode(next);
     final prev = _snap, genChanged = next.generation != prev.generation;
     if (_openingDone && _isPureProgressTick(prev, next)) {
       _snap = next;
