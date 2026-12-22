@@ -98,7 +98,8 @@ class AetherNativePlayback with WindowListener implements EmbyViewNativePlayback
     'hideNative': hideNative,
   });
   @override
-  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) => backend
+      .invokeNativeControl<void>('setSubtitleBottomClearance', {'points': insets.bottom});
   @override
   bool hasMountedSubtitle(String url) => true;
   @override

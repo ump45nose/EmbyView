@@ -107,17 +107,51 @@ class EvScaleScope extends InheritedWidget {
       oldWidget.sizeClass != sizeClass;
 }
 
+/// Propagates whether the subtree uses the narrower quiet-nav horizontal gutter
+/// (Wall, Detail, Collection, Settings, Search, Downloads, Person, Vocab,
+/// Users) rather than the primary Home/Zone gutter.
+class EvGutterScope extends InheritedWidget {
+  const EvGutterScope({
+    super.key,
+    required this.quietNav,
+    required super.child,
+  });
+
+  const EvGutterScope.primary({super.key, required super.child})
+    : quietNav = false;
+
+  const EvGutterScope.quiet({super.key, required super.child})
+    : quietNav = true;
+
+  final bool quietNav;
+
+  static bool? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<EvGutterScope>()?.quietNav;
+
+  static bool of(BuildContext context) => maybeOf(context) ?? false;
+
+  @override
+  bool updateShouldNotify(EvGutterScope oldWidget) =>
+      oldWidget.quietNav != quietNav;
+}
+
 /// Linear viewport scale matching `mockups/proto/proto.js` `layout()`:
 /// - Desktop (`desk`): `rem = 10.86 + 0.00357 * width` (1440 px -> 16.00 px, 2560 px -> 20.00 px).
 /// - Big screen (`big`): `rem = 0.01795 * width` (1920 px -> 34.464 px ≈ 34.5 px).
 /// - Phone (`phone`): fixed `rem = 16.0` px.
 @immutable
 class EvScale {
-  const EvScale._(this.size, this.remSize, this.sizeClass);
+  const EvScale._(
+    this.size,
+    this.remSize,
+    this.sizeClass, {
+    this.quietNav = false,
+  });
 
   factory EvScale.fromSize(
     Size size, {
     EvSizeClass sizeClass = EvSizeClass.desk,
+    bool quietNav = false,
   }) {
     final width = size.width < 0 ? 0.0 : size.width;
     final remSize = switch (sizeClass) {
@@ -126,12 +160,13 @@ class EvScale {
       EvSizeClass.big => 0.01795 * width,
       EvSizeClass.phone => 16.0,
     };
-    return EvScale._(size, remSize, sizeClass);
+    return EvScale._(size, remSize, sizeClass, quietNav: quietNav);
   }
 
   static EvScale of(BuildContext context) => EvScale.fromSize(
     MediaQuery.sizeOf(context),
     sizeClass: EvScaleScope.of(context),
+    quietNav: EvGutterScope.of(context),
   );
 
   final Size size;
@@ -141,6 +176,9 @@ class EvScale {
 
   /// Active size class (`desk`, `big`, or `phone`).
   final EvSizeClass sizeClass;
+
+  /// Whether this scale was resolved inside an [EvGutterScope.quiet] subtree.
+  final bool quietNav;
 
   bool get isBig => sizeClass == EvSizeClass.big;
   bool get isPhone => sizeClass == EvSizeClass.phone;
@@ -163,12 +201,22 @@ class EvScale {
   /// Interactive control height clamped to [minTapHeight] on phone.
   double tapHeight(double remUnits) => math.max(minTapHeight, rem(remUnits));
 
-  /// Horizontal page gutter (`4.5rem` desk for legacy pages, `5.75rem` big, `1.25rem` phone).
-  double get gutter => rem(switch (sizeClass) {
+  /// Primary horizontal page gutter for Home and Zone (`6.5rem` desk, `5.75rem` big, `1.25rem` phone).
+  double get homeGutter => rem(switch (sizeClass) {
     EvSizeClass.big => 5.75,
     EvSizeClass.phone => 1.25,
-    EvSizeClass.desk => 4.5,
+    EvSizeClass.desk => 6.5,
   });
+
+  /// Narrower horizontal page gutter for quiet-nav pages (`5.375rem` desk, `5.25rem` big, `1.25rem` phone).
+  double get quietGutter => rem(switch (sizeClass) {
+    EvSizeClass.big => 5.25,
+    EvSizeClass.phone => 1.25,
+    EvSizeClass.desk => 5.375,
+  });
+
+  /// Horizontal page gutter for the active [EvGutterScope].
+  double get gutter => quietNav ? quietGutter : homeGutter;
 
   /// Bottom peek height revealing the first shelf row (`8.5rem` desk, `4.5rem` big/phone).
   double get peek => rem(switch (sizeClass) {
@@ -286,8 +334,9 @@ class EvScale {
       other is EvScale &&
           other.size == size &&
           other.remSize == remSize &&
-          other.sizeClass == sizeClass;
+          other.sizeClass == sizeClass &&
+          other.quietNav == quietNav;
 
   @override
-  int get hashCode => Object.hash(size, remSize, sizeClass);
+  int get hashCode => Object.hash(size, remSize, sizeClass, quietNav);
 }

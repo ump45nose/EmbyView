@@ -217,7 +217,7 @@ void main() {
     );
 
     testWidgets(
-      'EvShelfScrollbar hides when fitting, reveals on hover/scroll, and supports track click + thumb drag',
+      'EvShelf header slider hides when fitting and right-aligns next to 查看全部',
       (tester) async {
         const size = Size(1440, 900);
         tester.view.physicalSize = size;
@@ -261,69 +261,36 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('ev_shelf_header_slider')), findsOneWidget);
         expect(find.byKey(const ValueKey('ev_shelf_scrollbar_opacity')), findsNothing);
+        // Slider sits right-aligned next to 「查看全部」 without overlapping title or button.
+        final titleRect = tester.getRect(find.text('热门电影'));
+        final sliderRect = tester.getRect(find.byKey(const ValueKey('ev_shelf_header_slider')));
+        final moreRect = tester.getRect(find.byKey(const ValueKey('ev_shelf_more')));
+        final scale = EvScale.fromSize(size);
+        expect(sliderRect.left, greaterThan(titleRect.right));
+        expect(sliderRect.right, lessThanOrEqualTo(moreRect.left));
+        expect(moreRect.right, closeTo(size.width - scale.gutter, 1.5));
 
-        // 3. Standalone EvShelfScrollbar (used by detail/collection rows) still supports hover, scroll, click & drag.
-        final controller = ScrollController();
-        addTearDown(controller.dispose);
+        // 2b. Without 「查看全部」, slider sits flush against the right gutter (1239..1617 @ 1728w).
+        const desk1728 = Size(1728, 945);
+        tester.view.physicalSize = desk1728;
+        final shelfCtrlNoMore = ScrollController();
+        addTearDown(shelfCtrlNoMore.dispose);
         await tester.pumpWidget(
           _harness(
-            size: size,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: 120,
-                  child: ListView.builder(
-                    controller: controller,
-                    scrollDirection: Axis.horizontal,
-                    itemCount: 12,
-                    itemBuilder: (_, i) => SizedBox(width: 240, child: Text('Item $i')),
-                  ),
-                ),
-                EvShelfScrollbar(controller: controller),
-              ],
+            size: desk1728,
+            child: EvShelf(
+              title: '继续观看',
+              items: many,
+              style: EvCardStyle.landscape,
+              controller: shelfCtrlNoMore,
             ),
           ),
         );
         await tester.pumpAndSettle();
-
-        final opacityFinder = find.byKey(
-          const ValueKey('ev_shelf_scrollbar_opacity'),
-        );
-        expect(opacityFinder, findsOneWidget);
-        expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
-
-        controller.jumpTo(120);
-        await tester.pump();
-        expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 1.0);
-        await tester.pump(const Duration(milliseconds: 950));
-        await tester.pumpAndSettle();
-        expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
-
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        await mouse.addPointer(location: Offset.zero);
-        addTearDown(mouse.removePointer);
-        await mouse.moveTo(tester.getCenter(find.byKey(const ValueKey('ev_shelf_scrollbar_track'))));
-        await tester.pumpAndSettle();
-        expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 1.0);
-
-        final trackRect = tester.getRect(
-          find.byKey(const ValueKey('ev_shelf_scrollbar_track')),
-        );
-        final beforeClick = controller.offset;
-        await tester.tapAt(
-          Offset(trackRect.left + trackRect.width * 0.85, trackRect.center.dy),
-        );
-        await tester.pumpAndSettle();
-        expect(controller.offset, greaterThan(beforeClick));
-
-        final thumbFinder = find.byKey(
-          const ValueKey('ev_shelf_scrollbar_thumb'),
-        );
-        final beforeDrag = controller.offset;
-        await tester.drag(thumbFinder, const Offset(-260, 0));
-        await tester.pumpAndSettle();
-        expect(controller.offset, lessThan(beforeDrag));
+        final sliderNoMoreRect = tester.getRect(find.byKey(const ValueKey('ev_shelf_header_slider')));
+        expect(sliderNoMoreRect.right, closeTo(1617.3, 1.5));
+        expect(sliderNoMoreRect.left, closeTo(1240.7, 3.0));
+        tester.view.physicalSize = size;
       },
     );
 

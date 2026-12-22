@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
@@ -39,20 +40,25 @@ class EvWallGridMetrics {
     return (y <= 0 || rowStride <= 0) ? 0 : (y / rowStride).floor() * crossAxisCount;
   }
 
-  /// Mirrors `.grid` in `mockups/proto/proto.css`:
-  /// - Desktop: `minmax(10.5rem, 1fr)`, `gap: 2.25rem 1.5rem`.
+  /// Mirrors `.grid` in `mockups/proto/proto.css` (R6 tight spacing):
+  /// - Desktop: `minmax(10.5rem, 1fr)`, `row-gap: 0.625rem`, `col-gap: 1.5rem`,
+  ///   label allowance `2.475rem` (first-row top `106.4pt`, stride `351pt` @ 1728w).
   /// - Big screen: `minmax(6.25rem, 1fr)` (via [EvScale.wallMinTileWidth]),
-  ///   `gap: 1.25rem 1rem` (≥ 6 columns at 1920px).
-  /// - Phone: `minmax(6.5rem, 1fr)` (via [EvScale.wallMinTileWidth]).
+  ///   `row-gap: 0.5rem`, `col-gap: 1.0rem`, label allowance `2.55rem` (2 full rows @ 1080h).
+  /// - Phone: `minmax(6.5rem, 1fr)` (unchanged).
   static EvWallGridMetrics compute({
     required double viewportWidth, required EvScale scale, required double gridTopOffset,
   }) {
     final crossGap = scale.isBig
         ? scale.rem(1.0)
         : (scale.isPhone ? scale.rem(0.75) : scale.rem(1.5));
-    final mainGap = (scale.isBig || scale.isPhone) ? scale.rem(1.25) : scale.rem(2.25);
+    final mainGap = scale.isBig
+        ? scale.rem(0.4)
+        : (scale.isPhone ? scale.rem(1.25) : scale.rem(0.45));
     final minW = (scale.isBig || scale.isPhone) ? scale.wallMinTileWidth : scale.rem(10.5);
-    final labelAllowance = (scale.isBig || scale.isPhone) ? scale.rem(3.5) : scale.rem(4.75);
+    final labelAllowance = scale.isBig
+        ? scale.rem(2.65)
+        : (scale.isPhone ? scale.rem(3.5) : scale.rem(2.65));
     final contentW = math.max(minW, viewportWidth - scale.gutter * 2);
     final cols = math.max(1, ((contentW + crossGap) / (minW + crossGap)).floor());
     final itemW = (contentW - (cols - 1) * crossGap) / cols;
@@ -70,6 +76,7 @@ class EvWallPage extends StatefulWidget {
     super.key, required this.initialQuery, this.title, this.unit,
     this.pageSize = defaultPageSize,
     this.scrollController, this.onOpenItem, this.onPlayItem,
+    this.windowDragBuilder,
   });
 
   /// Default page size (divisible by 2, 3, 4, 5, 6, 10, 12 grid columns).
@@ -80,6 +87,7 @@ class EvWallPage extends StatefulWidget {
   final int pageSize;
   final ScrollController? scrollController;
   final ValueChanged<MediaCard>? onOpenItem, onPlayItem;
+  final WidgetBuilder? windowDragBuilder;
 
   @override
   State<EvWallPage> createState() => _EvWallPageState();
@@ -103,6 +111,8 @@ class _EvWallPageState extends State<EvWallPage> {
 
   final ValueNotifier<String> _activeLetter = ValueNotifier<String>('');
   final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
+  final ValueNotifier<double> _headerStuckProgress = ValueNotifier<double>(0.0);
+  double _headerFadeSpan = 56.0;
 
   EvScope? _scope;
   ValueNotifier<int>? _shellMenuSignal;
@@ -357,6 +367,7 @@ class _EvWallPageState extends State<EvWallPage> {
     if (_ownsScrollController) _scrollController.dispose();
     _activeLetter.dispose();
     _scrolling.dispose();
+    _headerStuckProgress.dispose();
     super.dispose();
   }
 
@@ -482,7 +493,12 @@ class _EvWallPageState extends State<EvWallPage> {
   void _handleScroll() {
     final logic = _logic;
     if (!mounted || !_scrollController.hasClients || logic == null) return;
+    if (_scrollController.positions.length != 1) return;
     final offset = _scrollController.offset;
+    final stuck = _headerFadeSpan > 0 ? (offset / _headerFadeSpan).clamp(0.0, 1.0) : 0.0;
+    if ((stuck - _headerStuckProgress.value).abs() > 0.001) {
+      _headerStuckProgress.value = stuck;
+    }
     if (!_initialStaggerConsumed && offset > 20.0) {
       _initialStaggerConsumed = true;
     }
@@ -601,11 +617,8 @@ class _EvWallPageState extends State<EvWallPage> {
           .toDouble();
       return (right: right, top: top);
     }
-    if (scrolledPast) {
-      final stuckRight = scale.rem(scale.isBig ? 10.25 : 11.25);
-      return (right: stuckRight, top: scale.rem(4.75));
-    }
-    return (right: gutter, top: scale.rem(9.75));
+    final stuckRight = scale.rem(scale.isBig ? 10.25 : 11.25);
+    return (right: stuckRight, top: scale.rem(scale.isBig ? 4.5 : 4.75));
   }
 
   void _onCardHover(MediaCard card, bool hovering) {
@@ -698,12 +711,11 @@ class _EvWallPageState extends State<EvWallPage> {
   }
 
   String _cardSubtitle(MediaCard card, WallQuery query) {
-    if (card.kind == MediaKind.collection && card.childCount != null) return '${card.childCount} 部';
-    return [
-      if (card.year != null) '${card.year}',
-      if (query.sort == WallSort.score && card.score != null) '★ ${card.score!.toStringAsFixed(1)}'
-      else if (card.genres.isNotEmpty) card.genres.first,
-    ].join(' · ');
+    if (card.kind == MediaKind.collection) return '';
+    if (query.sort == WallSort.score && card.score != null) {
+      return '★ ${card.score!.toStringAsFixed(1)}';
+    }
+    return card.year != null ? '${card.year}' : '';
   }
 
   void _captureHeaderHeight() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -717,20 +729,21 @@ class _EvWallPageState extends State<EvWallPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context), scale = EvScale.of(context), gutter = scale.gutter;
     final logic = _logic!;
 
-    return ListenableBuilder(
-      listenable: logic,
-      builder: (context, _) {
+    return EvGutterScope.quiet(
+      child: ListenableBuilder(
+        listenable: logic,
+        builder: (context, _) {
+          final theme = EvTheme.of(context), scale = EvScale.of(context), gutter = scale.gutter;
         final state = logic.state;
         final query = state.query;
         final total = state.info?.total ?? 0;
         final letterOffsets = state.info?.letterOffsets ?? const <String, int>{};
         final filterCount = activeWallFilterCount(query), applied = _appliedChips(state);
-        final stickyMinExtent = scale.rem(4.75);
-        final stickyMaxExtent = scale.rem(scale.isBig ? 9.5 : 10.0);
-        final estApplied = scale.rem(applied.isEmpty ? 1.5 : 4.75);
+        final stickyExtent = scale.rem(scale.isBig ? 4.0 : 4.25);
+        _headerFadeSpan = scale.rem(3.5);
+        final estApplied = scale.rem(applied.isEmpty ? (scale.isBig ? 1.25 : 2.0) : 4.75);
         final bannerError = state.pageErrors.values.firstOrNull?.reason ?? state.facetsError?.reason;
         final showBack = !scale.isBig &&
             ((_scope?.shell.canPop ?? false) || (Navigator.maybeOf(context)?.canPop() ?? false));
@@ -760,10 +773,10 @@ class _EvWallPageState extends State<EvWallPage> {
               final metrics = EvWallGridMetrics.compute(
                 viewportWidth: vw,
                 scale: scale,
-                gridTopOffset: stickyMaxExtent + (_measuredHeaderHeight ?? estApplied),
+                gridTopOffset: stickyExtent + (_measuredHeaderHeight ?? estApplied),
               );
               _lastMetrics = metrics;
-              _lastLeadOffset = stickyMinExtent + scale.rem(0.75);
+              _lastLeadOffset = stickyExtent + scale.rem(0.75);
               final scrolledPast = _scrollController.hasClients && _scrollController.offset > scale.rem(4.0);
               final sortAnchor = _openPopover == _WallPopover.sort
                   ? _popoverAnchor(
@@ -792,13 +805,14 @@ class _EvWallPageState extends State<EvWallPage> {
                         SliverPersistentHeader(
                           pinned: true,
                           delegate: _EvWallStickyHeaderDelegate(
-                            minExtent: stickyMinExtent,
-                            maxExtent: stickyMaxExtent,
+                            extent: stickyExtent,
+                            stuckProgress: _headerStuckProgress,
                             theme: theme,
                             scale: scale,
                             title: _resolvedTitle(query),
                             showBack: showBack,
                             tools: _buildHeaderTools(theme, scale, state, filterCount),
+                            windowDragBuilder: widget.windowDragBuilder,
                           ),
                         ),
                         SliverToBoxAdapter(
@@ -829,7 +843,7 @@ class _EvWallPageState extends State<EvWallPage> {
                                         ],
                                       ),
                                     )
-                                  : SizedBox(height: scale.rem(0.75)),
+                                  : SizedBox(height: scale.rem(scale.isBig ? 0.5 : 1.25)),
                             ),
                           ),
                         ),
@@ -902,6 +916,7 @@ class _EvWallPageState extends State<EvWallPage> {
           ),
         );
       },
+      ),
     );
   }
 
@@ -973,6 +988,7 @@ class _EvWallPageState extends State<EvWallPage> {
     posterHeight: metrics.posterHeight,
     animateArtworkFade: false,
     alwaysShowLabel: true,
+    compactLabel: true,
     subtitle: _cardSubtitle(card, query),
     onHoverChanged: (h) => _onCardHover(card, h),
     onFocusChanged: (f) => _onCardHover(card, f),
@@ -1125,85 +1141,83 @@ class _EvWallPageState extends State<EvWallPage> {
 /// scroll, shrinking the title and shifting tools clear of the top-right buttons.
 class _EvWallStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
   const _EvWallStickyHeaderDelegate({
-    required this.minExtent,
-    required this.maxExtent,
+    required this.extent,
+    required this.stuckProgress,
     required this.theme,
     required this.scale,
     required this.title,
     required this.showBack,
     required this.tools,
+    this.windowDragBuilder,
   });
 
-  @override
-  final double minExtent;
+  final double extent;
+  final ValueListenable<double> stuckProgress;
 
   @override
-  final double maxExtent;
+  double get minExtent => extent;
+
+  @override
+  double get maxExtent => extent;
 
   final EvTheme theme;
   final EvScale scale;
   final String title;
   final bool showBack;
   final Widget tools;
+  final WidgetBuilder? windowDragBuilder;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    final span = math.max(1.0, maxExtent - minExtent);
-    final t = (shrinkOffset / span).clamp(0.0, 1.0);
-    final stuckCurve = EvCurves.out.transform(t);
-
     final gutter = scale.gutter;
-    final stuckLeft = showBack && !scale.isBig ? scale.rem(9.25) : gutter;
-    final stuckRight = scale.rem(scale.isBig ? 10.25 : 11.25);
-    final leftPad = ui.lerpDouble(gutter, stuckLeft, stuckCurve)!;
-    final rightPad = ui.lerpDouble(gutter, stuckRight, stuckCurve)!;
-
+    final leftPad = showBack && !scale.isBig ? scale.rem(9.5) : gutter;
+    final rightPad = scale.rem(scale.isBig ? 10.25 : 11.25);
     final expandedFont = scale.isBig ? scale.font(2.25) : scale.font(3.0);
     final stuckFont = scale.isBig ? scale.font(1.25) : scale.font(1.375);
-    final fontSize = ui.lerpDouble(expandedFont, stuckFont, stuckCurve)!;
 
-    final titleStyle = t > 0.65
-        ? theme.bodyStyle(fontSize, fontWeight: FontWeight.w600, color: theme.ink, height: 1.1)
-        : theme.displayStyle(fontSize, color: theme.ink, height: 1.05);
+    return ValueListenableBuilder<double>(
+      valueListenable: stuckProgress,
+      builder: (context, t, _) {
+        final stuckCurve = EvCurves.out.transform(t);
+        final fontSize = ui.lerpDouble(expandedFont, stuckFont, stuckCurve)!;
+        final titleStyle = t > 0.65
+            ? theme.bodyStyle(fontSize, fontWeight: FontWeight.w600, color: theme.ink, height: 1.1)
+            : theme.displayStyle(fontSize, color: theme.ink, height: 1.05);
+        final veilAlpha = t * (theme.isPaper ? 0.96 : 0.95);
 
-    final veilAlpha = t * (theme.isPaper ? 0.94 : 0.92);
-    final bottomPad = ui.lerpDouble(scale.rem(0.75), scale.rem(0.625), stuckCurve)!;
-
-    return Stack(
-      key: const Key('ev_wall_sticky_header'),
-      clipBehavior: Clip.none,
-      fit: StackFit.expand,
-      children: [
-        if (veilAlpha > 0.01)
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            bottom: -scale.rem(1.25),
-            child: IgnorePointer(
-              child: DecoratedBox(
-                key: const Key('ev_wall_sticky_veil'),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.72, 1.0],
-                    colors: [
-                      theme.bg.withValues(alpha: veilAlpha),
-                      theme.bg.withValues(alpha: veilAlpha * 0.92),
-                      theme.bg.withValues(alpha: 0.0),
-                    ],
+        return Stack(
+          key: const Key('ev_wall_sticky_header'),
+          clipBehavior: Clip.none,
+          fit: StackFit.expand,
+          children: [
+            if (veilAlpha > 0.01)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                bottom: -scale.rem(1.75),
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    key: const Key('ev_wall_sticky_veil'),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0.0, 0.72, 1.0],
+                        colors: [
+                          theme.bg.withValues(alpha: veilAlpha),
+                          theme.bg.withValues(alpha: veilAlpha * 0.94),
+                          theme.bg.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        Align(
-          alignment: Alignment.bottomCenter,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(leftPad, 0, rightPad, bottomPad),
-            child: SizedBox(
-              height: scale.rem(3.5),
+            if (windowDragBuilder != null)
+              Positioned.fill(child: windowDragBuilder!(context)),
+            Padding(
+              padding: EdgeInsets.only(left: leftPad, right: rightPad),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -1221,21 +1235,22 @@ class _EvWallStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
                 ],
               ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 
   @override
   bool shouldRebuild(_EvWallStickyHeaderDelegate oldDelegate) =>
-      oldDelegate.minExtent != minExtent ||
-      oldDelegate.maxExtent != maxExtent ||
+      oldDelegate.extent != extent ||
+      oldDelegate.stuckProgress != stuckProgress ||
       oldDelegate.theme != theme ||
       oldDelegate.scale != scale ||
       oldDelegate.title != title ||
       oldDelegate.showBack != showBack ||
-      oldDelegate.tools != tools;
+      oldDelegate.tools != tools ||
+      oldDelegate.windowDragBuilder != windowDragBuilder;
 }
 
 /// Static, zero-ticker placeholder tile for unpaged grid cells during fast scrolling.
@@ -1258,15 +1273,15 @@ class _WallCardPlaceholder extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(height: scale.rem(0.875)),
+        SizedBox(height: scale.rem(scale.isBig ? 0.375 : 0.5)),
         SizedBox(
-          width: width * 0.72, height: scale.rem(0.875),
-          child: DecoratedBox(decoration: BoxDecoration(color: theme.fill2, borderRadius: BorderRadius.circular(scale.rem(0.4375)))),
+          width: width * 0.72, height: scale.rem(0.75),
+          child: DecoratedBox(decoration: BoxDecoration(color: theme.fill2, borderRadius: BorderRadius.circular(scale.rem(0.375)))),
         ),
-        SizedBox(height: scale.rem(0.375)),
+        SizedBox(height: scale.rem(0.25)),
         SizedBox(
-          width: width * 0.44, height: scale.rem(0.75),
-          child: DecoratedBox(decoration: BoxDecoration(color: theme.fill, borderRadius: BorderRadius.circular(scale.rem(0.375)))),
+          width: width * 0.44, height: scale.rem(0.625),
+          child: DecoratedBox(decoration: BoxDecoration(color: theme.fill, borderRadius: BorderRadius.circular(scale.rem(0.3125)))),
         ),
       ],
     );

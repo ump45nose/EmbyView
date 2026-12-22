@@ -210,7 +210,6 @@ class EvDetailPeopleShelf extends StatelessWidget {
     return EvShelf(
       key: const Key('ev_detail_people_shelf'),
       title: '演职员',
-      badge: '${ordered.length} 位',
       itemCount: ordered.length,
       cardBaseRem: EvShelfLayout.personBaseRem,
       itemBuilder: (_, i) => _EvPersonTile(

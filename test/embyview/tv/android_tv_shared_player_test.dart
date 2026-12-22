@@ -417,6 +417,20 @@ void main() {
           ),
           const EdgeInsets.only(bottom: 320),
         );
+
+        // 7. Desktop: the bar still covers the bottom while a side panel is open.
+        expect(
+          resolveDesktopSubtitleSafeInsets(
+            const EvPlayerChromeLayout(
+              controlsVisible: true,
+              controlsHeight: 180,
+              sidePanelOpen: true,
+              sidePanelWidth: 400,
+            ),
+          ),
+          const EdgeInsets.only(bottom: 180),
+        );
+        expect(resolveDesktopSubtitleSafeInsets(const EvPlayerChromeLayout()), EdgeInsets.zero);
       },
     );
   });

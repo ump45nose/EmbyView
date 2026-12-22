@@ -971,7 +971,7 @@ class EvZonesSettingsPane extends StatelessWidget {
     final t = EvTheme.of(context), s = EvScale.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       evPaneTitle(t, s, '分区'),
-      EvSettingsGroup(title: '顶栏和首页「片库」里的入口，按这里的顺序排列', children: [
+      EvSettingsGroup(title: '左栏里的分区，按这里的顺序排列', children: [
         if (zones.isEmpty) const EvSettingsRow(title: '暂无分区', subtitle: '点击下方「添加分区」新建，或恢复默认片库分区'),
         for (var i = 0; i < zones.length; i++) () {
           final z = zones[i], c = t.zoneColor(z.colorSlot), tile = tilesById[z.id], desc = evZoneRuleDescription(z, facets: facets);

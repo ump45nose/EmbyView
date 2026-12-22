@@ -26,11 +26,23 @@ class EvSearchTopMatch extends StatelessWidget {
   final String? playError;
   final VoidCallback onOpenDetail;
 
-  ArtworkPlan? _backdropPlan() => card.art.stage.layers.isNotEmpty
-      ? card.art.stage
-      : card.art.backdrops.isEmpty
-      ? null
-      : ArtworkPlan(layers: [ArtworkLayer(source: card.art.backdrops.first, fit: ArtworkFit.cover)], fallbackColor: card.art.poster.fallbackColor);
+  /// Picture-only backdrop: stage layers may carry a title or logo overlay
+  /// (used when a still has no artwork title), which would ghost behind the
+  /// card's own title and buttons.
+  ArtworkPlan? _backdropPlan() {
+    final stage = card.art.stage;
+    if (stage.layers.isNotEmpty) {
+      return ArtworkPlan(
+        layers: [for (final l in stage.layers) ArtworkLayer(source: l.source, fit: l.fit, blurred: l.blurred)],
+        fallbackColor: stage.fallbackColor,
+      );
+    }
+    if (card.art.backdrops.isEmpty) return null;
+    return ArtworkPlan(
+      layers: [ArtworkLayer(source: card.art.backdrops.first, fit: ArtworkFit.cover)],
+      fallbackColor: card.art.poster.fallbackColor,
+    );
+  }
 
   List<TextSpan> _titleSpans(EvTheme t, EvScale s) {
     final base = t.displayStyle(s.font(2.25), color: t.ink, height: 1.15);
@@ -136,12 +148,21 @@ class EvSearchTopMatch extends StatelessWidget {
                   child: Text(overview, key: const Key('ev_search_top_match_overview'), maxLines: 2, overflow: TextOverflow.ellipsis,
                     style: t.bodyStyle(s.font(1.0), color: t.ink2, height: 1.6)))),
               SizedBox(height: s.rem(1.25)),
-              Wrap(spacing: s.rem(0.75), runSpacing: s.rem(0.5), children: [
-                Builder(builder: (c) => EvButton.primary(key: const Key('ev_search_top_play'), small: true, icon: EvIcons.play, label: playing ? '正在加载…' : '播放',
-                  onPressed: playing ? null : () {
-                    final box = c.findRenderObject() as RenderBox?;
-                    onPlay(box != null && box.hasSize ? (box.localToGlobal(Offset.zero) & box.size) : null);
-                  })),
+              Wrap(spacing: s.rem(0.75), runSpacing: s.rem(0.5), crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Builder(builder: (c) => AnimatedOpacity(
+                  opacity: playing ? 0.55 : 1.0,
+                  duration: EvDurations.fast,
+                  child: EvPlayButton(
+                    key: const Key('ev_search_top_play'),
+                    onImage: false,
+                    progress: card.progress ?? 0.0,
+                    semanticLabel: playing ? '正在加载' : '播放',
+                    onPressed: playing ? null : () {
+                      final box = c.findRenderObject() as RenderBox?;
+                      onPlay(box != null && box.hasSize ? (box.localToGlobal(Offset.zero) & box.size) : null);
+                    },
+                  ),
+                )),
                 EvButton.ghost(
                   key: const Key('ev_search_top_detail'),
                   focusNode: detailFocusNode,

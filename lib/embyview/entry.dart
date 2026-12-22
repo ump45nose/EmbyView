@@ -354,6 +354,17 @@ void _closeActivePlayer(BuildContext context) {
   }
 }
 
+/// Returns true when [services] holds an active signed-in session that can
+/// safely return to [embyViewHomePath] without re-authenticating.
+bool _hasActiveLoginSession(EmbyViewServices? services) {
+  if (services == null) return false;
+  if (services.signedIn) return true;
+  final snap = services.accounts.snapshot;
+  return snap.phase == AccountPhase.signedIn &&
+      snap.current != null &&
+      (snap.sessionId?.isNotEmpty ?? false);
+}
+
 /// Hosts standalone [PhoneLoginView] and wires Android phone system back via [EvMenuChannel].
 class EmbyViewPhoneLoginHost extends StatefulWidget {
   const EmbyViewPhoneLoginHost({
@@ -386,9 +397,21 @@ class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
     _menuToken = EvMenuChannel.instance.registerHandler(_handleMenuAction);
   }
 
+  bool _handleLoginBack() {
+    if (_loginKey.currentState?.handleBack() ?? false) return true;
+    if (_hasActiveLoginSession(widget.services)) {
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        router.go(embyViewHomePath);
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool _handleMenuAction(String action, EvMenuActionSource _) {
     if (action != EvMenuAction.back) return false;
-    return _loginKey.currentState?.handleBack() ?? false;
+    return _handleLoginBack();
   }
 
   @override
@@ -407,7 +430,7 @@ class _EmbyViewPhoneLoginHostState extends State<EmbyViewPhoneLoginHost> {
     child: PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _loginKey.currentState?.handleBack();
+        if (!didPop) _handleLoginBack();
       },
       child: PhoneLoginView(
         key: _loginKey,
@@ -524,13 +547,13 @@ Widget buildStageFivePlayerPage(
     art: art,
     clipCapturer: native is MacClipNativePlayback ? native : null,
     transparentVideoSurface: androidTv,
-    onChromeLayoutChanged: androidTv
-        ? (layout) => unawaited(
-            session.setSubtitleSafeInsets(
-              resolveAndroidTvSubtitleSafeInsets(layout),
-            ),
-          )
-        : null,
+    onChromeLayoutChanged: (layout) => unawaited(
+      session.setSubtitleSafeInsets(
+        androidTv
+            ? resolveAndroidTvSubtitleSafeInsets(layout)
+            : resolveDesktopSubtitleSafeInsets(layout),
+      ),
+    ),
   );
   if (!androidTv) return page;
   return _AndroidTvPlayerBackGuardScope(
@@ -1102,6 +1125,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       ];
       _closeOverlays(rebuild: false);
       final wasS4 = _s4Stack.isNotEmpty;
+      final firstSaved = _s4Stack.firstOrNull?.saved;
+      final sameDest = _shellMounted && _shell.current == mapped.last;
       if (wasS4) {
         _clearStageFourStack();
         _shellMounted = true;
@@ -1112,7 +1137,14 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       } finally {
         _syncingNav = false;
       }
-      if (cur is NavHome) _resetHeroStage();
+      if (wasS4 && sameDest && firstSaved != null) {
+        // replaceStack skips an unchanged stack, so the page underneath would
+        // keep the closed page's scrolled top bar.
+        _restoreSnap(firstSaved, restoreShellChrome: true);
+      } else {
+        if (wasS4) _shell.setScrollOffset(0.0);
+        if (cur is NavHome) _resetHeroStage();
+      }
       _safeSetState();
       _restoreActiveContentFocus();
       return;
@@ -1959,7 +1991,11 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
                                 onConfigureWindow: () => _macWin(() => windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: true)),
                                 windowDragBuilder: _buildMacWindowDragArea,
                                 homeBuilder: (_) => const EvHomePage(), zoneBuilder: (_, z) => EvZonePage(zoneId: z),
-                                wallBuilder: (_, q, t) => EvWallPage(initialQuery: q, title: t),
+                                wallBuilder: (_, q, t) => EvWallPage(
+                                  initialQuery: q,
+                                  title: t,
+                                  windowDragBuilder: _buildMacWindowDragArea,
+                                ),
                               ),
                             ),
                           ),
@@ -2124,6 +2160,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
         onOpenItem: _openDetail),
       _S4Wall(:final id, :final query, :final title) => EvWallPage(
         key: ValueKey('s4_wall_$id'), initialQuery: query, title: title,
+        windowDragBuilder: _buildMacWindowDragArea,
         onOpenItem: _shell.openCard),
       _S4Search(:final id, :final zoneId, :final initialQuery) => EvSearchPage(
         key: ValueKey('s4_search_$id'),
@@ -2215,7 +2252,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
                       downloading: _downloadsPort?.hasActiveTransfer ?? (_nav?.state.downloading ?? false),
                       downloadProgress: _downloadsPort?.activeProgress ?? 0.0,
                       currentProfile: _account.current, avatarMenuOpen: _avatarMenuOpen,
-                      windowDragBuilder: _buildMacWindowDragArea,
+                      enableWindowDrag: entry is! _S4Wall,
+                      windowDragBuilder: entry is! _S4Wall ? _buildMacWindowDragArea : null,
                       onBack: _handleUnifiedBack,
                       onSearchTap: _openSearch,
                       onDownloadsTap: _shell.onOpenDownloads,
@@ -3524,7 +3562,7 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
         );
         return true;
       case EvMenuAction.back:
-        return _loginKey.currentState?.handleBack() ?? false;
+        return _handleLoginBack();
       default:
         return false;
     }
@@ -3565,11 +3603,20 @@ class _EmbyViewLoginHostState extends State<EmbyViewLoginHost> {
     GoRouter.maybeOf(context)?.go(embyViewHomePath);
   }
 
-  void _handleLoginBack() {
-    if (_loginKey.currentState?.handleBack() ?? false) return;
+  bool _handleLoginBack() {
+    if (_loginKey.currentState?.handleBack() ?? false) return true;
+    if (_hasActiveLoginSession(installedEmbyViewEntry?.services)) {
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        router.go(embyViewHomePath);
+        return true;
+      }
+    }
     if (isEmbyViewAndroidTv) {
       unawaited(SystemNavigator.pop());
+      return true;
     }
+    return false;
   }
 
   @override

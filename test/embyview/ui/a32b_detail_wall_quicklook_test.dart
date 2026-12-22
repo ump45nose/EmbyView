@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart' hide Page, ThemeMode;
 import 'package:flutter/services.dart';
@@ -446,4 +447,375 @@ void main() {
     );
     expect(focusWidget.focusNode?.hasFocus, isTrue);
   });
+
+  testWidgets('R5 detail action order (play -> restart -> version -> subtitle -> fav -> played -> download) matches ArrowRight/Left focus traversal across optional combinations', (tester) async {
+    _setSize(tester, const Size(1728, 945));
+    final prefs = _MemPrefs();
+    addTearDown(prefs.close);
+
+    final movie = _card(
+      'm_ord',
+      '沙丘',
+      duration: const Duration(minutes: 155),
+      quality: const MediaQuality(resolution: '4K', videoRange: 'Dolby Vision', audioLabel: 'Dolby Atmos'),
+    );
+    final resume = ResumeCard(
+      card: movie,
+      position: const Duration(minutes: 40),
+      duration: const Duration(minutes: 155),
+      target: const PlayTarget(itemId: 'm_ord', startAt: Duration(minutes: 40)),
+    );
+    const v4k = MediaVersion(
+      id: 'v1',
+      name: '4K DV',
+      resolution: '4K',
+      width: 3840,
+      height: 2160,
+      videoRange: 'Dolby Vision',
+      videoCodec: 'HEVC',
+      audioLabel: 'Dolby Atmos',
+    );
+    final playFocus = FocusNode();
+    addTearDown(playFocus.dispose);
+
+    Future<void> verifyOrder({
+      required bool withResume,
+      required bool withVersion,
+      required bool withSubtitle,
+    }) async {
+      await tester.pumpWidget(MaterialApp(
+        home: EvThemeScope(
+          preferences: prefs,
+          child: EvFocusRoot(
+            child: EvDetailHero(
+              detail: MediaDetail(
+                card: movie,
+                resume: withResume ? resume : null,
+                versions: withVersion ? const [v4k, v4k] : const [v4k],
+              ),
+              quality: movie.quality,
+              people: const [],
+              backdropCount: 1,
+              backdropIndex: 0,
+              onSelectBackdrop: (_) {},
+              canTrailer: false,
+              isTrailerClip: false,
+              trailerLive: false,
+              countdownSeconds: 0,
+              countdownTotalSeconds: 0,
+              onToggleTrailer: () {},
+              onPlay: (_, _, _) {},
+              playFocusNode: playFocus,
+              versionCount: withVersion ? 2 : 1,
+              activeVersion: withVersion ? v4k : null,
+              onOpenVersionPicker: withVersion ? (_) {} : null,
+              showSubtitlePicker: withSubtitle,
+              subtitleChipLabel: '简中',
+              onOpenSubtitlePicker: withSubtitle ? (_) {} : null,
+              onToggleFavorite: () {},
+              onTogglePlayed: () {},
+              showDownload: true,
+              onStartDownload: () {},
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final expectedKeys = <String>[
+        'ev_detail_play_btn',
+        if (withResume) 'ev_detail_restart_btn',
+        if (withVersion) 'ev_detail_version_btn',
+        if (withSubtitle) 'ev_detail_sub_btn',
+        'ev_detail_favorite_btn',
+        'ev_detail_played_btn',
+        'ev_detail_download_btn',
+      ];
+      // Visual left-to-right order matches expectedKeys.
+      final centers = [for (final k in expectedKeys) tester.getCenter(find.byKey(Key(k))).dx];
+      for (var i = 1; i < centers.length; i++) {
+        expect(centers[i], greaterThan(centers[i - 1]), reason: 'expected ${expectedKeys[i]} right of ${expectedKeys[i - 1]}');
+      }
+
+      // Keyboard ArrowRight / ArrowLeft focus traversal matches the same sequence.
+      playFocus.requestFocus();
+      await tester.pump();
+      bool isFocusedKey(String key) {
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary == null || primary.context == null) return false;
+        return find.descendant(
+          of: find.byKey(Key(key)),
+          matching: find.byWidgetPredicate((w) => w is Focus && w.focusNode == primary),
+        ).evaluate().isNotEmpty ||
+            tester.element(find.byKey(Key(key))) == primary.context ||
+            find.ancestor(of: find.byElementPredicate((e) => e == primary.context), matching: find.byKey(Key(key))).evaluate().isNotEmpty;
+      }
+
+      expect(isFocusedKey(expectedKeys.first), isTrue);
+      for (var i = 1; i < expectedKeys.length; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(isFocusedKey(expectedKeys[i]), isTrue, reason: 'ArrowRight step $i should focus ${expectedKeys[i]}');
+      }
+      for (var i = expectedKeys.length - 2; i >= 0; i--) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump();
+        expect(isFocusedKey(expectedKeys[i]), isTrue, reason: 'ArrowLeft step $i should focus ${expectedKeys[i]}');
+      }
+    }
+
+    await verifyOrder(withResume: true, withVersion: true, withSubtitle: true);
+    await verifyOrder(withResume: false, withVersion: true, withSubtitle: true);
+    await verifyOrder(withResume: true, withVersion: false, withSubtitle: true);
+    await verifyOrder(withResume: true, withVersion: true, withSubtitle: false);
+    await verifyOrder(withResume: false, withVersion: false, withSubtitle: false);
+  });
+
+  testWidgets('R5 version button shows 4K + Dolby Vision spec badges with clear semantics and deduplicates detail info row', (tester) async {
+    _setSize(tester, const Size(1728, 945));
+    final prefs = _MemPrefs();
+    addTearDown(prefs.close);
+
+    final movie = _card(
+      'm_ver',
+      '沙丘',
+      duration: const Duration(minutes: 155),
+      quality: const MediaQuality(resolution: '4K', videoRange: 'Dolby Vision', audioLabel: 'Dolby Atmos'),
+    );
+    const v4kDv = MediaVersion(
+      id: 'v1',
+      name: '4K DV',
+      resolution: '4K',
+      width: 3840,
+      height: 2160,
+      videoRange: 'Dolby Vision',
+      videoCodec: 'HEVC',
+      audioLabel: 'Dolby Atmos',
+    );
+    var versionOpened = 0;
+
+    Widget buildHero({required int versionCount}) => MaterialApp(
+      home: EvThemeScope(
+        preferences: prefs,
+        child: EvDetailHero(
+          detail: MediaDetail(
+            card: movie,
+            versions: versionCount > 1 ? const [v4kDv, v4kDv] : const [v4kDv],
+          ),
+          quality: movie.quality,
+          people: const [],
+          backdropCount: 1,
+          backdropIndex: 0,
+          onSelectBackdrop: (_) {},
+          canTrailer: false,
+          isTrailerClip: false,
+          trailerLive: false,
+          countdownSeconds: 0,
+          countdownTotalSeconds: 0,
+          onToggleTrailer: () {},
+          onPlay: (_, _, _) {},
+          versionCount: versionCount,
+          activeVersion: versionCount > 1 ? v4kDv : null,
+          onOpenVersionPicker: (_) => versionOpened++,
+        ),
+      ),
+    );
+
+    // 1. Multi-version: version button renders 4K + DV badges (no list icon, no text '4K · 杜比视界'),
+    //    semantics clearly states '版本：4K 杜比视界', and meta line only retains Atmos audio badge.
+    await tester.pumpWidget(buildHero(versionCount: 2));
+    await tester.pumpAndSettle();
+
+    final verBtn = find.byKey(const Key('ev_detail_version_btn'));
+    final metaLine = find.byKey(const Key('ev_detail_meta'));
+    expect(verBtn, findsOneWidget);
+    expect(find.descendant(of: verBtn, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsOneWidget);
+    expect(find.descendant(of: verBtn, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
+    expect(find.descendant(of: verBtn, matching: find.textContaining('·')), findsNothing);
+    expect(
+      find.descendant(
+        of: verBtn,
+        matching: find.byWidgetPredicate((w) => w is EvIcon && w.icon == EvIcons.list),
+      ),
+      findsNothing,
+    );
+    final verSem = tester.getSemantics(verBtn);
+    expect(verSem.label, contains('版本：4K 杜比视界'));
+
+    // Meta line deduplicates resolution/HDR and keeps only Atmos audio badge.
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsNothing);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsNothing);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyAtmos'))), findsOneWidget);
+
+    await tester.tap(verBtn);
+    await tester.pump();
+    expect(versionOpened, 1);
+
+    // 2. Single-version (no version button): meta line keeps full 4K + DV + Atmos badges.
+    await tester.pumpWidget(buildHero(versionCount: 1));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_detail_version_btn')), findsNothing);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsOneWidget);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyAtmos'))), findsOneWidget);
+  });
+
+  testWidgets('R5 subtitle chip matches sibling button glass surface in cinema and 0.625rem radius in paper', (tester) async {
+    _setSize(tester, const Size(1728, 945));
+    final movie = _card('m_sub', '沙丘');
+    const v4k = MediaVersion(id: 'v1', name: '4K', resolution: '4K', width: 3840, height: 2160);
+
+    Future<void> pumpTheme(ThemeMode mode) async {
+      final prefs = _MemPrefs(LocalPreferences(theme: mode));
+      addTearDown(prefs.close);
+      await tester.pumpWidget(MaterialApp(
+        home: EvThemeScope(
+          preferences: prefs,
+          child: EvDetailHero(
+            detail: MediaDetail(card: movie, versions: const [v4k, v4k]),
+            people: const [],
+            backdropCount: 1,
+            backdropIndex: 0,
+            onSelectBackdrop: (_) {},
+            canTrailer: false,
+            isTrailerClip: false,
+            trailerLive: false,
+            countdownSeconds: 0,
+            countdownTotalSeconds: 0,
+            onToggleTrailer: () {},
+            onPlay: (_, _, _) {},
+            versionCount: 2,
+            activeVersion: v4k,
+            onOpenVersionPicker: (_) {},
+            showSubtitlePicker: true,
+            subtitleChipLabel: '简中',
+            onOpenSubtitlePicker: (_) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    // Cinema: EvGlass with t.glass color and 999 pill radius matching EvVersionButton.
+    await pumpTheme(ThemeMode.cinema);
+    final subGlass = tester.widget<EvGlass>(
+      find.descendant(of: find.byKey(const Key('ev_detail_sub_btn')), matching: find.byType(EvGlass)),
+    );
+    final verGlass = tester.widget<EvGlass>(
+      find.descendant(of: find.byKey(const Key('ev_detail_version_btn')), matching: find.byType(EvGlass)),
+    );
+    expect(subGlass.color, verGlass.color);
+    expect(subGlass.borderRadius, verGlass.borderRadius);
+
+    // Paper: AnimatedContainer with 0.625rem corner radius matching EvVersionButton.
+    await pumpTheme(ThemeMode.paper);
+    final subBox = tester.widget<AnimatedContainer>(
+      find.descendant(of: find.byKey(const Key('ev_detail_sub_btn')), matching: find.byType(AnimatedContainer)),
+    ).decoration! as BoxDecoration;
+    final verBox = tester.widget<AnimatedContainer>(
+      find.descendant(of: find.byKey(const Key('ev_detail_version_btn')), matching: find.byType(AnimatedContainer)),
+    ).decoration! as BoxDecoration;
+    final scale = EvScale.fromSize(const Size(1728, 945), quietNav: true);
+    expect(subBox.borderRadius, BorderRadius.circular(scale.rem(0.625)));
+    expect(subBox.borderRadius, verBox.borderRadius);
+    expect(subBox.color, verBox.color);
+  });
+
+  testWidgets('R5 paper theme: bold shelf header weight, serif wordmark over image logo on detail, and terracotta dot on topbar search icon', (tester) async {
+    _setSize(tester, const Size(1728, 945));
+    final paperPrefs = _MemPrefs(const LocalPreferences(theme: ThemeMode.paper));
+    final cinemaPrefs = _MemPrefs(const LocalPreferences(theme: ThemeMode.cinema));
+    addTearDown(() async {
+      await paperPrefs.close();
+      await cinemaPrefs.close();
+    });
+
+    final movieWithLogo = MediaCard(
+      id: 'm_logo',
+      kind: MediaKind.movie,
+      libraryId: 'movie',
+      title: '盗梦空间',
+      year: 2010,
+      art: CardArtwork(
+        logo: _LogoArtworkRef('logo_m_logo'),
+      ),
+    );
+
+    Widget buildScene(EmbyViewPreferences prefs) => MaterialApp(
+      home: EvThemeScope(
+        preferences: prefs,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const EvTopBar(onSearchTap: _noop),
+            const EvShelfHeader(title: '继续观看', showAllLabel: ''),
+            Expanded(
+              child: EvDetailHero(
+                detail: MediaDetail(card: movieWithLogo),
+                people: const [],
+                backdropCount: 1,
+                backdropIndex: 0,
+                onSelectBackdrop: (_) {},
+                canTrailer: false,
+                isTrailerClip: false,
+                trailerLive: false,
+                countdownSeconds: 0,
+                countdownTotalSeconds: 0,
+                onToggleTrailer: () {},
+                onPlay: (_, _, _) {},
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    // Paper theme: shelf title uses shelfStyle (w600), detail uses serif wordmark (no image logo),
+    // topbar search icon has active terracotta dot.
+    await tester.pumpWidget(buildScene(paperPrefs));
+    await tester.pumpAndSettle();
+    final paperShelfText = tester.widget<Text>(find.text('继续观看'));
+    expect(paperShelfText.style?.fontWeight, FontWeight.w600);
+    expect(paperShelfText.style?.fontFamily, EvTheme.paper.shelfFamily);
+    expect(find.byKey(const Key('ev_detail_wordmark')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('ev_detail_logo_test_logo_m_logo')), findsNothing);
+    final paperSearchIcon = tester.widget<EvIcon>(
+      find.descendant(of: find.byKey(const Key('ev_topbar_search')), matching: find.byType(EvIcon)),
+    );
+    expect(paperSearchIcon.active, isTrue);
+
+    // Cinema theme: detail still displays image logo, topbar search icon stays clean when inactive.
+    await tester.pumpWidget(buildScene(cinemaPrefs));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('ev_detail_logo_test_logo_m_logo')), findsOneWidget);
+    expect(find.byKey(const Key('ev_detail_wordmark')), findsNothing);
+    final cinemaSearchIcon = tester.widget<EvIcon>(
+      find.descendant(of: find.byKey(const Key('ev_topbar_search')), matching: find.byType(EvIcon)),
+    );
+    expect(cinemaSearchIcon.active, isFalse);
+  });
+}
+
+void _noop() {}
+
+final _kTestPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+);
+
+class _LogoArtworkRef implements ArtworkRef {
+  _LogoArtworkRef(this.id)
+    : cacheKey = 'test_$id',
+      image = MemoryImage(_kTestPng);
+  @override
+  final String id, cacheKey;
+  @override
+  final ImageProvider<Object> image;
+  @override
+  double? get aspectRatio => 3.0;
+  @override
+  int? get width => 300;
+  @override
+  int? get height => 100;
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
 }

@@ -176,7 +176,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
           final s = EvScale.of(context);
           final rect = box != null && box.hasSize
               ? (box.localToGlobal(Offset.zero) & box.size)
-              : Rect.fromLTWH(s.gutter + s.rem(8), s.vh(68), s.rem(14), s.rem(3.0));
+              : Rect.fromLTWH(s.quietGutter + s.rem(8), s.vh(68), s.rem(14), s.rem(3.0));
           setState(() {
             _versionAnchorRect = rect;
             _versionPopoverOpen = true;
@@ -794,7 +794,8 @@ class _EvDetailPageState extends State<EvDetailPage> {
     final listenable = downloads != null
         ? Listenable.merge([logic, downloads])
         : logic;
-    return ListenableBuilder(
+    return EvGutterScope.quiet(
+      child: ListenableBuilder(
       listenable: listenable,
       builder: (context, _) {
         final state = logic.state;
@@ -921,6 +922,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
           ],
         );
       },
+      ),
     );
   }
 
@@ -970,7 +972,18 @@ class _EvDetailPageState extends State<EvDetailPage> {
 
     final subsOn = _scope?.services.subtitles != null;
     final activeVer = logic.activeVersion;
-    final effectiveQuality = activeVer?.toQuality() ?? state.quality ?? d.card.quality;
+    // A series has no media of its own; show the specs of the episode Play starts.
+    final sample = d.card.kind == MediaKind.series ? state.sampleEpisodeDetail : null;
+    final effectiveQuality = [
+      activeVer?.toQuality(),
+      state.quality,
+      d.card.quality,
+      // Files name every audio layout; the card leaves plain stereo out.
+      (sample?.versions.where((v) => v.id == sample.rememberedVersionId).firstOrNull ??
+              sample?.versions.firstOrNull)
+          ?.toQuality(),
+      sample?.card.quality,
+    ].nonNulls.where(_hasSpecs).firstOrNull;
     final nextUpEp = logic.nextUpEpisode;
     final curSeasonError = state.currentSeason != null ? state.seasonErrors[state.currentSeason!.id] : null;
     final primaryTarget = logic.primaryTarget();
@@ -1128,7 +1141,6 @@ class _EvDetailPageState extends State<EvDetailPage> {
           EvShelf(
             key: const Key('ev_detail_collection_shelf'),
             title: '合集内容',
-            badge: '${d.collectionItems.length} 部',
             itemCount: d.collectionItems.length,
             style: EvCardStyle.poster,
             itemBuilder: (_, i) {
@@ -1189,3 +1201,8 @@ class _EvDetailPageState extends State<EvDetailPage> {
     return t.isPaper ? ColoredBox(color: t.bg, child: bodyColumn) : bodyColumn;
   }
 }
+
+bool _hasSpecs(MediaQuality q) =>
+    (q.resolution?.isNotEmpty ?? false) ||
+    (q.videoRange?.isNotEmpty ?? false) ||
+    (q.audioLabel?.isNotEmpty ?? false);

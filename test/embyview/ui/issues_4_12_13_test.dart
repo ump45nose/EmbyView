@@ -353,6 +353,23 @@ void main() {
     expect(find.byKey(const Key('ev_collection_horizontal_track')), findsOneWidget);
     expect(find.byKey(const Key('ev_collection_grid')), findsNothing);
 
+    // The header slider jumps on click and scrolls the row on drag.
+    final track = tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_collection_horizontal_track'))).controller!;
+    final slider = find.byKey(const ValueKey('ev_shelf_header_slider'));
+    await tester.ensureVisible(slider);
+    await settle();
+    final sliderRect = tester.getRect(slider);
+    await tester.tapAt(Offset(sliderRect.right - 2, sliderRect.center.dy));
+    await settle();
+    expect(track.offset, closeTo(track.position.maxScrollExtent, 1.0));
+    await tester.drag(
+      find.byKey(const ValueKey('ev_shelf_header_slider_thumb')),
+      Offset(-sliderRect.width, 0),
+      warnIfMissed: false,
+    );
+    await settle();
+    expect(track.offset, closeTo(0.0, 1.0));
+
     // Sequential play queues all 8 films
     await tester.tap(find.byKey(const Key('ev_collection_sequential_btn')));
     await tester.pump();

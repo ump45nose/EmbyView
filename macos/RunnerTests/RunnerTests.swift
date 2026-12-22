@@ -83,6 +83,107 @@ final class SubtitleOverlayTests: XCTestCase {
         XCTAssertEqual(overlay.activeText, "- Look at me.\n- I am looking.")
     }
 
+    // MARK: - Room for the player controls
+
+    private func label(_ overlay: SubtitleOverlay, _ text: String) throws -> CGRect {
+        let views = [overlay] + overlay.subviews.compactMap { $0 as? SubtitleOverlay }
+        let field = views.flatMap(\.subviews).compactMap { $0 as? NSTextField }
+            .first { !$0.isHidden && $0.stringValue == text }
+        return try XCTUnwrap(field).frame
+    }
+
+    func testBottomClearanceLiftsBottomTextOnly() throws {
+        let overlay = makeOverlay()
+        var top = cue("Top note", 10, 14)
+        top.alignment = 8
+        overlay.setEvents([cue("Dialogue", 10, 14), top])
+        overlay.update(currentTime: 11)
+        overlay.layoutSubtreeIfNeeded()
+        let restingBottom = try label(overlay, "Dialogue")
+        let restingTop = try label(overlay, "Top note")
+
+        overlay.bottomClearance = 200
+        overlay.layoutSubtreeIfNeeded()
+        XCTAssertEqual(try label(overlay, "Dialogue").maxY, overlayBounds.height - 200, accuracy: 1)
+        XCTAssertEqual(try label(overlay, "Top note"), restingTop)
+
+        overlay.bottomClearance = 0
+        overlay.layoutSubtreeIfNeeded()
+        XCTAssertEqual(try label(overlay, "Dialogue"), restingBottom)
+    }
+
+    func testBottomClearanceMovesImageLinesTogether() throws {
+        let overlay = makeOverlay()
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 400, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try XCTUnwrap(context.makeImage())
+        func line(_ y: CGFloat) -> SubtitleEvent {
+            SubtitleEvent(
+                startTime: 10, endTime: 14, text: nil, bitmap: image,
+                bitmapWidth: 400, bitmapHeight: 60,
+                normalizedRect: CGRect(x: 0.4, y: y, width: 0.2, height: 0.05),
+                canvasSize: CGSize(width: 1920, height: 1080))
+        }
+        overlay.setEvents([line(0.05), line(0.85), line(0.92)])
+        overlay.update(currentTime: 11)
+        overlay.bottomClearance = 216
+        overlay.layoutSubtreeIfNeeded()
+        let tops = overlay.subviews.compactMap { $0 as? NSImageView }
+            .filter { !$0.isHidden }.map(\.frame.minY).sorted()
+        XCTAssertEqual(tops.count, 3)
+        XCTAssertEqual(tops[0], 54, accuracy: 1)
+        XCTAssertEqual(tops[2] + 54, 1080 - 216, accuracy: 1)
+        XCTAssertEqual(tops[2] - tops[1], 0.07 * 1080, accuracy: 1)
+    }
+
+    func testStyledDialogueRisesWhilePositionedSignsStay() throws {
+        let header = Data("""
+        [Script Info]
+        ScriptType: v4.00+
+        PlayResX: 1920
+        PlayResY: 1080
+        [V4+ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+        Style: Default,Arial,64,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,0,0,2,80,80,40,1
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+
+        """.utf8)
+        func rows(_ text: String, raised: Double) throws -> ClosedRange<Int> {
+            let renderer = AssRenderer()
+            defer { renderer.close() }
+            XCTAssertTrue(renderer.configure(header: header))
+            renderer.setFrameSize(width: 1920, height: 1080)
+            renderer.processEvent("0,0,Default,,0,0,0,,\(text)", startMs: 0, durationMs: 10_000)
+            // Change it after a first frame, as the controls do during playback.
+            _ = renderer.render(atTimeMs: 1000)
+            renderer.setLinePosition(raised)
+            if raised == 0 { renderer.setFrameSize(width: 1920, height: 1078) }
+            guard case .image(let image) = renderer.render(atTimeMs: 1000) else {
+                throw XCTSkip("No picture from libass")
+            }
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            let used = (0..<bitmap.pixelsHigh).filter { y in
+                stride(from: 600, to: 1320, by: 2).contains {
+                    (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5
+                }
+            }
+            return try XCTUnwrap(used.first)...XCTUnwrap(used.last)
+        }
+        let resting = try rows("Dialogue", raised: 0)
+        let raised = try rows("Dialogue", raised: 20)
+        XCTAssertGreaterThan(resting.lowerBound - raised.lowerBound, 180)
+        XCTAssertLessThanOrEqual(raised.upperBound, 1080 - 216)
+        let sign = "{\\an5\\pos(960,980)}Sign"
+        XCTAssertEqual(
+            Double(try rows(sign, raised: 0).lowerBound),
+            Double(try rows(sign, raised: 20).lowerBound), accuracy: 6)
+    }
+
+    // MARK: - Clock jumps
+
     /// The reported failure: a sidecar track publishes once, the clock jumps
     /// forward (a seek, a seam shift, a recovery reload landing on its target
     /// before the picture catches up) and then plays the skipped region. Every

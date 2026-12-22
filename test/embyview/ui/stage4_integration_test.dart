@@ -8,11 +8,13 @@ import 'package:go_router/go_router.dart';
 
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
 import 'package:moonfin/embyview/ui/home/ev_home_page.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/search/ev_search_page.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_page.dart';
+import 'package:moonfin/embyview/ui/shell/ev_side_rail.dart';
 import 'package:moonfin/embyview/ui/users/ev_users_page.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
 import 'package:moonfin/embyview/ui/zone/ev_zone_page.dart';
@@ -186,6 +188,7 @@ class _FakePlaybackSession implements PlaybackSession {
   @override PlaybackSnapshot get snapshot => PlaybackSnapshot(generation: 1, target: target);
   @override Stream<PlaybackSnapshot> get changes => _changes.stream;
   @override Widget videoSurface({Key? key}) => ColoredBox(key: key ?? const Key('fake_player_surface'), color: const Color(0xFF000000));
+  @override Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {}
   @override Future<void> close() async { closed = true; await _changes.close(); }
   @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -846,6 +849,40 @@ void main() {
       expect(find.byType(EvZonePage), findsOneWidget);
       expect(tester.widget<EvZonePage>(find.byType(EvZonePage)).zoneId, createdZone.id);
       expect(find.text('杜比视界示范片'), findsWidgets);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async { await prefs.close(); await accounts.close(); await immersion.close(); });
+    }
+  });
+
+  testWidgets('side rail home from a scrolled page drops that page\'s scrolled top bar', (tester) async {
+    await _setViewport(tester);
+    final prefs = _FakePrefs();
+    final accounts = _FakeAccounts(sessionId: 'sess-rail-chrome');
+    final playback = _FakePlayback();
+    final immersion = _FakeImmersion();
+    final services = EmbyViewServices(
+      preferences: prefs, accounts: accounts, sessionId: 'sess-rail-chrome',
+      data: _FakeData(prefs), playback: playback, immersion: immersion,
+    );
+    try {
+      await tester.pumpWidget(_appShell(buildStageFourTestShell(services: services)));
+      await _pumpFrames(tester, 200);
+      final shell = EvScope.of(tester.element(find.byType(EvHomePage))).shell;
+
+      for (final open in [shell.onOpenSettings!, shell.onOpenSearch!]) {
+        open();
+        await _pumpFrames(tester, 300);
+        expect(find.byType(EvHomePage), findsNothing);
+        shell.setScrollOffset(400);
+        await _pumpFrames(tester, 100);
+        tester.widget<EvSideRail>(find.byType(EvSideRail)).navLogic.selectChannel(const NavHome());
+        await _pumpFrames(tester, 400);
+        expect(find.byType(EvHomePage), findsOneWidget);
+        expect((shell.scrolled, shell.topFade), (false, 0.0));
+        final bar = tester.widget<AnimatedOpacity>(find.byKey(const Key('ev_topbar_frosted_bar')));
+        expect(bar.opacity, 0.0);
+      }
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() async { await prefs.close(); await accounts.close(); await immersion.close(); });

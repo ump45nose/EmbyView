@@ -1393,6 +1393,75 @@ void main() {
       },
     );
 
+    testWidgets(
+      'R5 EvAvatarMenu shows ⌘ , on macOS, Ctrl + , on Windows, and hides shortcut when unbound or on mobile',
+      (tester) async {
+        Future<void> pumpMenu({
+          required TargetPlatform platform,
+          ShortcutBindings shortcuts = const ShortcutBindings.defaults(),
+        }) async {
+          final prefs = _FakePreferences(LocalPreferences(shortcuts: shortcuts));
+          final accounts = _FakeAccounts(
+            const AccountSnapshot(
+              phase: AccountPhase.signedIn,
+              current: _kProfileSfw,
+              profiles: [_kProfileSfw],
+              sessionId: 'sess-shortcut',
+            ),
+          );
+          final services = EmbyViewServices(
+            preferences: prefs,
+            accounts: accounts,
+            sessionId: 'sess-shortcut',
+          );
+          addTearDown(() async {
+            await prefs.close();
+            await accounts.close();
+          });
+          await tester.pumpWidget(
+            _appShell(
+              EvThemeScope(
+                preferences: prefs,
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: EvAvatarMenu(
+                    services: services,
+                    platform: platform,
+                  ),
+                ),
+              ),
+              size: const Size(1440, 900),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        // macOS -> '⌘ ,'
+        await pumpMenu(platform: TargetPlatform.macOS);
+        final settingsRow = find.byKey(const Key('ev_avatar_menu_settings'));
+        expect(find.descendant(of: settingsRow, matching: find.text('⌘ ,')), findsOneWidget);
+        expect(find.descendant(of: settingsRow, matching: find.text('Ctrl + ,')), findsNothing);
+
+        // Windows -> 'Ctrl + ,'
+        await pumpMenu(platform: TargetPlatform.windows);
+        expect(find.descendant(of: settingsRow, matching: find.text('Ctrl + ,')), findsOneWidget);
+        expect(find.descendant(of: settingsRow, matching: find.text('⌘ ,')), findsNothing);
+
+        // Windows with openSettings unbound -> no shortcut shown
+        await pumpMenu(
+          platform: TargetPlatform.windows,
+          shortcuts: const ShortcutBindings.defaults().withBinding(ShortcutAction.openSettings, null),
+        );
+        expect(find.descendant(of: settingsRow, matching: find.text('Ctrl + ,')), findsNothing);
+        expect(find.descendant(of: settingsRow, matching: find.text('⌘ ,')), findsNothing);
+
+        // Android -> no shortcut shown
+        await pumpMenu(platform: TargetPlatform.android);
+        expect(find.descendant(of: settingsRow, matching: find.text('Ctrl + ,')), findsNothing);
+        expect(find.descendant(of: settingsRow, matching: find.text('⌘ ,')), findsNothing);
+      },
+    );
+
   });
 }
 

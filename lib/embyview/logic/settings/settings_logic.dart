@@ -16,6 +16,7 @@ import '../../contracts/shortcuts.dart';
 import '../../data/build_info.dart';
 import '../../data/diagnostics_exporter.dart';
 import '../../prefs/machine_preferences.dart';
+import '../../ui/icons/ev_icons.dart';
 import '../downloads/downloads_logic.dart';
 import 'settings_state.dart';
 
@@ -103,6 +104,9 @@ final class SettingsLogic extends ChangeNotifier {
          account: services.accounts.snapshot,
          buildInfo: buildInfo,
          mediaStatus: services.preferences.current.mediaFolder,
+         zoneTiles: List<ZoneTile>.unmodifiable(
+           services.data?.cachedZones() ?? const <ZoneTile>[],
+         ),
        ) {
     _subs.add(_prefs.changes.listen(_acceptPrefs));
     _subs.add(
@@ -258,6 +262,11 @@ final class SettingsLogic extends ChangeNotifier {
             : _state.configuredSecrets,
         loadingSecrets: originChanged ? true : null,
         secretsLoaded: originChanged ? false : null,
+        zoneTiles: zoneChanged
+            ? List<ZoneTile>.unmodifiable(
+                _services.data?.cachedZones() ?? _state.zoneTiles,
+              )
+            : _state.zoneTiles,
       ),
     );
     if (originChanged) unawaited(refreshSecrets());
@@ -720,11 +729,19 @@ final class SettingsLogic extends ChangeNotifier {
         initial != null && !initial.custom && initial.rule is LibraryZoneRule
         ? initial.rule
         : rule;
+    // The editor shows the resolved icon. Keep the stored value unless the
+    // user picked another one, so an automatic icon stays automatic.
+    final stored = _prefs.current.zones
+        .where((z) => z.id == initial?.id)
+        .firstOrNull;
+    final iconUntouched =
+        initial != null &&
+        EvIcons.byKey(iconKey).key == EvIcons.byKey(initial.iconKey).key;
     await _prefs.saveZone(
       ZonePreference(
         id: initial?.id ?? 'z_${DateTime.now().microsecondsSinceEpoch}',
         name: name.trim().isEmpty ? defaultZoneName(chosenRule) : name.trim(),
-        iconKey: iconKey,
+        iconKey: iconUntouched ? (stored?.iconKey ?? iconKey) : iconKey,
         colorSlot: colorSlot,
         rule: chosenRule,
         custom: initial?.custom ?? true,
