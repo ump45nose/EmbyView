@@ -1712,6 +1712,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (!st.hasLookupOpen && _lookupFadingOut) {
       _lookupFadingOut = false;
     }
+    _syncSubtitleCapture();
     setState(() {});
   }
 
@@ -2168,9 +2169,36 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         fmt.startsWith('text/');
   }
 
+  /// ASS keeps its authored styling, so the native layer draws it. Embedded ASS
+  /// also reports no cue text, which would leave a Flutter line empty.
+  ///
+  /// Flutter only takes over when it has the text and a reason to: word lookup
+  /// or masking in learning mode, or two tracks stacked as one group.
+  bool _nativeDrawsSelectedAss(SubtitleSnapshot? sub) {
+    final selId = _snap.selectedSubtitleId;
+    final fmt = _snap.subtitleTracks
+            .where((t) => t.id == selId)
+            .firstOrNull
+            ?.format
+            ?.trim()
+            .toLowerCase() ??
+        '';
+    if (fmt != 'ass' && fmt != 'ssa' && !fmt.endsWith('/x-ssa')) return false;
+    if (_learning.enabled &&
+        (_learning.hasCues || _learning.maskMode != LearningMaskMode.bilingual)) {
+      return false;
+    }
+    final hasText = sub != null &&
+        sub.generation == _snap.generation &&
+        sub.selectedTrackId == selId &&
+        (sub.cues?.isNotEmpty ?? false);
+    return !(hasText && (_snap.secondarySubtitleId?.isNotEmpty ?? false));
+  }
+
   void _syncSubtitleCapture({bool forceReassert = false}) {
     final sub = _tracks.state.subtitleSnapshot;
-    _customTextSubtitleActive = _isSelectedTextSubtitle(_snap, sub);
+    _customTextSubtitleActive =
+        _isSelectedTextSubtitle(_snap, sub) && !_nativeDrawsSelectedAss(sub);
     final trackChanged = _snap.selectedSubtitleId != _lastCapturedSubtitleId;
     if (_customTextSubtitleActive == _captureActive &&
         !forceReassert &&

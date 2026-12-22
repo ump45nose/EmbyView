@@ -14,9 +14,8 @@ import '../../theme/ev_theme.dart';
 /// `PlaybackSession.setSubtitleSafeInsets(...)` (Media3 / mpv on Android).
 ///
 /// When [forNative] is true, PiP and unobstructed states return zero: the
-/// native view shrinks ASS subtitles to fit any non-zero inset, so passing the
-/// display cutout here would pull positioned signs off the picture for the
-/// whole film.
+/// native view moves subtitles for any non-zero inset, and passing the display
+/// cutout here would do that for the whole film.
 EdgeInsets resolvePhonePlayerSubtitleSafeInsets({
   required EdgeInsets mediaPadding,
   double viewportWidth = 844.0,

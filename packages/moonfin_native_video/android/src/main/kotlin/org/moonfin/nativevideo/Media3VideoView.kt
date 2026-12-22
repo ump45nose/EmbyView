@@ -751,6 +751,7 @@ class Media3VideoView(
                 .build(),
         )
 
+        private const val ASS_SIDE_PANEL_MIN_FRACTION = 0.2f
         private const val ASS_FALLBACK_FONT_ASSET = "fonts/NotoSans-Regular.ttf"
         private const val ASS_FALLBACK_FONT_NAME = "Noto Sans"
         private const val ASS_MAX_CACHE_SIZE_MB = 128
@@ -5390,6 +5391,9 @@ class Media3VideoView(
             safeBottomPx = (containerH - safeTopPx - 1).coerceAtLeast(0)
         }
         val hasSafeInsets = safeLeftPx > 0 || safeTopPx > 0 || safeRightPx > 0 || safeBottomPx > 0
+        // A panel beside the picture needs the ASS canvas shrunk out of its way.
+        // Controls only cover the bottom, and their side gutters hide nothing.
+        val sidePanelOpen = maxOf(safeLeftPx, safeRightPx) > containerW * ASS_SIDE_PANEL_MIN_FRACTION
 
         applyLayoutBounds(
             secondarySubtitleView,
@@ -5436,16 +5440,20 @@ class Media3VideoView(
                     leftMargin,
                     topMargin,
                 )
-                if (!hasSafeInsets || containerW <= 0 || containerH <= 0) {
+                val boxW = (if (width == FrameLayout.LayoutParams.MATCH_PARENT) containerW else width).coerceAtLeast(1)
+                val boxH = (if (height == FrameLayout.LayoutParams.MATCH_PARENT) containerH else height).coerceAtLeast(1)
+                val boxLeft = if (gravity == Gravity.CENTER) (containerW - boxW) / 2f else leftMargin.toFloat()
+                val boxTop = if (gravity == Gravity.CENTER) (containerH - boxH) / 2f else topMargin.toFloat()
+                if (!sidePanelOpen || containerW <= 0 || containerH <= 0) {
                     subtitleView.scaleX = 1f
                     subtitleView.scaleY = 1f
                     subtitleView.translationX = 0f
                     subtitleView.translationY = 0f
+                    val letterbox = containerH - (boxTop + boxH)
+                    assOverlayView?.coveredBottomPx =
+                        if (containerH > 0) (safeBottomPx - letterbox).roundToInt() else 0
                 } else {
-                    val boxW = (if (width == FrameLayout.LayoutParams.MATCH_PARENT) containerW else width).coerceAtLeast(1)
-                    val boxH = (if (height == FrameLayout.LayoutParams.MATCH_PARENT) containerH else height).coerceAtLeast(1)
-                    val boxLeft = if (gravity == Gravity.CENTER) (containerW - boxW) / 2f else leftMargin.toFloat()
-                    val boxTop = if (gravity == Gravity.CENTER) (containerH - boxH) / 2f else topMargin.toFloat()
+                    assOverlayView?.coveredBottomPx = 0
                     val safeW = (containerW - safeLeftPx - safeRightPx).coerceAtLeast(1).toFloat()
                     val safeH = (containerH - safeTopPx - safeBottomPx).coerceAtLeast(1).toFloat()
                     val scale = minOf(safeW / boxW.toFloat(), safeH / boxH.toFloat()).coerceIn(0.1f, 1f)
