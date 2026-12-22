@@ -326,6 +326,24 @@ void main() {
     },
   );
 
+  test('the sample episode follows Play once an episode is finished', () async {
+    data.root = MediaDetail(
+      card: _card('root', kind: MediaKind.series),
+      playTarget: const PlayTarget(itemId: 'e1', seasonId: 's1'),
+    );
+    await logic.load();
+    await _settle();
+    expect(logic.state.sampleEpisodeDetail!.card.id, 'e1');
+    data.root = MediaDetail(
+      card: _card('root', kind: MediaKind.series),
+      playTarget: const PlayTarget(itemId: 'e2', seasonId: 's2'),
+    );
+    events.emit(const PlayTarget(itemId: 'e1', seriesId: 'root'));
+    await _settle();
+    expect(logic.primaryTarget().itemId, 'e2');
+    expect(logic.state.sampleEpisodeDetail!.card.id, 'e2');
+  });
+
   test('C2.4 resume season wins, prior seasons cached, sample and availability loaded', () async {
     data.root = MediaDetail(
       card: _card('root', kind: MediaKind.series),

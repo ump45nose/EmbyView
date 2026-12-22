@@ -453,8 +453,14 @@ void main() {
 
       await port.setSubtitleSafeInsets(EdgeInsets.only(bottom: height * 0.18));
       expect(player.native.properties['sub-pos'], '82');
+      // mpv ignores sub-pos for ASS and image tracks while the override is 'no',
+      // and selecting a track writes the override again.
+      expect(player.native.properties['sub-ass-override'], 'yes');
+      await backend.configureSubtitleStyle(fontSize: 20);
+      expect(player.native.properties['sub-ass-override'], 'yes');
       await port.setSubtitleSafeInsets(EdgeInsets.zero);
       expect(player.native.properties['sub-pos'], '100');
+      expect(player.native.properties['sub-ass-override'], 'no');
       debugDefaultTargetPlatformOverride = null;
     });
 

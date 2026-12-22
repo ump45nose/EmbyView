@@ -327,6 +327,17 @@ void main() {
     expect(properties['sub-pos'], isNull);
   });
 
+  test('raising the primary carries a stacked secondary with it', () async {
+    await selectPair();
+    await backend.configureSubtitleStyle(fontSize: 24, verticalOffset: 0.04);
+    final resting = position();
+    await backend.setEmbyViewSubtitleLift(0.3);
+    expect(properties['sub-pos'], '70');
+    expect(position(), closeTo(resting - 30, 1));
+    await backend.setEmbyViewSubtitleLift(0);
+    expect(position(), resting);
+  });
+
   test('the size setting scales an ASS primary and keeps plain text at its size', () async {
     await selectPair(primaryCodec: 'ass');
     await backend.configureSubtitleStyle(fontSize: 20);

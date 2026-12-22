@@ -47,6 +47,7 @@ class EvPlayerChromeLayout {
     this.creditsVisible = false,
     this.creditsRightWidth = 0,
     this.drawerBottomHeight = 0,
+    this.viewHeight = 0,
   });
 
   final bool controlsVisible;
@@ -56,6 +57,9 @@ class EvPlayerChromeLayout {
   final bool creditsVisible;
   final double creditsRightWidth;
   final double drawerBottomHeight;
+
+  /// Hosts that inset by a share of the window need a report when it resizes.
+  final double viewHeight;
 
   @override
   bool operator ==(Object other) =>
@@ -67,7 +71,8 @@ class EvPlayerChromeLayout {
           sidePanelWidth == other.sidePanelWidth &&
           creditsVisible == other.creditsVisible &&
           creditsRightWidth == other.creditsRightWidth &&
-          drawerBottomHeight == other.drawerBottomHeight;
+          drawerBottomHeight == other.drawerBottomHeight &&
+          viewHeight == other.viewHeight;
 
   @override
   int get hashCode => Object.hash(
@@ -78,6 +83,7 @@ class EvPlayerChromeLayout {
     creditsVisible,
     creditsRightWidth,
     drawerBottomHeight,
+    viewHeight,
   );
 }
 
@@ -2140,6 +2146,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ? EvCreditsOverlay.subtitleRightOffset(scale)
               : 0,
           drawerBottomHeight: drawerSubtitleBottom ?? 0,
+          viewHeight: scale.size.height,
         ),
       );
     }

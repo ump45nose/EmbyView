@@ -3413,8 +3413,12 @@ void main() {
                 id: ep2.card.id,
                 title: '转折',
                 kind: MediaKind.episode,
-                quality: const MediaQuality(resolution: '1080p', audioLabel: '5.1'),
+                quality: const MediaQuality(resolution: '1080p'),
               ),
+              // The card leaves plain stereo out; the file names it.
+              versions: const [
+                MediaVersion(id: 'v_r5', name: '1080p', resolution: '1080p', audioLabel: 'AAC 2.0'),
+              ],
             ),
           },
           seasonsBySeries: {'s_r5': const [s1]},
@@ -3470,7 +3474,7 @@ void main() {
         // 2. Cast shelf and collection shelf titles omit count badges, while season progress remains.
         expect(find.text('演职员'), findsOneWidget);
         expect(find.widgetWithText(EvNeutralSpecBadge, '1080p'), findsOneWidget);
-        expect(find.widgetWithText(EvNeutralSpecBadge, '5.1'), findsOneWidget);
+        expect(find.widgetWithText(EvNeutralSpecBadge, 'AAC 2.0'), findsOneWidget);
         expect(find.text('4 位'), findsNothing);
         expect(find.text('合集内容'), findsOneWidget);
         expect(find.text('3 部'), findsNothing);

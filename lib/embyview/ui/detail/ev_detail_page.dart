@@ -978,8 +978,11 @@ class _EvDetailPageState extends State<EvDetailPage> {
       activeVer?.toQuality(),
       state.quality,
       d.card.quality,
+      // Files name every audio layout; the card leaves plain stereo out.
+      (sample?.versions.where((v) => v.id == sample.rememberedVersionId).firstOrNull ??
+              sample?.versions.firstOrNull)
+          ?.toQuality(),
       sample?.card.quality,
-      sample?.versions.firstOrNull?.toQuality(),
     ].nonNulls.where(_hasSpecs).firstOrNull;
     final nextUpEp = logic.nextUpEpisode;
     final curSeasonError = state.currentSeason != null ? state.seasonErrors[state.currentSeason!.id] : null;

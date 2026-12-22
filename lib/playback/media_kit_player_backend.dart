@@ -2546,11 +2546,19 @@ class MediaKitPlayerBackend extends PlayerBackend
       final native = _player.platform as NativePlayer;
       final assEnabled = _prefs.get(UserPreferences.assDirectPlay);
       // Scale keeps the authored ASS styling and only applies sub-scale. At
-      // the default size the track stays exactly as authored.
+      // the default size the track stays exactly as authored, except that mpv
+      // ignores sub-pos for ASS and image tracks under 'no', so a raised
+      // subtitle needs 'yes'.
       await _nativeSetProperty(
         native,
         'sub-ass-override',
-        !assEnabled ? 'force' : (_assSubtitleScale == 1 ? 'no' : 'scale'),
+        !assEnabled
+            ? 'force'
+            : _assSubtitleScale != 1
+            ? 'scale'
+            : _embyViewSubtitlePosition < 100
+            ? 'yes'
+            : 'no',
       );
       await _writeSubtitleFontSize(native);
     } catch (_) {}
@@ -3587,7 +3595,11 @@ class MediaKitPlayerBackend extends PlayerBackend
         fontSize * primaryScale * secondaryScale,
         availableWidth,
       );
-      final primaryAnchor = mpvPrimaryStackingAnchor(alignment, margin: margin);
+      // sub-pos only moves bottom-aligned text, by the same interpolation that
+      // the secondary position below inverts.
+      final primaryAnchor =
+          mpvPrimaryStackingAnchor(alignment, margin: margin) *
+          (alignment <= 3 ? _embyViewSubtitlePosition / 100 : 1);
 
       // secondary-sub-pos sets the bottom edge. For text primaries whose placement
       // mpv exposes reliably, keep the secondary stacked relative to that text.
@@ -3802,12 +3814,15 @@ class MediaKitPlayerBackend extends PlayerBackend
   /// the bottom. mpv applies `sub-pos` to plain text, bottom-aligned ASS dialogue
   /// and image subtitles alike, and leaves positioned signs alone.
   Future<void> setEmbyViewSubtitleLift(double fraction) async {
-    final position = 100 - (fraction.clamp(0.0, 0.6) * 100).ceil();
+    final position = 100 - (fraction.clamp(0.0, 0.8) * 100).ceil();
     if (position == _embyViewSubtitlePosition) return;
-    _embyViewSubtitlePosition = position;
     final native = _player.platform;
     if (native is! NativePlayer) return;
+    final toggled = (position < 100) != (_embyViewSubtitlePosition < 100);
+    _embyViewSubtitlePosition = position;
     await _nativeSetProperty(native, 'sub-pos', '$position');
+    if (toggled) await _applyAssOverrideMode();
+    await _refreshStackedSecondaryPosition(force: true);
   }
 
   double _embyViewSafeBottomInsetDp = 0;

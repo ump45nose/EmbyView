@@ -191,11 +191,16 @@ final class DetailLogic extends ChangeNotifier {
 
   Future<void> _loadSample(int token) async {
     final data = _data;
-    if (data == null || state.sampleEpisodeDetail != null) return;
-    final target = state.detail?.resume?.target ?? state.detail?.playTarget;
-    final id = nextUpEpisode?.card.id ?? target?.itemId;
+    if (data == null) return;
+    // The episode Play starts, which moves on once an episode is finished.
+    final target = (state.detail?.resume?.target ?? state.detail?.playTarget)
+        ?.itemId;
+    final id = target != null && target.isNotEmpty && target != itemId
+        ? target
+        : nextUpEpisode?.card.id;
     if (id == null || id.isEmpty) return;
     final request = _sampleRequest = ++_requestToken;
+    if (state.sampleEpisodeDetail?.card.id == id) return;
     final sample = await _safe<MediaDetail?>(() => data.detail(id), null);
     if (_current(token) && request == _sampleRequest && sample != null) {
       _emit(state.copyWith(sampleEpisodeDetail: sample));
