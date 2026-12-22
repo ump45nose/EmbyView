@@ -216,9 +216,13 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
   void _ensureVisible(int i, double w, double gap, double gutter, double vw) {
     if (!_track.hasClients || !_track.position.hasContentDimensions) return;
     final pos = _track.position, l = gutter + i * (w + gap), r = l + w;
+    final step = w + gap;
+    // Snap to a card edge so the first visible card lines up with the title.
     final target = l - gutter < pos.pixels
         ? (l - gutter).clamp(0.0, pos.maxScrollExtent)
-        : (r + gutter > pos.pixels + vw ? (r + gutter - vw).clamp(0.0, pos.maxScrollExtent) : null);
+        : (r + gutter > pos.pixels + vw
+            ? (((r + gutter - vw) / step - 0.01).ceil() * step).clamp(0.0, pos.maxScrollExtent)
+            : null);
     if (target != null && (target - pos.pixels).abs() > 0.5) {
       _track.animateTo(target, duration: EvDurations.normal, curve: EvCurves.out);
     }
