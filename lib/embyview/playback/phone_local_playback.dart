@@ -11,9 +11,15 @@ import '../downloads/scoped_offline_repository.dart';
 
 /// Resolves the same downloaded row used by the phone downloads page.
 class PhoneLocalPlayback {
-  PhoneLocalPlayback(this.repository, {this.onStopped, this.isOnline});
+  PhoneLocalPlayback(
+    this.repository, {
+    this.onStopped,
+    this.onStopFailed,
+    this.isOnline,
+  });
   final bool Function()? isOnline;
   final Future<void> Function()? onStopped;
+  final void Function(String itemId, Object error)? onStopFailed;
   bool _localStopped = false;
 
   Future<void> notifyStopped() async {
@@ -142,8 +148,9 @@ class PhoneLocalPlayerService extends EmbyPlaySessionService {
   Future<bool> _report(
     dynamic item,
     StreamResolutionResult resolution,
-    Future<void> Function(StreamResolutionResult) send,
-  ) async {
+    Future<void> Function(StreamResolutionResult) send, {
+    void Function(String, Object)? onFailure,
+  }) async {
     if (!resolution.isLocalMedia) {
       await send(resolution);
       return true;
@@ -163,8 +170,8 @@ class PhoneLocalPlayerService extends EmbyPlaySessionService {
     try {
       await send(source);
       return true;
-    } catch (_) {
-      // 保留本机待同步记录，等下次联网或恢复应用时再补报。
+    } catch (error) {
+      onFailure?.call(MediaStreamResolver.extractItemId(item), error);
       return false;
     }
   }
@@ -233,6 +240,7 @@ class PhoneLocalPlayerService extends EmbyPlaySessionService {
         position,
         releaseLiveStream: releaseLiveStream,
       ),
+      onFailure: local.onStopFailed,
     );
     if (resolution.isLocalMedia && reported) await local.notifyStopped();
   }

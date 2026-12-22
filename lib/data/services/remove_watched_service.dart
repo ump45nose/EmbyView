@@ -327,7 +327,8 @@ class RemoveWatchedService {
       return true;
     } catch (e) {
       // Unreachable or gone: the next reconnect sync picks it up.
-      debugPrint('[RemoveWatched] Could not refresh $itemId: $e');
+      // EmbyView: request exceptions may contain the server URL or token.
+      debugPrint('[RemoveWatched] Could not refresh $itemId: ${e.runtimeType}');
       return false;
     }
   }
