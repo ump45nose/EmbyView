@@ -740,14 +740,14 @@ void main() {
 
         // 5 consecutive letter jumps across the 10,000-item wall.
         final scale = EvScale.fromSize(viewport, quietNav: true);
-        final leadOffset = scale.rem(5.5);
+        final leadOffset = scale.rem(5.0);
         for (final letter in const ['C', 'K', 'R', 'W', '#']) {
           final targetIndex = data.letterOffsets[letter]!;
           await tester.tap(find.byKey(Key('ev_alpha_letter_$letter')));
           await tester.pumpAndSettle();
 
           final expectedMetrics = EvWallGridMetrics.compute(
-            viewportWidth: viewport.width, scale: scale, gridTopOffset: scale.rem(11.75),
+            viewportWidth: viewport.width, scale: scale, gridTopOffset: scale.rem(5.75),
           );
           final approxOffset = expectedMetrics
               .scrollOffsetForIndex(targetIndex, leadOffset: leadOffset)
