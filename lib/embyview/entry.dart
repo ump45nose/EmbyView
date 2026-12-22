@@ -1125,6 +1125,8 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       ];
       _closeOverlays(rebuild: false);
       final wasS4 = _s4Stack.isNotEmpty;
+      final firstSaved = _s4Stack.firstOrNull?.saved;
+      final sameDest = _shellMounted && _shell.current == mapped.last;
       if (wasS4) {
         _clearStageFourStack();
         _shellMounted = true;
@@ -1135,7 +1137,14 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       } finally {
         _syncingNav = false;
       }
-      if (cur is NavHome) _resetHeroStage();
+      if (wasS4 && sameDest && firstSaved != null) {
+        // replaceStack skips an unchanged stack, so the page underneath would
+        // keep the closed page's scrolled top bar.
+        _restoreSnap(firstSaved, restoreShellChrome: true);
+      } else {
+        if (wasS4) _shell.setScrollOffset(0.0);
+        if (cur is NavHome) _resetHeroStage();
+      }
       _safeSetState();
       _restoreActiveContentFocus();
       return;
