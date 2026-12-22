@@ -183,18 +183,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
           ),
           child: ClipRRect(
             borderRadius: radius,
-            child: Stack(
-              children: [
-                const Positioned(
-                  left: 1,
-                  right: 1,
-                  top: 0,
-                  height: 1,
-                  child: IgnorePointer(
-                    child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.16)),
-                  ),
-                ),
-                SingleChildScrollView(
+            child: SingleChildScrollView(
                   padding: EdgeInsets.all(s.rem(1.25)),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -486,8 +475,6 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                     ],
                   ),
                 ),
-              ],
-            ),
           ),
         );
           },

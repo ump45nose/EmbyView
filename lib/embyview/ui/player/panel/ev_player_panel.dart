@@ -70,7 +70,6 @@ class EvPanelPalette {
   Color get glassActiveBg => const Color.fromRGBO(46, 46, 56, 0.82);
   Color get glassBorder => const Color.fromRGBO(255, 255, 255, 0.08);
   Color get glassActiveBorder => const Color.fromRGBO(255, 255, 255, 0.24);
-  Color get glassEdgeTop => const Color.fromRGBO(255, 255, 255, 0.14);
 
   // Solid dark popovers & drawers
   Color get solidBg => const Color.fromRGBO(26, 26, 31, 0.95);
@@ -634,33 +633,22 @@ class _EvPlayerPanelState extends State<EvPlayerPanel>
         borderRadius: radius,
         border: Border.all(color: const Color.fromRGBO(255, 255, 255, 0.08)),
       ),
-      child: Stack(children: [
-        const Positioned(
-          left: 1,
-          right: 1,
-          top: 0,
-          height: 1,
-          child: IgnorePointer(
-            child: ColoredBox(color: Color.fromRGBO(255, 255, 255, 0.14)),
-          ),
-        ),
-        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _header(t, s, pal),
-          Expanded(
-            child: isFixedLayoutTab
-                ? Padding(
-                    padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(0.25), s.rem(1.125), s.rem(1.0)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _header(t, s, pal),
+        Expanded(
+          child: isFixedLayoutTab
+              ? Padding(
+                  padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(0.25), s.rem(1.125), s.rem(1.0)),
+                  child: body,
+                )
+              : ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(0.25), s.rem(1.125), s.rem(1.5)),
                     child: body,
-                  )
-                : ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(s.rem(1.125), s.rem(0.25), s.rem(1.125), s.rem(1.5)),
-                      child: body,
-                    ),
                   ),
-          ),
-        ]),
+                ),
+        ),
       ]),
     );
 
