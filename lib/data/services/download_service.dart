@@ -3292,6 +3292,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
                       if (phonePlan == null) ...metadata,
                       if (phonePlan == null && (ownedOriginal || mediaSourceId != null))
                         evDownloadMediaSourceKey: sourceId,
+                      if (phonePlan == null && ownedOriginal && PlatformDetection.isMacOS)
+                        evMacNativeOriginalKey: true,
                       'EmbyViewDownloadQueued': true,
                       if (phoneWifiRequired.contains(item.id))
                         'EmbyViewDownloadWifi': true,
@@ -5005,24 +5007,35 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     );
   }
 
-  // Classify once when populating pendingMacMigrations. Queue recovery,
-  // direct downloads and retries all consult that same per-account hold.
-  bool _mayNeedMacPluginMigration(DownloadedItem row) {
-    if (row.downloadStatus > 1 ||
-        DownloadQuality.fromName(row.qualityPreset).isTranscoded ||
-        _pluginContexts.containsKey(row.itemId)) {
-      return false;
-    }
-    final raw = row.parsedMetadata;
-    if (raw[evSegmentedDownloadKey] == true) return false;
+  bool _isPendingMacOriginal(DownloadedItem row) =>
+      row.downloadStatus <= 1 &&
+      !DownloadQuality.fromName(row.qualityPreset).isTranscoded &&
+      !_pluginContexts.containsKey(row.itemId) &&
+      row.parsedMetadata[evSegmentedDownloadKey] != true;
 
-    // Both engines used job generations and source IDs. Only the whole-file
-    // engine persists the destination before transfer, even before the first
-    // checkpoint. Its source key is present even if the ID itself is null.
-    final owned = row.jobGeneration > 0 &&
-        row.localFilePath?.isNotEmpty == true &&
-        raw.containsKey(evDownloadMediaSourceKey);
-    return !owned;
+  // Discovery, queue recovery and manual retries must agree on ownership.
+  bool _mayNeedMacPluginMigration(DownloadedItem row) =>
+      _isPendingMacOriginal(row) && row.parsedMetadata[evMacNativeOriginalKey] != true;
+
+  Future<void> _recoverMacOriginal(DownloadedItem row) async {
+    // The plugin saved the validated size before status 2. The new engine
+    // publishes a verified .partial to the final path before either DB write.
+    final path = row.localFilePath;
+    if (path != null && path.isNotEmpty) {
+      final file = File(path);
+      if (await file.exists()) {
+        final size = await file.length();
+        if (row.fileSizeBytes > 0 && size != row.fileSizeBytes) {
+          throw StateError('Original size changed during recovery');
+        }
+        await _validateDownloadedFile(file, DownloadQuality.original, bytesReceived: 0);
+        await phoneRepository!.recoverMacOriginal(row, completedSize: size);
+        return;
+      }
+    }
+    if (_mayNeedMacPluginMigration(row)) {
+      await phoneRepository!.recoverMacOriginal(row);
+    }
   }
 
   Future<Map<String, DownloadedItem?>> _trackMacOriginals(
@@ -5093,7 +5106,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       },
       retire: _coordinator!.retireMacOriginal,
       requeue: () async {
-        if (row != null) await repo.requeuePluginOriginal(row);
+        if (row != null) await _recoverMacOriginal(row);
       },
     );
     if (success) repo.macMigrations.remove(id);
@@ -5143,6 +5156,25 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             .discoveryFailed();
         continue;
       }
+      // A completed plugin worker may already have disappeared from its
+      // database. Recover the final file before generation skips or cleanup.
+      final repo = phoneRepository;
+      if (repo != null && PlatformDetection.isMacOS &&
+          (item.type == 'Movie' || item.type == 'Episode') &&
+          _isPendingMacOriginal(item)) {
+        if (repo.pendingMacMigrations.contains(item.itemId) ||
+            _activeDownloads[item.itemId]?.isInFlight == true) {
+          continue;
+        }
+        try {
+          await _recoverMacOriginal(item);
+        } catch (_) {
+          // Keep the file and block new writers until a deliberate retry.
+          repo.macMigrations.putIfAbsent(item.itemId, MacOriginalMigration.new)
+              .discoveryFailed();
+        }
+        continue;
+      }
       // EmbyView: the installed segment coordinator recovers its own rows.
       // Without the hook, the legacy recovery must be completely unchanged.
       if (phoneTransferHook != null &&
@@ -5165,10 +5197,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           final qualityName = item.qualityPreset;
           final quality = DownloadQuality.fromName(qualityName);
           final isStatic = !quality.isTranscoded;
-          if (isStatic && phoneRepository != null && PlatformDetection.isMacOS &&
-              (item.type == 'Movie' || item.type == 'Episode')) {
-            await phoneRepository!.requeuePluginOriginal(item);
-          } else if (isStatic) {
+          if (isStatic) {
             await _offlineRepo.updateDownloadStatus(item.itemId, 0);
           } else {
             await _offlineRepo.updateDownloadStatus(

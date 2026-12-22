@@ -3,6 +3,10 @@ import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:path/path.dart' as p;
 
+/// Only the Mac whole-file engine writes this flag. Older plugin jobs also
+/// persisted a generation, media source and final path before completion.
+const evMacNativeOriginalKey = 'EmbyViewMacNativeOriginal';
+
 final _pluginName = RegExp(r'^com[.]bbflight[.]background_downloader[0-9]+$');
 
 typedef RetireMacTask = Future<void> Function(

@@ -147,9 +147,9 @@ class PhoneOfflineRepository extends OfflineRepository {
     ));
   });
 
-  /// A legacy plugin row has no owned draft. Preserve its pause and Wi-Fi
-  /// policy, but give the next job no path or byte count to adopt.
-  Future<void> requeuePluginOriginal(DownloadedItem previous) =>
+  /// Commit the engine handoff and any recovered completion together. Keep
+  /// the destination so an older whole-file job can still adopt its .partial.
+  Future<void> recoverMacOriginal(DownloadedItem previous, {int? completedSize}) =>
       db.transaction(() async {
         final row = await _rawItem(previous.itemId);
         if (row == null ||
@@ -158,15 +158,16 @@ class PhoneOfflineRepository extends OfflineRepository {
             row.localFilePath != previous.localFilePath) {
           return;
         }
-        final raw = rowToRawData(row)..['EmbyViewDownloadQueued'] = true;
+        final raw = rowToRawData(row)..[evMacNativeOriginalKey] = true;
+        if (completedSize == null) raw['EmbyViewDownloadQueued'] = true;
         await _write(
           row.itemId,
           DownloadedItemsCompanion(
             metadataJson: Value(jsonEncode(raw)),
-            localFilePath: const Value(null),
-            fileSizeBytes: const Value(0),
-            downloadStatus: const Value(0),
-            downloadProgress: const Value(0),
+            fileSizeBytes: Value(completedSize ?? 0),
+            downloadStatus: Value(completedSize == null ? 0 : 2),
+            downloadProgress: Value(completedSize == null ? 0 : 1),
+            downloadedAt: completedSize == null ? const Value.absent() : Value(DateTime.now()),
           ),
         );
       });

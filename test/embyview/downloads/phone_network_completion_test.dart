@@ -20,6 +20,7 @@ import 'package:moonfin/data/services/download_notification_service.dart';
 import 'package:moonfin/data/services/download_service.dart';
 import 'package:moonfin/data/services/storage_path_service.dart';
 import 'package:moonfin/data/services/sync_service.dart';
+import 'package:moonfin/embyview/downloads/mac_original_migration.dart';
 import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
 import 'package:moonfin/embyview/downloads/emby_file_version.dart';
 import 'package:moonfin/embyview/downloads/download_source.dart';
@@ -918,6 +919,81 @@ void main() {
   });
 
   for (final scenario in [
+    'plugin',
+    'plugin after saving path',
+    'marked engine',
+    'unmarked engine',
+    'unmarked engine without plugin record',
+    'unmarked engine after scan failure without plugin record',
+    'plugin after saving path without plugin record',
+  ]) {
+    test('Mac original preserves published file: $scenario', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const id = '70119';
+      final marked = scenario == 'marked engine';
+      final scoped = scenario != 'plugin';
+      final hasRecord = !scenario.endsWith('without plugin record');
+      final file = File('${root.path}/published.mkv')..writeAsBytesSync(mediaBytes);
+      if (scoped) await repo.beginJob(id);
+      await repo.upsertItem(DownloadedItemsCompanion(
+        itemId: const Value(id),
+        serverId: const Value('s'),
+        type: const Value('Movie'),
+        name: const Value('Original'),
+        qualityPreset: const Value('original'),
+        downloadStatus: const Value(1),
+        localFilePath: Value(file.path),
+        fileSizeBytes: Value(scenario.contains('engine') ? 0 : mediaBytes.length),
+        metadataJson: Value(jsonEncode({
+          if (scoped) evDownloadMediaSourceKey: 'source',
+          if (marked) evMacNativeOriginalKey: true,
+        })),
+      ));
+      if (hasRecord) {
+        final task = bgd.DownloadTask(
+          taskId: '70119::old',
+          url: '${client.baseUrl}/file',
+          baseDirectory: bgd.BaseDirectory.root,
+          directory: root.path.substring(1),
+          filename: 'published.mkv',
+          group: BackgroundDownloadCoordinator.mediaGroup,
+          metaData: jsonEncode({
+            'itemId': id, 'quality': 'original',
+            if (scoped) ...{
+              'EmbyViewJobServerId': 's',
+              'EmbyViewJobGeneration': 1,
+            },
+          }),
+        );
+        pluginStorage.records[task.taskId] =
+            bgd.TaskRecord(task, bgd.TaskStatus.running, 1, mediaBytes.length);
+      }
+      if (scenario.contains('scan failure')) {
+        listFails = true;
+        await service.recoverIncompleteDownloads();
+        expect(repo.pendingMacMigrations, contains(id));
+        expect(file.readAsBytesSync(), mediaBytes);
+        listFails = false;
+        expect(await service.retryMacOriginalMigration(id), isTrue);
+      }
+      for (var pass = 0; pass < 2; pass++) {
+        await service.recoverIncompleteDownloads();
+        final row = (await repo.getItem(id))!;
+        expect(row.downloadStatus, 2);
+        expect(row.localFilePath, file.path);
+        expect(row.fileSizeBytes, mediaBytes.length);
+        expect(row.parsedMetadata[evMacNativeOriginalKey], true);
+        expect(file.readAsBytesSync(), mediaBytes);
+        expect(repo.pendingMacMigrations, isEmpty);
+        expect(pluginStorage.records.containsKey('70119::old'), marked);
+        expect(calls.where((c) => c.method == 'cancelTasksWithIds'),
+            hasRecord && !marked ? hasLength(1) : isEmpty);
+      }
+    });
+  }
+
+  for (final scenario in [
     'upgrade with native worker',
     'upgrade with plugin record only',
     'upgrade with no resume mapping',
@@ -1084,6 +1160,7 @@ void main() {
               if (cancelFailure == 'throws' || listFails && scoped)
                 'EmbyViewDownloadQueued': true,
               if (!upgrade) ...{
+                if (listFails) evMacNativeOriginalKey: true,
                 evDownloadMediaSourceKey: source,
                 'EmbyViewDownloadQueued': true,
                 if (retryOwned) 'EmbyViewDownloadPaused': true,
@@ -1377,6 +1454,7 @@ void main() {
         );
       }
       expect(ranges, [upgrade ? null : 'bytes=2048-']);
+      expect((await repo.getItem(id))!.parsedMetadata[evMacNativeOriginalKey], true);
       expect(enqueued.isCompleted, false);
       final done = (await repo.getItem(id))!;
       expect(done.downloadStatus, 2);

@@ -18,6 +18,7 @@ import '../../../data/services/remove_watched_service.dart';
 import '../../../preference/user_preferences.dart';
 import '../../contracts/media.dart';
 import '../../data/media_mapper.dart';
+import '../../downloads/mac_original_migration.dart';
 import '../../downloads/phone_foreground.dart';
 import '../../downloads/phone_transfer_hook.dart';
 import '../../downloads/scoped_offline_repository.dart';
@@ -720,6 +721,9 @@ class DownloadsLogic extends ChangeNotifier
     if (!const {'Movie', 'Episode'}.contains(raw['Type'])) return '只能下载影片或单集';
     service.phoneWifiRequired.remove(target.itemId);
     raw[_queueKey] = true;
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
+      raw[evMacNativeOriginalKey] = true;
+    }
     raw[_wifiKey] = supportsWifiOnly && forceWifi;
     raw[evDownloadMediaSourceKey] = target.mediaSourceId;
     var anime = isAnime(raw);
