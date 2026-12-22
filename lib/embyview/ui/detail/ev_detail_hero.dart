@@ -735,9 +735,15 @@ class _EvDetailHeroState extends State<EvDetailHero> {
 
     final q = widget.quality ?? card.quality;
     final activeVer = widget.activeVersion;
-    final specBadges = activeVer != null
+    final hasVersionButton = widget.versionCount > 1 && activeVer != null;
+    final allSpecBadges = activeVer != null
         ? loadingSpecBadges(activeVer)
         : (q != null ? mediaSpecBadges(q) : const <MediaSpecBadge>[]);
+    // When the version selector button is shown, it already displays resolution
+    // and video range badges; keep only audio spec badges in the info row.
+    final specBadges = hasVersionButton
+        ? [for (final b in allSpecBadges) if (b == MediaSpecBadge.dolbyAtmos) b]
+        : allSpecBadges;
     final onDark = !t.isPaper || t.onImage;
     if (specBadges.isNotEmpty) {
       items.add(
@@ -750,11 +756,14 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       );
     }
     final res = q?.resolution?.trim();
-    if (res != null && res.isNotEmpty && !specBadges.contains(MediaSpecBadge.uhd4k)) {
+    if (!hasVersionButton &&
+        res != null &&
+        res.isNotEmpty &&
+        !allSpecBadges.contains(MediaSpecBadge.uhd4k)) {
       items.add(EvNeutralSpecBadge(label: res, onDark: onDark));
     }
-    final aud = q?.audioLabel?.trim();
-    if (aud != null && aud.isNotEmpty && !specBadges.contains(MediaSpecBadge.dolbyAtmos)) {
+    final aud = (activeVer?.audioLabel ?? q?.audioLabel)?.trim();
+    if (aud != null && aud.isNotEmpty && !allSpecBadges.contains(MediaSpecBadge.dolbyAtmos)) {
       items.add(EvNeutralSpecBadge(label: aud, onDark: onDark));
     }
 

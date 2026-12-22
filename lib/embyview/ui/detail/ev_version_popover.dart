@@ -61,43 +61,81 @@ class _EvVersionButtonState extends State<EvVersionButton> {
       useGlass = !_hi;
     }
 
-    final range = v.videoRange?.trim() ?? '';
+    final onDark = !t.isPaper || t.onImage;
+    final videoBadges = [
+      for (final b in loadingSpecBadges(v))
+        if (b != MediaSpecBadge.dolbyAtmos) b,
+    ];
+    final has4k = videoBadges.contains(MediaSpecBadge.uhd4k);
+    final hasRangeBadge = videoBadges.any(
+      (b) =>
+          b == MediaSpecBadge.dolbyVision ||
+          b == MediaSpecBadge.hdr10Plus ||
+          b == MediaSpecBadge.hdr,
+    );
+    final resLabel = v.resolution.trim();
+    final rawRange = v.videoRange?.trim() ?? '';
     final codec = v.videoCodec?.trim().toUpperCase() ?? '';
-    final detailTag = range.isNotEmpty
-        ? range
-        : (codec.isNotEmpty
+    final fallbackTag = !hasRangeBadge && rawRange.isNotEmpty
+        ? rawRange
+        : (!hasRangeBadge && !has4k && codec.isNotEmpty
             ? switch (codec) {
                 'H265' || 'HEVC' => 'HEVC',
                 'H264' || 'AVC' => 'H.264',
                 _ => codec,
               }
             : '');
-    final valueLabel = detailTag.isNotEmpty && detailTag.toLowerCase() != v.resolution.trim().toLowerCase()
-        ? '${v.resolution} · $detailTag'
-        : v.resolution;
+
+    final badgeWidgets = <Widget>[
+      if (has4k)
+        EvSpecBadge(badge: MediaSpecBadge.uhd4k, onDark: onDark)
+      else if (resLabel.isNotEmpty)
+        EvNeutralSpecBadge(label: resLabel, onDark: onDark),
+      for (final b in videoBadges)
+        if (b != MediaSpecBadge.uhd4k) EvSpecBadge(badge: b, onDark: onDark),
+      if (fallbackTag.isNotEmpty &&
+          fallbackTag.toLowerCase() != resLabel.toLowerCase())
+        EvNeutralSpecBadge(label: fallbackTag, onDark: onDark),
+    ];
+    if (badgeWidgets.isEmpty) {
+      final fallbackName = v.name.trim().isNotEmpty ? v.name.trim() : '默认';
+      badgeWidgets.add(EvNeutralSpecBadge(label: fallbackName, onDark: onDark));
+    }
+
+    final semanticRes = has4k ? '4K' : resLabel;
+    final semanticRange = videoBadges.contains(MediaSpecBadge.dolbyVision)
+        ? '杜比视界'
+        : videoBadges.contains(MediaSpecBadge.hdr10Plus)
+            ? 'HDR10+'
+            : videoBadges.contains(MediaSpecBadge.hdr)
+                ? 'HDR'
+                : rawRange;
+    final semanticSpec = [
+      if (semanticRes.isNotEmpty) semanticRes,
+      if (semanticRange.isNotEmpty &&
+          semanticRange.toLowerCase() != semanticRes.toLowerCase())
+        semanticRange,
+    ].join(' ');
+    final semanticLabel =
+        '版本：${semanticSpec.isNotEmpty ? semanticSpec : v.name}，共 ${widget.totalCount} 个版本';
 
     final inner = SizedBox(
       height: height,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: s.rem(1.15)),
+        padding: EdgeInsets.fromLTRB(s.rem(1.125), 0, s.rem(1.0), 0),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            EvIcon(EvIcons.list, size: s.rem(1.15), color: fgColor),
+            for (var i = 0; i < badgeWidgets.length; i++) ...[
+              if (i > 0) SizedBox(width: s.rem(0.375)),
+              badgeWidgets[i],
+            ],
             SizedBox(width: s.rem(0.5)),
-            Flexible(
-              child: Text(
-                valueLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.bodyStyle(s.font(1.0), fontWeight: FontWeight.w600, color: fgColor),
-              ),
-            ),
-            SizedBox(width: s.rem(0.45)),
             EvIcon(
               EvIcons.down,
-              size: s.rem(0.9),
-              color: fgColor.withValues(alpha: fgColor.a * 0.6),
+              size: s.rem(0.75),
+              color: fgColor.withValues(alpha: fgColor.a * 0.5),
             ),
           ],
         ),
@@ -127,7 +165,7 @@ class _EvVersionButtonState extends State<EvVersionButton> {
 
     return Semantics(
       button: true,
-      label: '选择版本，当前 ${v.resolution} ${v.buttonSubtitle}，共 ${widget.totalCount} 个版本',
+      label: semanticLabel,
       child: Tooltip(
         message: '选择版本',
         child: Focus(

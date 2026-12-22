@@ -466,11 +466,11 @@ void main() {
     );
     const v4k = MediaVersion(
       id: 'v1',
-      name: '4K HDR',
+      name: '4K DV',
       resolution: '4K',
       width: 3840,
       height: 2160,
-      videoRange: 'HDR',
+      videoRange: 'Dolby Vision',
       videoCodec: 'HEVC',
       audioLabel: 'Dolby Atmos',
     );
@@ -568,5 +568,94 @@ void main() {
     await verifyOrder(withResume: true, withVersion: false, withSubtitle: true);
     await verifyOrder(withResume: true, withVersion: true, withSubtitle: false);
     await verifyOrder(withResume: false, withVersion: false, withSubtitle: false);
+  });
+
+  testWidgets('R5 version button shows 4K + Dolby Vision spec badges with clear semantics and deduplicates detail info row', (tester) async {
+    _setSize(tester, const Size(1728, 945));
+    final prefs = _MemPrefs();
+    addTearDown(prefs.close);
+
+    final movie = _card(
+      'm_ver',
+      '沙丘',
+      duration: const Duration(minutes: 155),
+      quality: const MediaQuality(resolution: '4K', videoRange: 'Dolby Vision', audioLabel: 'Dolby Atmos'),
+    );
+    const v4kDv = MediaVersion(
+      id: 'v1',
+      name: '4K DV',
+      resolution: '4K',
+      width: 3840,
+      height: 2160,
+      videoRange: 'Dolby Vision',
+      videoCodec: 'HEVC',
+      audioLabel: 'Dolby Atmos',
+    );
+    var versionOpened = 0;
+
+    Widget buildHero({required int versionCount}) => MaterialApp(
+      home: EvThemeScope(
+        preferences: prefs,
+        child: EvDetailHero(
+          detail: MediaDetail(
+            card: movie,
+            versions: versionCount > 1 ? const [v4kDv, v4kDv] : const [v4kDv],
+          ),
+          quality: movie.quality,
+          people: const [],
+          backdropCount: 1,
+          backdropIndex: 0,
+          onSelectBackdrop: (_) {},
+          canTrailer: false,
+          isTrailerClip: false,
+          trailerLive: false,
+          countdownSeconds: 0,
+          countdownTotalSeconds: 0,
+          onToggleTrailer: () {},
+          onPlay: (_, _, _) {},
+          versionCount: versionCount,
+          activeVersion: versionCount > 1 ? v4kDv : null,
+          onOpenVersionPicker: (_) => versionOpened++,
+        ),
+      ),
+    );
+
+    // 1. Multi-version: version button renders 4K + DV badges (no list icon, no text '4K · 杜比视界'),
+    //    semantics clearly states '版本：4K 杜比视界', and meta line only retains Atmos audio badge.
+    await tester.pumpWidget(buildHero(versionCount: 2));
+    await tester.pumpAndSettle();
+
+    final verBtn = find.byKey(const Key('ev_detail_version_btn'));
+    final metaLine = find.byKey(const Key('ev_detail_meta'));
+    expect(verBtn, findsOneWidget);
+    expect(find.descendant(of: verBtn, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsOneWidget);
+    expect(find.descendant(of: verBtn, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
+    expect(find.descendant(of: verBtn, matching: find.textContaining('·')), findsNothing);
+    expect(
+      find.descendant(
+        of: verBtn,
+        matching: find.byWidgetPredicate((w) => w is EvIcon && w.icon == EvIcons.list),
+      ),
+      findsNothing,
+    );
+    final verSem = tester.getSemantics(verBtn);
+    expect(verSem.label, contains('版本：4K 杜比视界'));
+
+    // Meta line deduplicates resolution/HDR and keeps only Atmos audio badge.
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsNothing);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsNothing);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyAtmos'))), findsOneWidget);
+
+    await tester.tap(verBtn);
+    await tester.pump();
+    expect(versionOpened, 1);
+
+    // 2. Single-version (no version button): meta line keeps full 4K + DV + Atmos badges.
+    await tester.pumpWidget(buildHero(versionCount: 1));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ev_detail_version_btn')), findsNothing);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsOneWidget);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
+    expect(find.descendant(of: metaLine, matching: find.byKey(const Key('ev_spec_badge_dolbyAtmos'))), findsOneWidget);
   });
 }
