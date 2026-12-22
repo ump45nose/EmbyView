@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/detail/ev_theme_capsule.dart';
@@ -471,7 +472,7 @@ class _EvHeroState extends State<EvHero> {
       add(Text(card.rating!.trim(), style: ts));
     }
 
-    final badges = _qualityBadges(card.quality);
+    final badges = _qualityBadges(card.quality, scale);
     return Wrap(
       key: const Key('ev_hero_meta'),
       spacing: scale.rem(0.875),
@@ -481,7 +482,7 @@ class _EvHeroState extends State<EvHero> {
         ...bits,
         if (badges.isNotEmpty)
           Wrap(
-            spacing: scale.rem(0.375),
+            spacing: scale.rem(0.5),
             runSpacing: scale.rem(0.375),
             crossAxisAlignment: WrapCrossAlignment.center,
             children: badges,
@@ -490,25 +491,29 @@ class _EvHeroState extends State<EvHero> {
     );
   }
 
-  List<Widget> _qualityBadges(MediaQuality? q) {
+  List<Widget> _qualityBadges(MediaQuality? q, EvScale scale) {
     if (q == null) return const [];
-    final res = q.resolution?.trim(),
-        range = q.videoRange?.trim(),
-        audio = q.audioLabel?.trim();
+    final specBadges = mediaSpecBadges(q);
+    final res = q.resolution?.trim();
+    final audio = q.audioLabel?.trim();
     return [
+      if (specBadges.isNotEmpty)
+        EvSpecBadgeRow(
+          key: const Key('ev_hero_spec_badges'),
+          badges: specBadges,
+          onDark: true,
+          spacing: scale.rem(0.5),
+        ),
       if (res != null &&
           res.isNotEmpty &&
           res.toLowerCase() != '1080p' &&
-          res.toLowerCase() != '720p')
-        EvQualityBadge(label: res),
-      if (range != null && range.isNotEmpty)
-        EvQualityBadge(
-          label: range,
-          kind: (range.toLowerCase().contains('dolby') || range.contains('杜比'))
-              ? EvQualityBadgeKind.dolbyVision
-              : EvQualityBadgeKind.standard,
-        ),
-      if (audio != null && audio.isNotEmpty) EvQualityBadge(label: audio),
+          res.toLowerCase() != '720p' &&
+          !specBadges.contains(MediaSpecBadge.uhd4k))
+        EvNeutralSpecBadge(label: res, onDark: true),
+      if (audio != null &&
+          audio.isNotEmpty &&
+          !specBadges.contains(MediaSpecBadge.dolbyAtmos))
+        EvNeutralSpecBadge(label: audio, onDark: true),
     ];
   }
 
