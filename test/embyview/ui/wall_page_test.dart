@@ -1223,6 +1223,72 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'R5 wall card subtitles show only year by default, only ★ score when sorted by score, and nothing for collections',
+      (tester) async {
+        const viewport = Size(1440, 900);
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final data = _FakeWallData(entries: [
+          _WallEntry(
+            initial: 'A',
+            card: _movieCard(id: 'm1', title: '阿凡达', year: 2009, score: 8.8, genres: const ['科幻', '动作']),
+          ),
+          _WallEntry(
+            initial: 'B',
+            card: MediaCard(
+              id: 'c1',
+              kind: MediaKind.collection,
+              libraryId: 'box',
+              title: '星际系列',
+              year: 2014,
+              childCount: 5,
+              genres: const ['科幻'],
+              art: CardArtwork(poster: ArtworkPlan(fallbackTitle: '星际系列')),
+            ),
+          ),
+        ]);
+        final prefs = _FakePreferences();
+        final accounts = _FakeAccounts();
+        final shell = EvShellController(
+          initial: EvWallDestination(_defaultQuery('movie'), title: '电影'),
+        );
+        addTearDown(() async {
+          shell.dispose();
+          await prefs.close();
+          await accounts.close();
+        });
+
+        await tester.pumpWidget(_hostWall(
+          data: data, shell: shell, prefs: prefs, accounts: accounts,
+          initialQuery: _defaultQuery('movie'), title: '电影', size: viewport,
+        ));
+        await tester.pumpAndSettle();
+
+        // Title sort: movie shows only year ('2009'), no genre; collection shows no subtitle ('5 部' omitted).
+        final movieCard = find.byKey(const ValueKey<String>('ev_wall_card_m1'));
+        final collCard = find.byKey(const ValueKey<String>('ev_wall_card_c1'));
+        expect(find.descendant(of: movieCard, matching: find.text('2009')), findsOneWidget);
+        expect(find.descendant(of: movieCard, matching: find.textContaining('科幻')), findsNothing);
+        expect(find.descendant(of: collCard, matching: find.text('5 部')), findsNothing);
+        expect(find.descendant(of: collCard, matching: find.text('2014')), findsNothing);
+
+        // Switch sort to WallSort.score -> movie shows only '★ 8.8', without year.
+        await tester.tap(find.byKey(const Key('ev_wall_sort_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ev_wall_sort_option_score')));
+        await tester.pumpAndSettle();
+        expect(find.descendant(of: movieCard, matching: find.text('★ 8.8')), findsOneWidget);
+        expect(find.descendant(of: movieCard, matching: find.textContaining('2009')), findsNothing);
+        expect(find.descendant(of: collCard, matching: find.text('5 部')), findsNothing);
+      },
+    );
   });
 }
 

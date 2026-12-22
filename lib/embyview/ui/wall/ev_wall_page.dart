@@ -709,12 +709,11 @@ class _EvWallPageState extends State<EvWallPage> {
   }
 
   String _cardSubtitle(MediaCard card, WallQuery query) {
-    if (card.kind == MediaKind.collection && card.childCount != null) return '${card.childCount} 部';
-    return [
-      if (card.year != null) '${card.year}',
-      if (query.sort == WallSort.score && card.score != null) '★ ${card.score!.toStringAsFixed(1)}'
-      else if (card.genres.isNotEmpty) card.genres.first,
-    ].join(' · ');
+    if (card.kind == MediaKind.collection) return '';
+    if (query.sort == WallSort.score && card.score != null) {
+      return '★ ${card.score!.toStringAsFixed(1)}';
+    }
+    return card.year != null ? '${card.year}' : '';
   }
 
   void _captureHeaderHeight() => WidgetsBinding.instance.addPostFrameCallback((_) {
