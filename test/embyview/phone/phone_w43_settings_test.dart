@@ -1215,6 +1215,85 @@ void main() {
       },
     );
 
+    testWidgets('W5.1 离线冷启动只有分区缓存，恢复联网请求失败后可重试', (tester) async {
+      final prefs = FakePreferences();
+      final accounts = FakeAccounts();
+      final net = _OfflineNetworkMonitor(PhoneNetworkKind.offline);
+      addTearDown(prefs.close);
+      addTearDown(accounts.close);
+      addTearDown(net.close);
+
+      const cached = ZoneTile(
+        id: 'cached',
+        name: '旧分区',
+        iconKey: 'nav_movie',
+        colorSlot: 0,
+        total: 10,
+        unit: '部',
+        kind: ZoneKind.movies,
+      );
+      const fresh = ZoneTile(
+        id: 'fresh',
+        name: '新分区',
+        iconKey: 'nav_tv',
+        colorSlot: 1,
+        total: 8,
+        unit: '部',
+        kind: ZoneKind.series,
+      );
+      var recovered = false;
+      final data = _SwitchableHomeFakeData(const [cached], [
+        () async {
+          if (!recovered) throw TimeoutException('加载超时');
+          return _makeHomeData('新推荐', const [fresh]);
+        },
+      ]);
+      await tester.pumpWidget(
+        _wrapPhone(
+          EvPhoneHost(
+            services: EmbyViewServices(
+              sessionId: 'cold_cached_zones',
+              preferences: prefs,
+              accounts: accounts,
+              data: data,
+            ),
+            networkMonitor: net,
+            initialRoute: '/embyview/home',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final cachedZone = find.byKey(
+        const Key('ev_phone_offline_cached_zone_cached'),
+      );
+      expect(cachedZone, findsOneWidget);
+      final offlineCalls = data.homeCalls;
+
+      net.emit(PhoneNetworkKind.wifi);
+      await tester.pumpAndSettle();
+      expect(data.homeCalls, offlineCalls + 1);
+      expect(find.byKey(const Key('ev_phone_offline_notice')), findsNothing);
+      expect(find.text('重试'), findsOneWidget);
+      // 恢复联网后正文显示重试，底栏分区继续使用离线缓存。
+      final cachedTab = find.byKey(const Key('ev_phone_tab_cached'));
+      expect(cachedTab.hitTestable(), findsOneWidget);
+      expect(
+        find.descendant(of: cachedTab, matching: find.text('旧分区')),
+        findsOneWidget,
+      );
+
+      recovered = true;
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+      expect(data.homeCalls, offlineCalls + 2);
+      expect(find.text('重试'), findsNothing);
+      expect(find.text('旧分区'), findsNothing);
+      expect(cachedTab, findsNothing);
+      expect(find.byKey(const Key('ev_phone_tab_fresh')), findsOneWidget);
+      expect(find.text('新分区'), findsWidgets);
+      expect(find.text('新推荐'), findsWidgets);
+    });
+
     testWidgets(
       'R1-5c: switching to Downloads while reconnect refresh is in-flight still shows fresh HomeB upon returning (mid-session offline)',
       (tester) async {
