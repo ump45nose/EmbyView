@@ -3186,8 +3186,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final subFolder = job != null ? p.relative(job.directory(downloadsDir).path, from: downloadsDir.path)
           : phonePlan == null ? _buildSubFolder(fullItem)
           : 'EmbyViewPhone/${Uri.encodeComponent(_serverId)}/${Uri.encodeComponent(item.id)}';
-      final fileName = phonePlan == null ? _buildFileName(fullItem, quality)
+      var fileName = phonePlan == null ? _buildFileName(fullItem, quality)
           : 'media.${phonePlan.container}';
+      // A legal final name can still overflow the filesystem limit when the
+      // whole-file engine appends the resume checkpoint suffix.
+      if (PlatformDetection.isMacOS && ownedOriginal && phonePlan == null &&
+          utf8.encode('$fileName.partial.resume.json').length > 255) {
+        fileName = 'media${p.extension(fileName)}';
+      }
       late final Directory dir;
       if (job == null && phonePlan == null && PlatformDetection.isAndroid && _storagePath.isUsingMediaStore) {
         savePath = await MediaStoreService.getDownloadPath(
@@ -4863,7 +4869,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         .whereType<String>().toSet();
       await for (final entry in dir.list(recursive: true, followLinks: false)) {
         if (entry is File && !referenced.contains(entry.path)) {
-          if (PlatformDetection.isMacOS && RegExp(r'[.]invalid-[0-9]+$').hasMatch(entry.path)) {
+          if (PlatformDetection.isMacOS && isMacOriginalQuarantine(entry.path)) {
             continue;
           }
           // A plugin may have published a movie before saving its path. Only
@@ -5068,6 +5074,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final invalid = <String, FileStat>{};
     var failure = MacOriginalFileFailure.invalid;
     for (final candidate in paths.entries) {
+      if (isMacOriginalQuarantine(candidate.key)) continue;
       final file = File(candidate.key);
       if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
         continue;

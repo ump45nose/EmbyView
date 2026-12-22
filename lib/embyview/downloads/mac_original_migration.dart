@@ -7,6 +7,10 @@ import 'package:path/path.dart' as p;
 /// persisted a generation, media source and final path before completion.
 const evMacNativeOriginalKey = 'EmbyViewMacNativeOriginal';
 
+final _quarantineName = RegExp(r'(^invalid-[0-9]+[.]quarantine|[.]invalid-[0-9]+)$');
+
+bool isMacOriginalQuarantine(String path) => _quarantineName.hasMatch(p.basename(path));
+
 final _pluginName = RegExp(r'^com[.]bbflight[.]background_downloader[0-9]+$');
 
 enum MacOriginalFileFailure implements Exception {

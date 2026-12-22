@@ -6,6 +6,7 @@ import 'package:background_downloader/background_downloader.dart' as bgd;
 import 'package:path/path.dart' as p;
 
 import '../../../data/database/offline_database.dart';
+import '../../../util/platform_detection.dart';
 import '../../downloads/phone_transfer_hook.dart';
 import '../../downloads/segmented_transfer.dart';
 
@@ -34,7 +35,8 @@ Future<RetainedDownloadBytes> retainedDownloadBytes(
   final video = File(path);
   final finalBytes = await size(path);
   final partialBytes = row.downloadStatus != 2 &&
-          row.parsedMetadata[evSegmentedDownloadKey] != true
+          row.parsedMetadata[evSegmentedDownloadKey] != true &&
+          (!PlatformDetection.isMacOS || utf8.encode('${p.basename(path)}.partial').length <= 255)
       ? await size('$path.partial')
       : 0;
   var storage = finalBytes + partialBytes;

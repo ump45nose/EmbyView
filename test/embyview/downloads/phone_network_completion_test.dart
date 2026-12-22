@@ -955,6 +955,7 @@ void main() {
   for (final scenario in [
     'truncated file',
     'bad file header',
+    'bad file header under a 254-byte Chinese filename',
     'truncated file with only plugin size',
     'truncated file after worker stop failure',
     'truncated file with only source size',
@@ -975,8 +976,13 @@ void main() {
         request.response.add(bytes);
         await request.response.close();
       });
+      final longName = scenario.endsWith('Chinese filename');
+      final title = longName ? '影片${'a' * 244}' : 'Fixture';
+      final name = longName ? '$title.mkv' : 'original.mkv';
+      if (longName) expect(utf8.encode(name), hasLength(254));
       final item = {
         ...raw,
+        'Name': title,
         'MediaSources': [
           {'Id': 'source', 'Container': 'mkv', 'Size': bytes.length},
         ],
@@ -992,10 +998,10 @@ void main() {
       service.installPhoneTransfer(repo, hook, storage: _Storage(root));
       final job = (await repo.beginJob('ep'))!;
       final dir = await job.directory(root).create(recursive: true);
-      final bad = scenario == 'bad file header'
+      final bad = scenario.startsWith('bad file header')
           ? List.filled(bytes.length, 0)
           : bytes.sublist(0, 128);
-      final file = File('${dir.path}/original.mkv')..writeAsBytesSync(bad);
+      final file = File('${dir.path}/$name')..writeAsBytesSync(bad);
       final stopFails = scenario.endsWith('worker stop failure');
       final plugin = scenario.endsWith('plugin size') || stopFails;
       final unknown = scenario.endsWith('any known size');
@@ -1066,7 +1072,8 @@ void main() {
       expect(requests, [null]);
       expect(file.existsSync(), false);
       final isolated = dir.listSync().whereType<File>()
-          .singleWhere((entry) => entry.path.startsWith('${file.path}.invalid-'));
+          .singleWhere((entry) => entry.path.endsWith('.quarantine'));
+      expect(isolated.uri.pathSegments.last, matches(RegExp(r'^invalid-[0-9]+[.]quarantine$')));
       expect(isolated.readAsBytesSync(), bad);
       final done = (await repo.getItem('ep'))!;
       expect(done.downloadStatus, 2);

@@ -171,7 +171,9 @@ class PhoneOfflineRepository extends OfflineRepository {
               stat.changed != entry.value.changed || stat.size != entry.value.size) {
             throw MacOriginalFileFailure.unavailable;
           }
-          final isolated = '${file.path}.invalid-${DateTime.now().microsecondsSinceEpoch}';
+          final isolated = p.join(
+            file.parent.path, 'invalid-${DateTime.now().microsecondsSinceEpoch}.quarantine',
+          );
           if (FileSystemEntity.typeSync(isolated, followLinks: false) != FileSystemEntityType.notFound) {
             throw MacOriginalFileFailure.unavailable;
           }
