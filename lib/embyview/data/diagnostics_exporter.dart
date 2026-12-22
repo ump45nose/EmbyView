@@ -197,23 +197,46 @@ class EvDiagnosticsLog {
 }
 
 /// Prompts for a save location and exports sanitized diagnostic logs via
-/// [EvDiagnosticsExporter]. Shared by the macOS menu item and Settings → About.
+/// [EvDiagnosticsExporter]. Cancellation returns null. Save errors propagate to
+/// Settings → About or the macOS menu handler.
 Future<EvDiagnosticsExportResult?> evExportDiagnosticsViaDialog({
   EvDiagnosticsExporter exporter = const EvDiagnosticsExporter(),
   EvBuildInfo? buildInfo,
 }) async {
   final ts = DateTime.now().toIso8601String().replaceAll(':', '').split('.').first;
-  String? path;
-  try {
-    path = await FilePicker.saveFile(
-      dialogTitle: '导出诊断日志',
-      fileName: 'EmbyView-diagnostics-$ts.log',
-      type: FileType.custom,
-      allowedExtensions: const ['log', 'txt'],
-    );
-  } catch (_) {
-    return null;
+  final name = 'EmbyView-diagnostics-$ts.log';
+  Future<String?> save({Uint8List? bytes}) => FilePicker.saveFile(
+    dialogTitle: '导出诊断日志',
+    fileName: name,
+    type: FileType.custom,
+    allowedExtensions: const ['log', 'txt'],
+    bytes: bytes,
+  );
+
+  // Mobile pickers perform the write themselves. Their result can be a URI.
+  if (defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS) {
+    final temp = await Directory.systemTemp.createTemp('embyview-diagnostics-');
+    try {
+      final bundle = await exporter.exportSanitizedBundle(
+        destinationPath: p.join(temp.path, name),
+        buildInfo: buildInfo,
+      );
+      final bytes = await File(bundle.path).readAsBytes();
+      final path = await save(bytes: bytes);
+      if (path == null || path.isEmpty) return null;
+      return EvDiagnosticsExportResult(
+        path: path,
+        byteCount: bytes.length,
+        fileCount: bundle.fileCount,
+        entryCount: bundle.entryCount,
+      );
+    } finally {
+      await temp.delete(recursive: true);
+    }
   }
+
+  final path = await save();
   if (path == null || path.isEmpty) return null;
   return exporter.exportSanitizedBundle(
     destinationPath: path,

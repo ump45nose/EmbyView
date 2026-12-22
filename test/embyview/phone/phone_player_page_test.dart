@@ -57,6 +57,8 @@ class _FakePlatformBridge extends PhonePlayerPlatformBridge {
   double volume = 0.5;
   double initialBrightness = 0.4;
   double brightness = 0.4;
+  Duration brightnessDelay = Duration.zero;
+  Duration volumeDelay = Duration.zero;
   bool landscape = false;
   bool immersive = false;
   bool wakelock = false;
@@ -103,20 +105,13 @@ class _FakePlatformBridge extends PhonePlayerPlatformBridge {
     events.add('exit:done');
   }
 
-  final List<bool> interceptVolumeKeyCalls = [];
-
   @override
-  Future<void> setInterceptVolumeKeys(bool enabled) async {
-    interceptVolumeKeyCalls.add(enabled);
+  Future<double> getVolume() async {
+    if (volumeDelay != Duration.zero) {
+      await Future<void>.delayed(volumeDelay);
+    }
+    return volume;
   }
-
-  @override
-  Future<void> showBarsForSubpage() async {
-    interceptVolumeKeyCalls.add(false);
-  }
-
-  @override
-  Future<double> getVolume() async => volume;
 
   @override
   Future<void> setVolume(double level) async {
@@ -125,7 +120,12 @@ class _FakePlatformBridge extends PhonePlayerPlatformBridge {
   }
 
   @override
-  Future<double> getBrightness() async => brightness;
+  Future<double> getBrightness() async {
+    if (brightnessDelay != Duration.zero) {
+      await Future<void>.delayed(brightnessDelay);
+    }
+    return brightness;
+  }
 
   @override
   Future<void> setBrightness(double level) async {
@@ -3078,6 +3078,10 @@ void main() {
       // 真实章节名保留（含半角问号正常句子，显示「N · 名字」）
       expect(formatChapterDrawerLabel('你是谁?你在哪?', 0), '1 · 你是谁?你在哪?');
       expect(formatChapterDrawerLabel('What?', 0), '1 · What?');
+      expect(formatChapterDrawerLabel('Me? Us?', 0), '1 · Me? Us?');
+      expect(formatChapterDrawerLabel('A? B?', 0), '1 · A? B?');
+      expect(formatChapterDrawerLabel('我?You?', 0), '1 · 我?You?');
+      expect(formatChapterDrawerLabel('章\u0001节', 0), '第 1 章');
       expect(
         formatChapterDrawerLabel('Opening Titles', 0),
         '1 · Opening Titles',
@@ -3295,7 +3299,18 @@ void main() {
           mobileNetworkPlaybackPolicy: MobileNetworkPlaybackPolicy.original,
         ),
       );
-      final platform = _FakePlatformBridge();
+      // 使用实际的 Android 桥接，检查返回横屏时发出的系统调用。
+      const channel = MethodChannel('embyview/phone_player_hardware');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final interceptCalls = <bool>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'setInterceptVolumeKeys') {
+          interceptCalls.add(call.arguments['enabled'] as bool);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final session = _FakePlaybackSession(_playingSnapshot());
       final services = EmbyViewServices(
         preferences: prefs,
@@ -3313,7 +3328,6 @@ void main() {
                 pageBuilder: (_, _, _) => PhonePlayerPage(
                   session: session,
                   services: services,
-                  platformBridge: platform,
                   platformCoordinator: PhonePlayerPlatformCoordinator(),
                   networkMonitor: _CellularNetwork(),
                   cellPillDuration: const Duration(seconds: 30),
@@ -3330,30 +3344,26 @@ void main() {
       await tester.tap(find.byKey(const Key('phone_cell_pill_change')));
       await tester.pump();
       await tester.pumpAndSettle();
-      expect(session.pauseCalls, 1, reason: 'pauseCalls=${session.pauseCalls}, calls=${platform.interceptVolumeKeyCalls}');
-      expect(platform.interceptVolumeKeyCalls, contains(false));
+      expect(session.pauseCalls, 1);
       expect(find.text('只在 Wi-Fi 播放'), findsOneWidget);
-      expect(platform.interceptVolumeKeyCalls.last, isFalse);
+      expect(interceptCalls.last, isFalse);
 
       // 退后台再回前台 -> 设置页仍在最前面，不应重新开启音量键拦截
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump();
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
-      expect(platform.interceptVolumeKeyCalls.last, isFalse);
+      expect(interceptCalls.last, isFalse);
 
-      // 返回播放页后，退后台再回前台应正常恢复音量键拦截
+      // 关闭设置页就应恢复音量键拦截。
       Navigator.of(tester.element(find.text('只在 Wi-Fi 播放'))).pop();
       await tester.pumpAndSettle();
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await tester.pump();
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
-      expect(platform.interceptVolumeKeyCalls.last, isTrue);
+      expect(interceptCalls.last, isTrue);
 
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 350));
       await session.close();
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     testWidgets('W4.6-R2 系统手势区超过固定留白（上下 64/112）时不触发亮度或音量', (tester) async {
       tester.view.physicalSize = const Size(844, 390);
@@ -3412,47 +3422,60 @@ void main() {
       await session.close();
     });
 
-    testWidgets('W4.6-R2 起手拖动音量直接使用按下时刚读到的最新音量作为起点', (tester) async {
-      tester.view.physicalSize = const Size(844, 390);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+    for (final slowBrightness in [true, false]) {
+      testWidgets(slowBrightness
+          ? 'W5.1 亮度延迟时起手拖动音量使用刚读到的音量'
+          : 'W5.1 音量延迟时起手拖动亮度使用刚读到的亮度', (tester) async {
+        tester.view.physicalSize = const Size(844, 390);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
 
-      final platform = _FakePlatformBridge();
-      final session = _FakePlaybackSession(_playingSnapshot());
-      final services = EmbyViewServices(
-        preferences: FakePreferences(),
-        accounts: FakeAccounts(),
-      );
+        final platform = _FakePlatformBridge();
+        final session = _FakePlaybackSession(_playingSnapshot());
+        final services = EmbyViewServices(
+          preferences: FakePreferences(),
+          accounts: FakeAccounts(),
+        );
 
-      await tester.pumpWidget(
-        wrapLandscape(
-          PhonePlayerPage(
-            session: session,
-            services: services,
-            platformBridge: platform,
-            platformCoordinator: PhonePlayerPlatformCoordinator(),
-            initialControlsVisible: false,
+        await tester.pumpWidget(
+          wrapLandscape(
+            PhonePlayerPage(
+              session: session,
+              services: services,
+              platformBridge: platform,
+              platformCoordinator: PhonePlayerPlatformCoordinator(),
+              initialControlsVisible: false,
+            ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      // 模拟外部把系统音量调到 0（未触发页面 rebuild）
-      platform.volume = 0.0;
+        // 进入播放后，系统值被外部调为 0，另一个通道延迟 80ms。
+        const delay = Duration(milliseconds: 80);
+        platform.volume = 0;
+        platform.brightness = 0;
+        if (slowBrightness) {
+          platform.brightnessDelay = delay;
+        } else {
+          platform.volumeDelay = delay;
+        }
+        final finger = await tester.startGesture(
+          Offset(slowBrightness ? 660 : 200, 200),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+        await finger.moveBy(const Offset(0, -30));
+        await finger.up();
+        await tester.pump();
 
-      // 按下屏幕触发重新读取音量，等待 40ms 后上滑 30dp
-      final finger = await tester.startGesture(const Offset(660, 200));
-      await tester.pump(const Duration(milliseconds: 40));
-      await finger.moveBy(const Offset(0, -30));
-      await finger.up();
-      await tester.pump();
-
-      // 起点为 0.0，上滑 30 / (390 * 0.65) ≈ 0.118 -> 吸附到 2/15 ≈ 0.1333（而非旧 0.5 起的 ~0.6）
-      expect(platform.volumeChanges, isNotEmpty);
-      expect(platform.volumeChanges.last, closeTo(2 / 15, 0.01));
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await session.close();
-    });
+        if (slowBrightness) {
+          expect(platform.volumeChanges.last, closeTo(2 / 15, 0.01));
+        } else {
+          expect(platform.brightnessChanges.last, closeTo(30 / (390 * 0.65), 0.01));
+        }
+        await tester.pump(delay);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await session.close();
+      });
+    }
   });
 }

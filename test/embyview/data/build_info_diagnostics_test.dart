@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/data/build_info.dart';
 import 'package:moonfin/data/services/log_service.dart';
@@ -7,6 +10,84 @@ import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('W5.1 手机导出诊断日志', () {
+    const channel = MethodChannel('miguelruivo.flutter.plugins.filepicker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late Directory temp;
+    late EvDiagnosticsExporter exporter;
+    Uint8List? received;
+    String? destination;
+    var fail = false;
+
+    setUp(() async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      temp = await Directory.systemTemp.createTemp('ev_dialog_test_');
+      final logs = await temp.createTemp('logs_');
+      await File(p.join(logs.path, 'recent.log')).writeAsString('文件日志');
+      exporter = EvDiagnosticsExporter(
+        logDirectoriesLoader: () async => [logs],
+        recentInMemoryEntriesLoader: () => [
+          (time: DateTime.now(), line: '内存日志 password=fixture'),
+        ],
+      );
+      received = null;
+      destination = null;
+      fail = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'save');
+        received = call.arguments['bytes'] as Uint8List?;
+        if (fail) throw PlatformException(code: 'save_failed');
+        return destination;
+      });
+    });
+    tearDown(() async {
+      messenger.setMockMethodCallHandler(channel, null);
+      debugDefaultTargetPlatformOverride = null;
+      await temp.delete(recursive: true);
+    });
+
+    Future<EvDiagnosticsExportResult?> export() => IOOverrides.runZoned(
+      () => evExportDiagnosticsViaDialog(exporter: exporter),
+      getSystemTempDirectory: () => temp,
+    );
+
+    void checkCleanup() {
+      expect(received, isNotEmpty);
+      expect(temp.listSync(recursive: true), hasLength(2)); // 仅剩输入目录与源日志
+    }
+
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      test('$platform 保存脱敏字节，统计与实际内容一致', () async {
+        debugDefaultTargetPlatformOverride = platform;
+        destination = 'picked.log';
+        final result = await export();
+        checkCleanup();
+        final body = utf8.decode(received!);
+        expect(body, contains('文件日志'));
+        expect(body, contains('内存日志'));
+        expect(body, isNot(contains('fixture')));
+        expect(result!.path, destination);
+        expect(result.byteCount, received!.length);
+        expect(result.fileCount, 1);
+        expect(result.entryCount, 1);
+      });
+    }
+
+    test('取消返回 null，清理临时文件', () async {
+      expect(await export(), isNull);
+      checkCleanup();
+    });
+
+    test('保存异常传给设置逻辑，清理临时文件', () async {
+      fail = true;
+      await expectLater(export(), throwsA(isA<PlatformException>()));
+      checkCleanup();
+    });
+  });
+
   group('EvBuildInfo', () {
     test('falls back to default version when environment defines are empty', () {
       const info = EvBuildInfo(version: '', commit: '');
