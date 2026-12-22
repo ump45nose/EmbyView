@@ -59,6 +59,9 @@ class _FakeData implements EmbyViewData {
   );
 
   @override Future<List<ZoneTile>> zones() async => _kZones;
+  @override Future<SearchLanding> searchLanding({String? zoneId}) async => SearchLanding(
+    shelves: [HomeShelf(id: 'recent', title: '最近添加', items: [_card(1, prefix: 'search')])],
+  );
   @override Future<HomeData> home({required ShelfSort seriesSort}) async {
     final c = _card(1, prefix: 'home');
     return HomeData(
@@ -1115,11 +1118,22 @@ void main() {
       WidgetTester tester,
       EvShellController shell, {
       required Size viewport,
+      required String cardId,
       required bool expandByEsc,
       required NavRailMode expectedCollapsedMode,
       required String label,
     }) async {
       final nav = shell.navLogic!;
+      final card = find.byWidgetPredicate((w) => w is EvCard && w.card.id == cardId);
+      expect(card, findsOneWidget, reason: label);
+      await tester.ensureVisible(card);
+      await settle(tester);
+      final node = FocusManager.instance.rootScope.descendants.singleWhere(
+        (n) => n.context?.findAncestorWidgetOfExactType<EvCard>()?.card.id == cardId && n.canRequestFocus,
+      );
+      node.requestFocus();
+      await settle(tester);
+      expect(FocusManager.instance.primaryFocus, same(node), reason: '$label: start on $cardId');
       if (expandByEsc) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       } else {
@@ -1150,6 +1164,7 @@ void main() {
 
       final menuFinder = find.byKey(const Key('ev_avatar_menu'));
       expect(menuFinder, findsOneWidget, reason: '$label: avatar menu should open');
+      expect(node.hasPrimaryFocus, isFalse, reason: '$label: menu takes focus');
       final menuRect = tester.getRect(menuFinder);
       final collapsedAvatarRect = tester.getRect(avatarRowFinder);
       final scale = EvScale.of(tester.element(avatarRowFinder));
@@ -1182,15 +1197,10 @@ void main() {
       // Esc closes menu and keeps rail collapsed/dots
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settle(tester, 450);
+      await tester.pump();
       expect(find.byKey(const Key('ev_avatar_menu')), findsNothing, reason: '$label: Esc should close menu');
       expect(nav.state.railMode, expectedCollapsedMode, reason: '$label: rail should remain closed');
-      final restoredFocus = FocusManager.instance.primaryFocus;
-      expect(restoredFocus, isNotNull, reason: '$label: focus should be restored after closing menu');
-      expect(
-        restoredFocus!.debugLabel,
-        isNot('ev_side_rail_scope'),
-        reason: '$label: focus should return to page content, not rail',
-      );
+      expect(FocusManager.instance.primaryFocus, same(node), reason: '$label: return to $cardId');
     }
 
     for (final preset in const [
@@ -1208,6 +1218,7 @@ void main() {
           viewport: preset.size,
           expandByEsc: true,
           expectedCollapsedMode: NavRailMode.collapsed,
+          cardId: 'cw_2',
           label: '${preset.name} Home',
         );
 
@@ -1220,6 +1231,7 @@ void main() {
           viewport: preset.size,
           expandByEsc: true,
           expectedCollapsedMode: NavRailMode.dots,
+          cardId: 'zcw_movie_1',
           label: '${preset.name} Zone',
         );
 
@@ -1243,6 +1255,7 @@ void main() {
           viewport: preset.size,
           expandByEsc: false,
           expectedCollapsedMode: NavRailMode.dots,
+          cardId: 'w_1',
           label: '${preset.name} Wall',
         );
 
@@ -1256,6 +1269,7 @@ void main() {
           viewport: preset.size,
           expandByEsc: false,
           expectedCollapsedMode: NavRailMode.dots,
+          cardId: 'sim_1',
           label: '${preset.name} Detail',
         );
 
@@ -1268,10 +1282,27 @@ void main() {
           viewport: preset.size,
           expandByEsc: true,
           expectedCollapsedMode: NavRailMode.dots,
+          cardId: 'search_1',
           label: '${preset.name} Search',
         );
       });
     }
+
+    testWidgets('Top-bar avatar Esc restores page focus without opening the rail', (tester) async {
+      final env = await pumpRealHost(tester);
+      final before = FocusManager.instance.primaryFocus;
+      expect(before, isNotNull);
+      await tester.tap(find.byKey(const Key('ev_topbar_avatar')));
+      await settle(tester, 450);
+      expect(find.byKey(const Key('ev_avatar_menu')), findsOneWidget);
+      expect(before!.hasPrimaryFocus, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, 450);
+      await tester.pump();
+      expect(find.byKey(const Key('ev_avatar_menu')), findsNothing);
+      expect(env.shell.navLogic!.state.railMode, NavRailMode.collapsed);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ev_shell_scope');
+    });
 
     testWidgets('A9: opening rail avatar menu on Home leaves no stale flag when entering Detail', (tester) async {
       final env = await pumpRealHost(tester);

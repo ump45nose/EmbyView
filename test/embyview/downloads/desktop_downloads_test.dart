@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -12,15 +13,26 @@ import 'package:moonfin/data/database/offline_database.dart';
 import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/services/download_service.dart';
 import 'package:moonfin/data/services/sync_service.dart';
+import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/contracts/host.dart';
+import 'package:moonfin/embyview/contracts/preferences.dart';
+import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/downloads/download_platform.dart';
 import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
 import 'package:moonfin/embyview/downloads/verified_publication.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
+import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
+import 'package:moonfin/embyview/ui/downloads/ev_downloads_page.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
+import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _Accounts extends Mock implements EmbyViewAccounts {}
+
+class _Preferences extends Mock implements EmbyViewPreferences {}
 
 class _Client extends Mock implements MediaServerClient {}
 
@@ -82,6 +94,78 @@ void main() {
       );
     },
   );
+
+  testWidgets('settings refresh the mounted downloads limit for the active account', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'pref_last_server_id': 'server',
+      'pref_last_user_id': 'user',
+    });
+    final store = PreferenceStore();
+    await store.init();
+    final prefs = UserPreferences(store);
+    GetIt.instance.registerSingleton<UserPreferences>(prefs);
+    final db = OfflineDatabase(NativeDatabase.memory());
+    final service = _Service(), client = _Client();
+    when(() => service.activeDownloads).thenReturn({});
+    when(() => service.phoneStorageShortfalls).thenReturn({});
+    when(() => service.recoverPhoneSegmentTasks()).thenAnswer((_) async {});
+    final downloads = DownloadsLogic(
+      client: client,
+      repository: DownloadPlatform.desktop.repository(db, 'server', 'user')!,
+      service: service,
+      transfer: _Transfer(),
+      prefs: prefs,
+      sync: _Sync(),
+      isAnime: (_) => false,
+      supportsWifiOnly: false,
+      network: _Network(),
+    );
+    DownloadsLogic.current = downloads;
+    addTearDown(() async {
+      downloads.dispose();
+      await SyncService.closePhoneWrites(client);
+      await db.close();
+      await GetIt.instance.unregister<UserPreferences>();
+    });
+    await tester.runAsync(downloads.start);
+    final accounts = _Accounts(), preferences = _Preferences();
+    when(() => accounts.snapshot).thenReturn(const AccountSnapshot(phase: AccountPhase.signedIn));
+    when(() => accounts.changes).thenAnswer((_) => const Stream.empty());
+    when(() => preferences.current).thenReturn(const LocalPreferences());
+    when(() => preferences.changes).thenAnswer((_) => const Stream.empty());
+    final settings = SettingsLogic(
+      services: EmbyViewServices(accounts: accounts, preferences: preferences),
+    );
+    addTearDown(settings.dispose);
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const MediaQuery(
+      data: MediaQueryData(size: Size(1440, 900)),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: EvThemeScope(
+          themeMode: ThemeMode.cinema,
+          child: EvScaleScope(sizeClass: EvSizeClass.desk, child: EvDownloadsPage()),
+        ),
+      ),
+    ));
+    expect(find.text('/ 40 GB'), findsOneWidget);
+    await tester.runAsync(() async {
+      final refreshed = Completer<void>();
+      void onChanged() {
+        if (downloads.limitMb == 20 * 1024 && !refreshed.isCompleted) refreshed.complete();
+      }
+      downloads.addListener(onChanged);
+      await settings.setDownloadLimitMb(20 * 1024);
+      await refreshed.future.timeout(const Duration(seconds: 3));
+      downloads.removeListener(onChanged);
+    });
+    await tester.pump();
+    expect(find.text('/ 20 GB'), findsOneWidget);
+    expect(find.text('/ 40 GB'), findsNothing);
+    await settings.refreshDownloadPrefs();
+    expect(settings.state.downloadLimitMb, 20 * 1024);
+  });
 
   for (final platform in [
     DownloadPlatform.desktop,
