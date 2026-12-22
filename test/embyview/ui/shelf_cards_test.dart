@@ -261,6 +261,36 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('ev_shelf_header_slider')), findsOneWidget);
         expect(find.byKey(const ValueKey('ev_shelf_scrollbar_opacity')), findsNothing);
+        // Slider sits right-aligned next to 「查看全部」 without overlapping title or button.
+        final titleRect = tester.getRect(find.text('热门电影'));
+        final sliderRect = tester.getRect(find.byKey(const ValueKey('ev_shelf_header_slider')));
+        final moreRect = tester.getRect(find.byKey(const ValueKey('ev_shelf_more')));
+        final scale = EvScale.fromSize(size);
+        expect(sliderRect.left, greaterThan(titleRect.right));
+        expect(sliderRect.right, lessThanOrEqualTo(moreRect.left));
+        expect(moreRect.right, closeTo(size.width - scale.gutter, 1.5));
+
+        // 2b. Without 「查看全部」, slider sits flush against the right gutter (1239..1617 @ 1728w).
+        const desk1728 = Size(1728, 945);
+        tester.view.physicalSize = desk1728;
+        final shelfCtrlNoMore = ScrollController();
+        addTearDown(shelfCtrlNoMore.dispose);
+        await tester.pumpWidget(
+          _harness(
+            size: desk1728,
+            child: EvShelf(
+              title: '继续观看',
+              items: many,
+              style: EvCardStyle.landscape,
+              controller: shelfCtrlNoMore,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final sliderNoMoreRect = tester.getRect(find.byKey(const ValueKey('ev_shelf_header_slider')));
+        expect(sliderNoMoreRect.right, closeTo(1617.3, 1.5));
+        expect(sliderNoMoreRect.left, closeTo(1240.7, 3.0));
+        tester.view.physicalSize = size;
 
         // 3. Standalone EvShelfScrollbar (used by detail/collection rows) still supports hover, scroll, click & drag.
         final controller = ScrollController();

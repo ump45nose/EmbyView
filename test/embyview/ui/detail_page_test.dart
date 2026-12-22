@@ -2219,69 +2219,37 @@ void main() {
           expect(identical(built, sentinel), isTrue);
         }
 
-        // 3. All 3 overflowing horizontal tracks render EvShelfScrollbar with opacity 0.0 at rest.
+        // 3. All 3 overflowing horizontal tracks render right-aligned header sliders (no bottom scrollbar).
         final episodesSection = find.byKey(const Key('ev_detail_episodes_section'));
         final similarShelf = find.byKey(const Key('ev_detail_similar_shelf'));
         final peopleShelf = find.byKey(const Key('ev_detail_people_shelf'));
-        AnimatedOpacity opacityIn(Finder container) {
-          final f = find.descendant(
-            of: container,
-            matching: find.byKey(const ValueKey('ev_shelf_scrollbar_opacity')),
+        expect(find.byKey(const ValueKey('ev_shelf_scrollbar_opacity')), findsNothing);
+        for (final section in [episodesSection, similarShelf, peopleShelf]) {
+          final sliderFinder = find.descendant(
+            of: section,
+            matching: find.byKey(const ValueKey('ev_shelf_header_slider')),
           );
-          expect(f, findsOneWidget);
-          return tester.widget<AnimatedOpacity>(f);
+          expect(sliderFinder, findsOneWidget);
         }
 
-        expect(opacityIn(episodesSection).opacity, 0.0);
-        expect(
-          find.descendant(
-            of: similarShelf,
-            matching: find.byKey(const ValueKey('ev_shelf_header_slider')),
-          ),
-          findsOneWidget,
+        // 4. Similar and people sliders sit flush right against the quiet gutter (never centered).
+        final quietGutter = EvScale.fromSize(const Size(1440, 900), quietNav: true).gutter;
+        final similarSliderRect = tester.getRect(
+          find.descendant(of: similarShelf, matching: find.byKey(const ValueKey('ev_shelf_header_slider'))),
         );
-        expect(
-          find.descendant(
-            of: peopleShelf,
-            matching: find.byKey(const ValueKey('ev_shelf_header_slider')),
-          ),
-          findsOneWidget,
-        );
+        expect(similarSliderRect.right, closeTo(1440.0 - quietGutter, 1.5));
 
-        // 4. Horizontal scroll on episodes track reveals scrollbar transiently, then hides after idle timeout.
+        // 5. Horizontal scroll on episodes track advances its header slider offset.
+        final epSliderBefore = tester.widget<EvShelfHeaderSlider>(
+          find.descendant(of: episodesSection, matching: find.byKey(const ValueKey('ev_shelf_header_slider'))),
+        );
         final epTrack = tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_detail_episodes_track')));
-        epTrack.controller!.jumpTo(120);
-        await tester.pump();
-        expect(opacityIn(episodesSection).opacity, 1.0);
-        await tester.pump(const Duration(milliseconds: 950));
+        epTrack.controller!.jumpTo(epTrack.controller!.offset + 240);
         await tester.pumpAndSettle();
-        expect(opacityIn(episodesSection).opacity, 0.0);
-
-        // 5. Hover reveals scrollbar for episodes, similar, and people shelves; unhover hides again.
-        final scroller = tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_detail_scroller'))).controller!;
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        await mouse.addPointer(location: const Offset(-10, -10));
-        addTearDown(mouse.removePointer);
-
-        Future<void> verifyHoverToggle(Finder sectionFinder) async {
-          await tester.ensureVisible(sectionFinder);
-          await tester.pumpAndSettle();
-          expect(opacityIn(sectionFinder).opacity, 0.0);
-
-          await mouse.moveTo(tester.getCenter(sectionFinder));
-          await tester.pumpAndSettle();
-          expect(opacityIn(sectionFinder).opacity, 1.0);
-
-          await mouse.moveTo(const Offset(-10, -10));
-          await tester.pumpAndSettle();
-          // Wait out episode hover delay timer if triggered on episodes section.
-          await tester.pump(const Duration(milliseconds: 950));
-          await tester.pumpAndSettle();
-          expect(opacityIn(sectionFinder).opacity, 0.0);
-        }
-
-        await verifyHoverToggle(episodesSection);
-        expect(scroller, isNotNull);
+        final epSliderAfter = tester.widget<EvShelfHeaderSlider>(
+          find.descendant(of: episodesSection, matching: find.byKey(const ValueKey('ev_shelf_header_slider'))),
+        );
+        expect(epSliderAfter.offset, greaterThan(epSliderBefore.offset));
       },
     );
 

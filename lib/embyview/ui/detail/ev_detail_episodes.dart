@@ -82,13 +82,44 @@ class EvDetailEpisodesSection extends StatefulWidget {
 class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
   final _track = ScrollController();
   bool _hovered = false;
-  int _metricsRev = 0;
+  double? _sliderFraction;
+  double _sliderOffset = 0.0;
   String? _autoScrolledSeasonId;
 
   @override
   void initState() {
     super.initState();
+    _track.addListener(_syncHeaderSlider);
     _scheduleAutoScrollToNextUp();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncHeaderSlider());
+  }
+
+  void _syncHeaderSlider() {
+    if (!mounted || !_track.hasClients) return;
+    final pos = _track.position;
+    if (!pos.hasContentDimensions || !pos.hasViewportDimension) return;
+    final max = pos.maxScrollExtent;
+    final vw = pos.viewportDimension;
+    if (max <= 1.0 || vw <= 0) {
+      if (_sliderFraction != null) {
+        setState(() {
+          _sliderFraction = null;
+          _sliderOffset = 0.0;
+        });
+      }
+      return;
+    }
+    final frac = (vw / (vw + max)).clamp(0.08, 1.0);
+    final ratio = (pos.pixels / max).clamp(0.0, 1.0);
+    final off = ratio * (1.0 - frac);
+    if (_sliderFraction == null ||
+        (_sliderFraction! - frac).abs() > 0.005 ||
+        (_sliderOffset - off).abs() > 0.005) {
+      setState(() {
+        _sliderFraction = frac;
+        _sliderOffset = off;
+      });
+    }
   }
 
   @override
@@ -107,7 +138,9 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
 
   @override
   void dispose() {
-    _track.dispose();
+    _track
+      ..removeListener(_syncHeaderSlider)
+      ..dispose();
     super.dispose();
   }
 
@@ -216,6 +249,11 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
         padding: EdgeInsets.only(bottom: s.rem(1.5)),
         child: LayoutBuilder(builder: (ctx, c) {
           final vw = c.hasBoundedWidth && c.maxWidth > 0 ? c.maxWidth : s.size.width;
+          final rowInnerW = math.max(0.0, vw - g * 2);
+          final hasSlider = !hasError && !(widget.loadingEpisodes && eps.isEmpty) && _sliderFraction != null && _sliderFraction! > 0;
+          final sliderW = hasSlider
+              ? (rowInnerW * 0.25).clamp(s.rem(4.0), s.rem(s.isBig ? 14.0 : 24.0))
+              : 0.0;
           final cardW = s.isBig ? s.episodeCardWidth : s.rem(17.0);
           final gap = s.isBig ? s.cardGap : s.rem(1.1);
 
@@ -223,7 +261,7 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Season header row: glass pill of season tabs with inline progress + right AI pill
+              // Season header row: glass pill of season tabs with inline progress + right position slider & AI pill
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: g),
                 child: SizedBox(
@@ -253,6 +291,15 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
                           ),
                         ),
                       ),
+                      if (hasSlider) ...[
+                        SizedBox(width: s.rem(1.0)),
+                        EvShelfHeaderSlider(
+                          key: const ValueKey('ev_shelf_header_slider'),
+                          width: sliderW,
+                          offset: _sliderOffset,
+                          fraction: _sliderFraction!,
+                        ),
+                      ],
                       if (widget.subtitlesEnabled && !hasError) ...[
                         SizedBox(width: s.rem(0.75)),
                         _AiSeasonPill(
@@ -303,9 +350,7 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
                   children: [
                     NotificationListener<ScrollMetricsNotification>(
                       onNotification: (_) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) setState(() => _metricsRev++);
-                        });
+                        WidgetsBinding.instance.addPostFrameCallback((_) => _syncHeaderSlider());
                         return false;
                       },
                       child: ScrollConfiguration(
@@ -367,15 +412,6 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
                         ),
                       ),
                   ],
-                ),
-                Transform.translate(
-                  offset: Offset(0, -s.rem(0.375)),
-                  child: EvShelfScrollbar(
-                    controller: _track,
-                    shelfHovered: _hovered,
-                    margin: EdgeInsets.symmetric(horizontal: g),
-                    metricsRevision: _metricsRev,
-                  ),
                 ),
               ],
             ],

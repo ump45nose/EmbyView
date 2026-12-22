@@ -61,82 +61,61 @@ class EvShelfHeader extends StatelessWidget {
             ? constraints.maxWidth
             : s.size.width;
         final sliderW = hasSlider
-            ? (maxW * 0.25).clamp(s.rem(4.0), s.rem(s.isBig ? 14.0 : 22.0))
+            ? (maxW * 0.25).clamp(s.rem(4.0), s.rem(s.isBig ? 14.0 : 24.0))
             : 0.0;
         return Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Flexible(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Flexible(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: titleStyle,
-                    ),
-                  ),
-                  if (newBadge != null && newBadge!.isNotEmpty) ...[
-                    SizedBox(width: s.rem(0.625)),
-                    Text(
-                      newBadge!,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: t.bodyStyle(
-                        s.fontAux,
-                        fontWeight: FontWeight.w600,
-                        color: t.isPaper ? newBadgePaper : newBadgeCinema,
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: titleStyle,
                       ),
                     ),
+                    if (newBadge != null && newBadge!.isNotEmpty) ...[
+                      SizedBox(width: s.rem(0.625)),
+                      Text(
+                        newBadge!,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: t.bodyStyle(
+                          s.fontAux,
+                          fontWeight: FontWeight.w600,
+                          color: t.isPaper ? newBadgePaper : newBadgeCinema,
+                        ),
+                      ),
+                    ],
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      SizedBox(width: s.rem(0.625)),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: t.bodyStyle(s.fontAux, color: t.ink3),
+                      ),
+                    ],
                   ],
-                  if (subtitle != null && subtitle!.isNotEmpty) ...[
-                    SizedBox(width: s.rem(0.625)),
-                    Text(
-                      subtitle!,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: t.bodyStyle(s.fontAux, color: t.ink3),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
-            SizedBox(width: s.rem(1.0)),
-            const Spacer(),
+            if (hasSlider || showAllLabel.isNotEmpty)
+              SizedBox(width: s.rem(1.0)),
             if (hasSlider)
-              Container(
+              EvShelfHeaderSlider(
                 key: const ValueKey('ev_shelf_header_slider'),
                 width: sliderW,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: t.fill2,
-                  borderRadius: BorderRadius.circular(99),
-                ),
-                child: LayoutBuilder(
-                  builder: (_, sliderConstraints) {
-                    final w = sliderConstraints.maxWidth;
-                    return Stack(
-                      children: [
-                        Positioned(
-                          left: w * thumbStart,
-                          top: 0,
-                          bottom: 0,
-                          width: w * thumbFrac,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: t.ink2,
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
+                offset: thumbStart,
+                fraction: thumbFrac,
               ),
             if (hasSlider && showAllLabel.isNotEmpty) SizedBox(width: s.rem(0.5)),
             if (showAllLabel.isNotEmpty)
@@ -149,6 +128,55 @@ class EvShelfHeader extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class EvShelfHeaderSlider extends StatelessWidget {
+  const EvShelfHeaderSlider({
+    super.key,
+    required this.width,
+    required this.offset,
+    required this.fraction,
+  });
+
+  final double width;
+  final double offset;
+  final double fraction;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EvTheme.of(context);
+    final thumbFrac = fraction.clamp(0.08, 1.0);
+    final thumbStart = offset.clamp(0.0, (1.0 - thumbFrac).clamp(0.0, 1.0));
+    return Container(
+      width: width,
+      height: 4,
+      decoration: BoxDecoration(
+        color: t.fill2,
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: LayoutBuilder(
+        builder: (_, sliderConstraints) {
+          final w = sliderConstraints.maxWidth;
+          return Stack(
+            children: [
+              Positioned(
+                left: w * thumbStart,
+                top: 0,
+                bottom: 0,
+                width: w * thumbFrac,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: t.ink2,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
