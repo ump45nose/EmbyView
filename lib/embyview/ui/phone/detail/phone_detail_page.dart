@@ -481,6 +481,7 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
           PhonePosterBackdrop(
             image: state.backdrop,
             scrollOffsetListenable: _scrollOffsetNotifier,
+            paperTopBrightenFraction: 0.14,
             paperFadeStart: 0.24,
             paperFadeEnd: 0.44,
             cinemaFadeStart: 0.30,

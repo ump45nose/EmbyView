@@ -213,6 +213,7 @@ class PhoneTopBar extends StatelessWidget {
               key: const Key('ev_phone_top_search'),
               icon: EvIcons.navSearch,
               semanticLabel: '搜索',
+              active: theme.isPaper,
               onTap: config.onOpenSearch,
             ),
             const SizedBox(width: 6),
@@ -290,11 +291,13 @@ class _TopBarGlassCircleButton extends StatelessWidget {
     super.key,
     required this.icon,
     required this.semanticLabel,
+    this.active = false,
     this.onTap,
   });
 
   final EvIconData icon;
   final String semanticLabel;
+  final bool active;
   final VoidCallback? onTap;
 
   @override
@@ -315,7 +318,7 @@ class _TopBarGlassCircleButton extends StatelessWidget {
         icon,
         size: 24,
         color: theme.ink,
-        active: false,
+        active: active,
       ),
     );
     return Semantics(

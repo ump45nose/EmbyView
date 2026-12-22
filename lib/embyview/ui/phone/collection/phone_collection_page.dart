@@ -219,6 +219,7 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
             scrollOffsetListenable: _scrollOffset,
             paperFadeStart: 0.24,
             paperFadeEnd: 0.44,
+            paperTopBrightenFraction: 0.14,
             cinemaFadeStart: 0.28,
             cinemaFadeEnd: 0.66,
           ),

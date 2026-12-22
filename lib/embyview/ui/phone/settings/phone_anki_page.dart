@@ -106,6 +106,7 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
     final onRetryPush = widget.onRetryPush;
     final onInstallAnki = widget.onInstallAnki;
     final theme = EvTheme.of(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
     return PhoneSystemUiRegion(
       child: ColoredBox(
         key: const Key('ev_phone_anki_page'),
@@ -118,7 +119,7 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
               tracker: _scrollOffset,
               child: SingleChildScrollView(
             key: const Key('ev_phone_anki_scroll'),
-            padding: const EdgeInsets.only(bottom: 72),
+            padding: EdgeInsets.only(bottom: 32 + bottomPad),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -382,7 +383,6 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
               onPressed: onBack,
             ),
           ),
-          const PhoneBottomFade(height: 60),
         ],
       ),
     ),

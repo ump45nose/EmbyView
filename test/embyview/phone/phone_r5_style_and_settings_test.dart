@@ -13,10 +13,13 @@ import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_page.dart';
+import 'package:moonfin/embyview/ui/phone/kit/phone_metrics.dart';
+import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
 import 'package:moonfin/embyview/ui/phone/phone_host.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_controls.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_page.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_view.dart';
+import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
@@ -933,6 +936,216 @@ void main() {
           ),
           findsOneWidget,
         );
+      },
+    );
+
+    testWidgets(
+      '返修1：账户页分组小标题双主题统一、无拖动手把、折角排序按钮与手机文案',
+      (tester) async {
+        for (final mode in [ThemeMode.cinema, ThemeMode.paper]) {
+          final accounts = _InteractiveFakeAccounts(
+            const AccountSnapshot(
+              phase: AccountPhase.signedIn,
+              current: AccountProfile(
+                id: 'u1',
+                displayName: '测试用户',
+                serverId: 's1',
+                hasPassword: true,
+              ),
+              profiles: [
+                AccountProfile(
+                  id: 'u1',
+                  displayName: '测试用户',
+                  serverId: 's1',
+                  hasPassword: true,
+                ),
+              ],
+              serverName: '家庭影院',
+              serverAddress: 'https://lan.example.invalid:8096',
+              addresses: [
+                ServerAddressEntry(
+                  id: 'a1',
+                  url: 'https://lan.example.invalid:8096',
+                  label: '局域网',
+                ),
+                ServerAddressEntry(
+                  id: 'a2',
+                  url: 'http://192.0.2.1:8096',
+                  label: '备用',
+                ),
+              ],
+              activeAddress: ServerAddressEntry(
+                id: 'a1',
+                url: 'https://lan.example.invalid:8096',
+                label: '局域网',
+              ),
+              connection: ConnectionState.connected,
+            ),
+          );
+          final prefs = _InteractiveFakePreferences(const LocalPreferences());
+          final data = _InteractiveFakeData(prefs);
+          final services = EmbyViewServices(
+            accounts: accounts,
+            preferences: prefs,
+            data: data,
+          );
+          final logic = SettingsLogic(
+            services: services,
+            diagnosticsExporter: EvDiagnosticsExporter(
+              logDirectoriesLoader: () async => const [],
+              recentInMemoryEntriesLoader: () => const [],
+            ),
+          );
+          addTearDown(() async {
+            logic.dispose();
+            await prefs.close();
+            await accounts.close();
+          });
+          await logic.load();
+
+          await tester.pumpWidget(
+            _wrapViewport(
+              PhoneSettingsView(
+                key: ValueKey(mode),
+                services: services,
+                settingsLogic: logic,
+              ),
+              size: const Size(411, 914),
+              themeMode: mode,
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(const Key('ev_phone_settings_sec_account')),
+          );
+          await tester.pumpAndSettle();
+
+          // Item 2: Both section headers share identical left edge (20dp) & small bold muted style
+          final h1 = find.text('服务器');
+          final h2 = find.text('这台手机上保存的账号');
+          expect(h1, findsOneWidget);
+          expect(h2, findsOneWidget);
+          expect(tester.getTopLeft(h1).dx, closeTo(20.0, 0.5));
+          expect(tester.getTopLeft(h2).dx, closeTo(20.0, 0.5));
+          final h1Style = tester.widget<Text>(h1).style!;
+          final h2Style = tester.widget<Text>(h2).style!;
+          expect(h1Style.fontSize, 15);
+          expect(h2Style.fontSize, 15);
+          expect(h1Style.fontWeight, FontWeight.w600);
+          expect(h2Style.fontWeight, FontWeight.w600);
+
+          // Item 3: No drag handle icon, and URL text left edges align across active & inactive rows
+          final dragIcons = tester
+              .widgetList<EvIcon>(find.byType(EvIcon))
+              .where((i) => i.icon == EvIcons.drag);
+          expect(dragIcons, isEmpty);
+          final url1Dx = tester.getTopLeft(find.text('https://lan.example.invalid:8096')).dx;
+          final url2Dx = tester.getTopLeft(find.text('192.0.2.1:8096')).dx;
+          expect(url1Dx, closeTo(url2Dx, 0.5));
+
+          // Item 4: Move buttons use rotated EvIcons.right (quarterTurns 3 / 1), not arrowUp/arrowDown
+          final upIcon = tester.widget<EvIcon>(
+            find.descendant(
+              of: find.byKey(const Key('ev_phone_addr_up_a2')),
+              matching: find.byType(EvIcon),
+            ),
+          );
+          final upRot = tester.widget<RotatedBox>(
+            find.descendant(
+              of: find.byKey(const Key('ev_phone_addr_up_a2')),
+              matching: find.byType(RotatedBox),
+            ),
+          );
+          final downIcon = tester.widget<EvIcon>(
+            find.descendant(
+              of: find.byKey(const Key('ev_phone_addr_down_a1')),
+              matching: find.byType(EvIcon),
+            ),
+          );
+          final downRot = tester.widget<RotatedBox>(
+            find.descendant(
+              of: find.byKey(const Key('ev_phone_addr_down_a1')),
+              matching: find.byType(RotatedBox),
+            ),
+          );
+          expect(upIcon.icon, EvIcons.right);
+          expect(upRot.quarterTurns, 3);
+          expect(downIcon.icon, EvIcons.right);
+          expect(downRot.quarterTurns, 1);
+
+          // Item 5: Phone copy uses 「密码已保存」 instead of 「密码存在钥匙串」
+          expect(find.textContaining('密码已保存'), findsOneWidget);
+          expect(find.textContaining('钥匙串'), findsNothing);
+        }
+      },
+    );
+
+    testWidgets(
+      '返修1：设置页右箭头加大且无底部渐隐遮挡、纸面标题/排标题加粗无衬线、纸面搜索带橙点',
+      (tester) async {
+        // Item 1 & 7: Settings root chevron enlarged to 20dp and no PhoneBottomFade
+        await tester.pumpWidget(
+          _wrapViewport(
+            const PhoneSettingsPage(
+              state: PhoneSettingsState(
+                profileId: 'u1',
+                profileName: '测试用户',
+                serverName: '家庭影院',
+              ),
+            ),
+            size: const Size(411, 914),
+            themeMode: ThemeMode.paper,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(PhoneBottomFade), findsNothing);
+        final chevrons = tester
+            .widgetList<EvIcon>(find.byType(EvIcon))
+            .where((i) => i.icon == EvIcons.right)
+            .toList();
+        expect(chevrons, isNotEmpty);
+        for (final c in chevrons) {
+          expect(c.size, greaterThanOrEqualTo(20.0));
+        }
+
+        // Items 13 & 14: Paper PhoneText.title & section use bold sans-serif; cinema unchanged
+        const paper = EvTheme.paper;
+        const cinema = EvTheme.cinema;
+        expect(PhoneText.title(paper).fontWeight, FontWeight.w700);
+        expect(PhoneText.title(paper).fontFamily, paper.bodyStyle(30).fontFamily);
+        expect(PhoneText.section(paper).fontWeight, FontWeight.w600);
+        expect(PhoneText.section(paper).fontSize, 19);
+        expect(PhoneText.section(paper).fontFamily, paper.bodyStyle(19).fontFamily);
+        expect(PhoneText.title(cinema).fontWeight, FontWeight.w700);
+        expect(PhoneText.section(cinema).fontSize, 20);
+
+        // Item 16: Paper top bar search icon activates built-in orange dot; cinema keeps active=false
+        for (final mode in [ThemeMode.paper, ThemeMode.cinema]) {
+          await tester.pumpWidget(
+            _wrapViewport(
+              const PhoneTopBar(
+                config: PhoneTopBarConfig(
+                  profileId: 'u1',
+                  segments: [
+                    PhoneTopBarSegment(id: 'home', label: '首页', selected: true),
+                  ],
+                ),
+              ),
+              size: const Size(411, 914),
+              themeMode: mode,
+            ),
+          );
+          await tester.pumpAndSettle();
+          final searchIcon = tester.widget<EvIcon>(
+            find.descendant(
+              of: find.byKey(const Key('ev_phone_top_search')),
+              matching: find.byType(EvIcon),
+            ),
+          );
+          expect(searchIcon.icon, EvIcons.navSearch);
+          expect(searchIcon.active, mode == ThemeMode.paper);
+        }
       },
     );
   });

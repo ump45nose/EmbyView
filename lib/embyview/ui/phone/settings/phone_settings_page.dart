@@ -131,6 +131,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
     final onLogout = widget.onLogout;
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
     final backTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
 
     return PhoneSystemUiRegion(
@@ -144,7 +145,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
               tracker: _scrollOffset,
               child: SingleChildScrollView(
               key: const Key('ev_phone_settings_scroll'),
-              padding: EdgeInsets.fromLTRB(0, backTop + 60, 0, 72),
+              padding: EdgeInsets.fromLTRB(0, backTop + 60, 0, 32 + bottomPad),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -346,7 +347,6 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                 onPressed: onBack,
               ),
             ),
-            const PhoneBottomFade(height: 60),
             PhoneBottomSheetHost(
               onDismiss: () => setState(() => _confirmLogout = false),
               child: !_confirmLogout
@@ -499,11 +499,11 @@ class PhoneSettingsRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   EvIcon(
                     EvIcons.right,
-                    size: 16,
+                    size: 20,
                     color: theme.ink3,
                     active: false,
                     forcePaper: false,
-                    strokeScale: 1.25,
+                    strokeScale: 1.2,
                   ),
                 ],
               ],
@@ -1061,9 +1061,11 @@ class _BackgroundDownloadRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   EvIcon(
                     EvIcons.right,
-                    size: 18,
-                    color: PhoneColors.faint(theme),
+                    size: 20,
+                    color: theme.ink3,
                     active: false,
+                    forcePaper: false,
+                    strokeScale: 1.2,
                   ),
                 ],
               ),
@@ -1375,6 +1377,7 @@ class _PhoneSectionScaffoldState extends State<_PhoneSectionScaffold> {
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final backTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
 
@@ -1388,7 +1391,12 @@ class _PhoneSectionScaffoldState extends State<_PhoneSectionScaffold> {
             PhoneScrollOffsetObserver(
               tracker: _scrollOffset,
               child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(0, backTop + 56, 0, 72 + bottomInset),
+                padding: EdgeInsets.fromLTRB(
+                  0,
+                  backTop + 56,
+                  0,
+                  32 + bottomPad + bottomInset,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1419,7 +1427,6 @@ class _PhoneSectionScaffoldState extends State<_PhoneSectionScaffold> {
                 onPressed: widget.onBack,
               ),
             ),
-            const PhoneBottomFade(height: 60),
           ],
         ),
       ),

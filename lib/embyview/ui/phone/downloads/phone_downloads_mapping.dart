@@ -244,7 +244,7 @@ String formatActiveTaskTitle(PhoneDownloadEntryRecord entry) {
     final s = entry.seasonNumber;
     final e = entry.episodeNumber;
     if (s != null && e != null) {
-      return '$series · S$s:E$e';
+      return '$series · S${s}E$e';
     }
     if (e != null) {
       return '$series · E$e';
@@ -258,7 +258,7 @@ String formatEpisodeRowTitle(PhoneDownloadEntryRecord entry) {
   final s = entry.seasonNumber;
   final e = entry.episodeNumber;
   if (s != null && e != null) {
-    return 'S$s:E$e · ${entry.title}';
+    return 'S${s}E$e · ${entry.title}';
   }
   if (e != null) {
     return 'E$e · ${entry.title}';
@@ -480,7 +480,7 @@ PhoneDownloadsState mapPhoneDownloadsState({
       if (offline && pending != null) {
         final code = pending.seasonNumber != null &&
                 pending.episodeNumber != null
-            ? 'S${pending.seasonNumber}:E${pending.episodeNumber} '
+            ? 'S${pending.seasonNumber}E${pending.episodeNumber} '
             : pending.episodeNumber != null
                 ? 'E${pending.episodeNumber} '
                 : '';

@@ -315,7 +315,7 @@ void main() {
       // Shared DownloadsLogic.usedBytes already includes retained active bytes.
       expect(find.text('18.4'), findsOneWidget);
       expect(find.text('/ 40 GB'), findsOneWidget);
-      expect(find.text('绝命毒师 · S3:E6'), findsOneWidget);
+      expect(find.text('绝命毒师 · S3E6'), findsOneWidget);
       expect(find.text('1.3 / 2.1 GB'), findsOneWidget);
       expect(find.text('62%  6.4 MB/s'), findsOneWidget);
       expect(find.text('等 Wi-Fi'), findsOneWidget);
@@ -468,7 +468,7 @@ void main() {
 
       // W1.3 / G7: tapping a multi-episode series expands inline to single episodes.
       expect(find.byKey(const Key('ev_phone_dl_inline_ep_ep_5')), findsOneWidget);
-      expect(find.text('S3:E5 · 重操旧业'), findsOneWidget);
+      expect(find.text('S3E5 · 重操旧业'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('ev_phone_dl_ep_play_ep_5')));
       await tester.pump();
@@ -961,7 +961,7 @@ void main() {
       );
       expect(
         state.downloaded[0].subtitle,
-        'S1:E1 看到 4:12 · 待同步\n字幕未拷贝（NAS 未授权）',
+        'S1E1 看到 4:12 · 待同步\n字幕未拷贝（NAS 未授权）',
       );
       expect(
         state.downloaded[1].subtitle,
@@ -976,7 +976,7 @@ void main() {
 
       await tester.pumpWidget(_wrapPhone(PhoneDownloadsPage(state: state)));
       expect(
-        find.text('S1:E1 看到 4:12 · 待同步\n字幕未拷贝（NAS 未授权）'),
+        find.text('S1E1 看到 4:12 · 待同步\n字幕未拷贝（NAS 未授权）'),
         findsOneWidget,
       );
       expect(

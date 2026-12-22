@@ -88,6 +88,7 @@ class _PhoneAccountZonesScaffoldState
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final backTop = topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop;
 
@@ -101,7 +102,12 @@ class _PhoneAccountZonesScaffoldState
             PhoneScrollOffsetObserver(
               tracker: _scrollOffset,
               child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(0, backTop + 56, 0, 72 + bottomInset),
+                padding: EdgeInsets.fromLTRB(
+                  0,
+                  backTop + 56,
+                  0,
+                  32 + bottomPad + bottomInset,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -132,7 +138,6 @@ class _PhoneAccountZonesScaffoldState
                 onPressed: widget.onBack,
               ),
             ),
-            const PhoneBottomFade(height: 60),
             ?widget.overlay,
           ],
         ),
@@ -271,6 +276,7 @@ class _SmallPillButton extends StatelessWidget {
     super.key,
     this.label,
     this.icon,
+    this.iconQuarterTurns = 0,
     this.primary = false,
     this.danger = false,
     this.round = false,
@@ -280,6 +286,7 @@ class _SmallPillButton extends StatelessWidget {
 
   final String? label;
   final EvIconData? icon;
+  final int iconQuarterTurns;
   final bool primary;
   final bool danger;
   final bool round;
@@ -335,11 +342,18 @@ class _SmallPillButton extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           if (icon != null)
-            EvIcon(
-              icon!,
-              size: 16,
-              color: fg,
-              active: theme.isPaper && !primary && !danger,
+            RotatedBox(
+              quarterTurns: iconQuarterTurns,
+              child: EvIcon(
+                icon!,
+                size: 16,
+                color: fg,
+                active: iconQuarterTurns == 0 &&
+                    theme.isPaper &&
+                    !primary &&
+                    !danger,
+                forcePaper: iconQuarterTurns == 0 ? null : false,
+              ),
             ),
           if (icon != null && label != null) const SizedBox(width: 6),
           if (label != null)
@@ -990,25 +1004,19 @@ class _PhoneAccountSettingsPageState extends State<PhoneAccountSettingsPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                EvIcon(
-                                  EvIcons.drag,
-                                  size: 18,
-                                  color: addresses.length > 1
-                                      ? PhoneColors.faint(theme)
-                                      : PhoneColors.faint(theme).withValues(alpha: 0.4),
-                                  active: false,
-                                ),
-                                const SizedBox(width: 6),
                                 SizedBox(
-                                  width: 18,
+                                  width: 20,
+                                  height: 22,
                                   child: isActive
-                                      ? EvIcon(
-                                          EvIcons.check,
-                                          size: 16,
-                                          color: checkColor,
-                                          active: false,
+                                      ? Center(
+                                          child: EvIcon(
+                                            EvIcons.check,
+                                            size: 16,
+                                            color: checkColor,
+                                            active: false,
+                                          ),
                                         )
                                       : null,
                                 ),
@@ -1076,7 +1084,8 @@ class _PhoneAccountSettingsPageState extends State<PhoneAccountSettingsPage> {
                                   const SizedBox(width: 8),
                                   _SmallPillButton(
                                     key: Key('ev_phone_addr_up_${addr.id}'),
-                                    icon: EvIcons.arrowUp,
+                                    icon: EvIcons.right,
+                                    iconQuarterTurns: 3,
                                     round: true,
                                     semanticLabel: '上移地址',
                                     onTap: (!busy && i > 0)
@@ -1089,7 +1098,8 @@ class _PhoneAccountSettingsPageState extends State<PhoneAccountSettingsPage> {
                                   const SizedBox(width: 8),
                                   _SmallPillButton(
                                     key: Key('ev_phone_addr_down_${addr.id}'),
-                                    icon: EvIcons.arrowDown,
+                                    icon: EvIcons.right,
+                                    iconQuarterTurns: 1,
                                     round: true,
                                     semanticLabel: '下移地址',
                                     onTap: (!busy && i < addresses.length - 1)
@@ -1170,7 +1180,7 @@ class _PhoneAccountSettingsPageState extends State<PhoneAccountSettingsPage> {
                   final p = profiles[i];
                   final isCurrent = cur?.id == p.id;
                   final keyDesc =
-                      p.hasPassword == false ? '不用密码' : '密码存在钥匙串';
+                      p.hasPassword == false ? '不用密码' : '密码已保存';
                   final lastUsed = _formatLastUsed(p);
                   final sub = isCurrent
                       ? '当前 · 可见 ${p.visibleLibraryCount ?? widget.visibleZoneCount} 个片库 · $keyDesc'
@@ -1633,7 +1643,7 @@ class _PhoneZonesSettingsPageState extends State<PhoneZonesSettingsPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '点击下方「添加分区」新建，或恢复默认片库分区',
+                      '轻点下方「添加分区」新建，或恢复默认片库分区',
                       style: PhoneText.meta(theme, size: 13),
                     ),
                   ],
@@ -1705,7 +1715,8 @@ class _PhoneZonesSettingsPageState extends State<PhoneZonesSettingsPage> {
                             const SizedBox(width: 8),
                             _SmallPillButton(
                               key: Key('ev_phone_zone_up_${z.id}'),
-                              icon: EvIcons.arrowUp,
+                              icon: EvIcons.right,
+                              iconQuarterTurns: 3,
                               round: true,
                               semanticLabel: '上移 ${z.name}',
                               onTap: (!busy && i > 0)
@@ -1718,7 +1729,8 @@ class _PhoneZonesSettingsPageState extends State<PhoneZonesSettingsPage> {
                             const SizedBox(width: 6),
                             _SmallPillButton(
                               key: Key('ev_phone_zone_down_${z.id}'),
-                              icon: EvIcons.arrowDown,
+                              icon: EvIcons.right,
+                              iconQuarterTurns: 1,
                               round: true,
                               semanticLabel: '下移 ${z.name}',
                               onTap: (!busy && i < zones.length - 1)

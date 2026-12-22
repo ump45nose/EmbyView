@@ -60,6 +60,7 @@ class PhonePosterBackdrop extends StatefulWidget {
     this.baseBlur = 0.0,
     this.enableKenBurns = true,
     this.swapDirection = 1,
+    this.paperTopBrightenFraction = 0.16,
     this.fallbackImage,
     this.pageController,
     this.pageImages,
@@ -81,6 +82,10 @@ class PhonePosterBackdrop extends StatefulWidget {
   /// Horizontal slide direction when [image] changes (`+1` slides in from
   /// right, `-1` slides in from left).
   final int swapDirection;
+
+  /// Screen-height fraction covered by the subtle light top scrim in paper
+  /// theme (`0.16` for home / zone-home, `0.14` for detail / collection).
+  final double paperTopBrightenFraction;
 
   /// Optional already-cached thumbnail image shown immediately underneath
   /// [image] while [image] is still decoding, preventing any black/blank flash.
@@ -309,10 +314,8 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
     final topInset = MediaQuery.paddingOf(context).top;
     final screenH = MediaQuery.sizeOf(context).height;
     final paperTopScrimFade = (1.0 - (scrollOffset / 96.0).clamp(0.0, 1.0));
-    final paperTopBrightenHeight = math.max(
-      screenH * 0.21,
-      (topInset > 0 ? topInset + 8.0 : PhoneMetrics.topBarPaddingTop) + 84.0,
-    );
+    final paperStatusBandHeight = (topInset > 0 ? topInset : 32.0) + 16.0;
+    final paperTopBrightenHeight = screenH * widget.paperTopBrightenFraction;
     final cinemaTopScrimAlpha = theme.isPaper ? 0.0 : 0.42;
     final fadeStart = theme.isPaper ? widget.paperFadeStart : widget.cinemaFadeStart;
     final fadeEnd = theme.isPaper ? widget.paperFadeEnd : widget.cinemaFadeEnd;
@@ -461,10 +464,11 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
           fit: StackFit.expand,
           children: [
             poster,
-            // Top scrim: cinema uses subtle dark gradient; paper uses a warm
-            // light brightening veil across status bar + top bar so dark
-            // posters never obscure dark status text or top bar controls.
-            if (theme.isPaper && paperTopScrimFade > 0.01)
+            // Top scrim: cinema uses subtle dark gradient; paper uses a 2-layer
+            // light veil matching the mockup (0.55->0 across top 16%/14% plus
+            // 0.85->0 over the status bar band) so dark posters stay crisp
+            // while dark status text and top controls remain readable.
+            if (theme.isPaper && paperTopScrimFade > 0.01) ...[
               Positioned(
                 key: const Key('ev_phone_paper_top_brighten'),
                 left: 0,
@@ -476,18 +480,36 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      stops: const [0.0, 0.52, 0.80, 1.0],
+                      stops: const [0.0, 1.0],
                       colors: [
-                        theme.bg.withValues(alpha: 0.92 * paperTopScrimFade),
-                        theme.bg.withValues(alpha: 0.72 * paperTopScrimFade),
-                        theme.bg.withValues(alpha: 0.28 * paperTopScrimFade),
+                        theme.bg.withValues(alpha: 0.55 * paperTopScrimFade),
                         theme.bg.withValues(alpha: 0.0),
                       ],
                     ),
                   ),
                 ),
-              )
-            else if (cinemaTopScrimAlpha > 0.01)
+              ),
+              Positioned(
+                key: const Key('ev_phone_paper_status_brighten'),
+                left: 0,
+                right: 0,
+                top: 0,
+                height: paperStatusBandHeight,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 1.0],
+                      colors: [
+                        theme.bg.withValues(alpha: 0.85 * paperTopScrimFade),
+                        theme.bg.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ] else if (cinemaTopScrimAlpha > 0.01)
               DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -1832,9 +1854,7 @@ class PhoneEmptyState extends StatelessWidget {
             Text(
               title!,
               textAlign: TextAlign.center,
-              style: theme.isPaper
-                  ? theme.serifStyle(24, fontWeight: FontWeight.w500, height: 1.25)
-                  : theme.bodyStyle(22, fontWeight: FontWeight.w600, height: 1.25),
+              style: theme.bodyStyle(22, fontWeight: FontWeight.w600, height: 1.25),
             ),
           ],
           if (message != null) ...[
@@ -2500,11 +2520,8 @@ class PhoneListHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final effectiveMargin = margin ??
-        (theme.isPaper
-            ? const EdgeInsets.fromLTRB(20, 26, 20, 12)
-            : const EdgeInsets.fromLTRB(32, 26, 20, 10));
-    final fg = theme.isPaper ? theme.ink : PhoneColors.mutedFg(theme);
+    final effectiveMargin = margin ?? const EdgeInsets.fromLTRB(20, 26, 20, 10);
+    final fg = PhoneColors.mutedFg(theme);
     return Padding(
       padding: effectiveMargin,
       child: Row(

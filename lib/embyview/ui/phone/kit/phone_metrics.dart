@@ -107,20 +107,37 @@ abstract final class PhoneColors {
 /// Phone typography helpers enforcing minimum 14px auxiliary text and 15–17px body.
 abstract final class PhoneText {
   static TextStyle title(EvTheme theme, {double size = 30, Color? color}) =>
-      theme.displayStyle(size, color: color ?? theme.ink, height: 1.15).copyWith(
-        fontWeight: theme.isPaper ? FontWeight.w500 : FontWeight.w700,
-        letterSpacing: theme.isPaper ? 0 : size * -0.01,
-      );
+      theme.isPaper
+          ? theme
+              .bodyStyle(
+                size,
+                fontWeight: FontWeight.w700,
+                color: color ?? theme.ink,
+                height: 1.15,
+              )
+              .copyWith(letterSpacing: size * -0.01)
+          : theme.displayStyle(size, color: color ?? theme.ink, height: 1.15).copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: size * -0.01,
+            );
 
   static TextStyle section(EvTheme theme, {Color? color}) =>
       theme.isPaper
-          ? theme.serifStyle(22, fontWeight: FontWeight.w500, color: color ?? theme.ink, height: 1.2)
-          : theme.bodyStyle(20, fontWeight: FontWeight.w600, color: color ?? theme.ink, height: 1.2);
+          ? theme.bodyStyle(
+              19,
+              fontWeight: FontWeight.w600,
+              color: color ?? theme.ink,
+              height: 1.2,
+            )
+          : theme.bodyStyle(
+              20,
+              fontWeight: FontWeight.w600,
+              color: color ?? theme.ink,
+              height: 1.2,
+            );
 
   static TextStyle listHead(EvTheme theme, {Color? color}) =>
-      theme.isPaper
-          ? theme.serifStyle(20, fontWeight: FontWeight.w500, color: color ?? theme.ink, height: 1.2)
-          : theme.bodyStyle(15, fontWeight: FontWeight.w600, color: color ?? PhoneColors.mutedFg(theme), height: 1.2);
+      theme.bodyStyle(15, fontWeight: FontWeight.w600, color: color ?? PhoneColors.mutedFg(theme), height: 1.2);
 
   static TextStyle body(
     EvTheme theme, {

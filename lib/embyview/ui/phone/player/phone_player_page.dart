@@ -654,6 +654,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   bool _captureActive = false;
   bool _customTextSubtitleActive = false;
   String? _lastCapturedSubtitleId;
+  EdgeInsets? _lastNativeSubtitleSafeInsets;
   int _lastGeneration = -1;
   String? _lastItemId;
   late final String _launchItemId;
@@ -844,6 +845,39 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _playerNavigator ??= Navigator.maybeOf(context);
   }
 
+  @override
+  void didUpdateWidget(PhonePlayerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      _clearNativeSubtitleSafeInsets(session: oldWidget.session);
+      _lastNativeSubtitleSafeInsets = null;
+      unawaited(_snapSub?.cancel());
+      _snap = widget.session.snapshot;
+      _lastGeneration = _snap.generation;
+      _lastItemId = _snapshotItemId(_snap);
+      _hasFirstFrame = _isFrameReady(_snap);
+      _snapSub = widget.session.changes.listen(_onSnapshot);
+    }
+  }
+
+  void _syncNativeSubtitleSafeInsets(EdgeInsets next) {
+    if (_exiting || _sessionClosedForWifiAsk) return;
+    if (_lastNativeSubtitleSafeInsets == next) return;
+    _lastNativeSubtitleSafeInsets = next;
+    unawaited(widget.session.setSubtitleSafeInsets(next));
+  }
+
+  void _clearNativeSubtitleSafeInsets({PlaybackSession? session}) {
+    final target = session ?? widget.session;
+    if (session == null && _lastNativeSubtitleSafeInsets == EdgeInsets.zero) {
+      return;
+    }
+    if (session == null) {
+      _lastNativeSubtitleSafeInsets = EdgeInsets.zero;
+    }
+    unawaited(target.setSubtitleSafeInsets(EdgeInsets.zero));
+  }
+
   Future<void> _loadInitialLevels() async {
     final bridge = widget.platformBridge;
     await Future.wait([
@@ -878,6 +912,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   @override
   void dispose() {
+    _exiting = true;
+    _clearNativeSubtitleSafeInsets();
     _osdCtrl.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _autoHideTimer?.cancel();
@@ -1622,6 +1658,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     });
     if (next.phase == PlaybackPhase.ended && _learning.state.hasLookupOpen) {
       _closeLookup(resumeIfPausedByLookup: false);
+    }
+    if (genChanged || itemChanged) {
+      _clearNativeSubtitleSafeInsets();
     }
     if (genChanged) unawaited(_readNetworkWaiting());
     if (becameReady && widget.initialDemoState != null && !_demoStateApplied) {
@@ -2473,6 +2512,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   }
 
   void _exitPlayer() {
+    _clearNativeSubtitleSafeInsets();
     final nav = _playerNavigator ?? (mounted ? Navigator.maybeOf(context) : null);
     final route = _playerRoute;
     if (nav == null || !nav.mounted || route == null || !route.isActive) {
@@ -2994,6 +3034,24 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         !_mobileGateOpen &&
         !isFailed &&
         _hasFirstFrame;
+    final media = MediaQuery.of(context);
+    final nativeSubtitleSafeInsets = (_inPip ||
+            _exiting ||
+            isFailed ||
+            _sessionClosedForWifiAsk ||
+            !_hasFirstFrame)
+        ? EdgeInsets.zero
+        : resolvePhonePlayerSubtitleSafeInsets(
+            mediaPadding: media.padding,
+            viewportWidth: media.size.width,
+            controlsVisible: controlsWanted,
+            panelOpen: sidePanelOpen,
+            creditsOpen: showCreditsNext,
+            lookupOpen: lookupOpen,
+            compactPip: _inPip,
+            forNative: true,
+          );
+    _syncNativeSubtitleSafeInsets(nativeSubtitleSafeInsets);
     if (controlsWanted != _osdTarget) {
       _osdTarget = controlsWanted;
       if (PhoneMotion.isDisabled(context)) {
