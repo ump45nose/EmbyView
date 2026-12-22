@@ -4863,6 +4863,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         .whereType<String>().toSet();
       await for (final entry in dir.list(recursive: true, followLinks: false)) {
         if (entry is File && !referenced.contains(entry.path)) {
+          if (PlatformDetection.isMacOS && RegExp(r'[.]invalid-[0-9]+$').hasMatch(entry.path)) {
+            continue;
+          }
           // A plugin may have published a movie before saving its path. Only
           // discard known drafts at the top level of a replaced Mac job.
           if (preserveOriginals && p.equals(entry.parent.path, dir.path) &&
@@ -5029,7 +5032,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   bool _mayNeedMacPluginMigration(DownloadedItem row) =>
       _isPendingMacOriginal(row) && row.parsedMetadata[evMacNativeOriginalKey] != true;
 
-  Future<void> _recoverMacOriginal(DownloadedItem row) async {
+  Future<void> _recoverMacOriginal(DownloadedItem row, {bool manual = false}) async {
     final repo = phoneRepository!;
     final root = await _storagePath.getOfflineRoot();
     final job = PhoneDownloadJob(repo.serverId, row.itemId, row.jobGeneration, row);
@@ -5051,28 +5054,51 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     if (row.jobGeneration > 0 && p.basename(filename) == filename) {
       paths.putIfAbsent(p.join(dir.path, filename), () => 0);
     }
-    StateError? invalid;
+    // A .strm size may describe the pointer. Never infer completeness
+    // from a valid header alone, or borrow the size of another version.
+    final sourceId = raw[evDownloadMediaSourceKey];
+    final sources = item.mediaSources;
+    final source = sources.firstOrNull;
+    final sourceSize = source != null &&
+            (sourceId == null ? sources.length == 1 : source['Id'] == sourceId) &&
+            source['Container']?.toString().toLowerCase() != 'strm' &&
+            source['Path']?.toString().toLowerCase().endsWith('.strm') != true
+        ? int.tryParse('${source['Size']}') ?? 0
+        : 0;
+    final invalid = <String, FileStat>{};
+    var failure = MacOriginalFileFailure.invalid;
     for (final candidate in paths.entries) {
       final file = File(candidate.key);
       if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
         continue;
       }
-      final size = await file.length();
-      final expected = row.fileSizeBytes > 0 ? row.fileSizeBytes : candidate.value;
+      final stat = await file.stat();
+      final expected = row.fileSizeBytes > 0 ? row.fileSizeBytes
+          : candidate.value > 0 ? candidate.value : sourceSize;
+      if (expected <= 0) {
+        failure = MacOriginalFileFailure.unknownSize;
+        invalid[file.path] = stat;
+        continue;
+      }
       try {
-        if (expected > 0 && size != expected) {
+        if (stat.size != expected) {
           throw StateError('Original size changed during recovery');
         }
         await _validateDownloadedFile(file, DownloadQuality.original, bytesReceived: 0);
-      } on StateError catch (error) {
-        invalid = error;
+      } on StateError {
+        invalid[file.path] = stat;
         continue;
       }
-      await repo.recoverMacOriginal(row, completed: (path: file.path, size: size));
+      await repo.recoverMacOriginal(row, completed: (path: file.path, size: stat.size));
       return;
     }
-    if (invalid != null) throw invalid;
-    if (_mayNeedMacPluginMigration(row)) {
+    if (invalid.isNotEmpty) {
+      if (!manual) throw failure;
+      if (invalid.keys.any((path) => !p.isWithin(root.path, path))) {
+        throw MacOriginalFileFailure.unavailable;
+      }
+      await repo.recoverMacOriginal(row, quarantine: invalid);
+    } else if (_mayNeedMacPluginMigration(row)) {
       await repo.recoverMacOriginal(row);
     }
   }
@@ -5160,9 +5186,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       discover: () async {
         await _trackMacOriginals(await _mediaTaskRecords(), onlyId: id);
       },
-      retire: _coordinator!.retireMacOriginal,
-      requeue: () async {
-        if (row != null) await _recoverMacOriginal(row);
+      retire: (task, record, {required allowDiscard}) =>
+          _coordinator!.retireMacOriginal(task, record, allowDiscard: allowDiscard),
+      recover: () async {
+        if (row != null) await _recoverMacOriginal(row, manual: manual);
       },
     );
     if (success) repo.macMigrations.remove(id);
@@ -5224,10 +5251,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
         try {
           await _recoverMacOriginal(item);
-        } catch (_) {
-          // Keep the file and block new writers until a deliberate retry.
-          repo.macMigrations.putIfAbsent(item.itemId, MacOriginalMigration.new)
-              .discoveryFailed();
+        } catch (failure) {
+          // No worker remains. A file error does not count as a failed stop.
+          final migration = repo.macMigrations.putIfAbsent(item.itemId, MacOriginalMigration.new);
+          migration.error = failure is MacOriginalFileFailure
+              ? failure.message
+              : MacOriginalFileFailure.unavailable.message;
         }
         continue;
       }

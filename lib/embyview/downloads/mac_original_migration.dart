@@ -9,6 +9,15 @@ const evMacNativeOriginalKey = 'EmbyViewMacNativeOriginal';
 
 final _pluginName = RegExp(r'^com[.]bbflight[.]background_downloader[0-9]+$');
 
+enum MacOriginalFileFailure implements Exception {
+  invalid('文件校验失败，点重试将保留原文件并重新下载'),
+  unknownSize('无法确认文件完整，点重试将保留原文件并重新下载'),
+  unavailable('暂时无法处理原文件，请稍后重试');
+
+  const MacOriginalFileFailure(this.message);
+  final String message;
+}
+
 typedef RetireMacTask = Future<void> Function(
   Task task,
   TaskRecord? record, {
@@ -57,7 +66,7 @@ class MacOriginalMigration {
     required bool manual,
     required Future<void> Function() discover,
     required RetireMacTask retire,
-    required Future<void> Function() requeue,
+    required Future<void> Function() recover,
   }) async {
     if (_busy) return false;
     _busy = true;
@@ -78,7 +87,15 @@ class MacOriginalMigration {
         await retire(task, record, allowDiscard: allowDiscard);
         _tasks.remove(task.taskId);
       }
-      await requeue();
+      try {
+        await recover();
+      } on MacOriginalFileFailure catch (failure) {
+        error = failure.message;
+        return false;
+      } on FileSystemException {
+        error = MacOriginalFileFailure.unavailable.message;
+        return false;
+      }
       // Retain the only durable destination until the row has been committed.
       for (final id in _records) {
         try {

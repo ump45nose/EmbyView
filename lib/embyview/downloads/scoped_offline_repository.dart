@@ -152,6 +152,7 @@ class PhoneOfflineRepository extends OfflineRepository {
   Future<void> recoverMacOriginal(
     DownloadedItem previous, {
     ({String path, int size})? completed,
+    Map<String, FileStat> quarantine = const {},
   }) =>
       db.transaction(() async {
         final row = await _rawItem(previous.itemId);
@@ -160,6 +161,21 @@ class PhoneOfflineRepository extends OfflineRepository {
             row.downloadStatus > 1 ||
             row.localFilePath != previous.localFilePath) {
           return;
+        }
+        // The worker has stopped. Check the generation and file again before
+        // moving anything, so a retry cannot quarantine a newer publication.
+        for (final entry in quarantine.entries) {
+          final file = File(entry.key);
+          final stat = file.statSync();
+          if (FileSystemEntity.typeSync(file.path, followLinks: false) != FileSystemEntityType.file ||
+              stat.changed != entry.value.changed || stat.size != entry.value.size) {
+            throw MacOriginalFileFailure.unavailable;
+          }
+          final isolated = '${file.path}.invalid-${DateTime.now().microsecondsSinceEpoch}';
+          if (FileSystemEntity.typeSync(isolated, followLinks: false) != FileSystemEntityType.notFound) {
+            throw MacOriginalFileFailure.unavailable;
+          }
+          file.renameSync(isolated);
         }
         final raw = rowToRawData(row)..[evMacNativeOriginalKey] = true;
         if (completed == null) {
@@ -171,7 +187,9 @@ class PhoneOfflineRepository extends OfflineRepository {
           row.itemId,
           DownloadedItemsCompanion(
             metadataJson: Value(jsonEncode(raw)),
-            localFilePath: completed == null ? const Value.absent() : Value(completed.path),
+            localFilePath: completed == null && quarantine.isEmpty
+                ? const Value.absent()
+                : Value(completed?.path),
             fileSizeBytes: Value(completed?.size ?? 0),
             downloadStatus: Value(completed == null ? 0 : 2),
             downloadProgress: Value(completed == null ? 0 : 1),

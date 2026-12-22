@@ -952,6 +952,128 @@ void main() {
     expect(calls.where((c) => c.method == 'cancelTasksWithIds'), isEmpty);
   });
 
+  for (final scenario in [
+    'truncated file',
+    'bad file header',
+    'truncated file with only plugin size',
+    'truncated file after worker stop failure',
+    'truncated file with only source size',
+    'truncated file without any known size',
+  ]) {
+    test('Mac original retry quarantines $scenario and downloads again', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      when(() => client.baseUrl).thenReturn('http://127.0.0.1:${server.port}');
+      final bytes = [...mediaBytes, ...List.filled(8188, 7)];
+      final requests = <String?>[];
+      server.listen((request) async {
+        requests.add(request.headers.value('range'));
+        request.response.headers.contentType = ContentType.binary;
+        request.response.contentLength = bytes.length;
+        request.response.add(bytes);
+        await request.response.close();
+      });
+      final item = {
+        ...raw,
+        'MediaSources': [
+          {'Id': 'source', 'Container': 'mkv', 'Size': bytes.length},
+        ],
+      };
+      final api = client.itemsApi;
+      when(() => api.getItem('ep', fields: any(named: 'fields')))
+          .thenAnswer((_) async => Map.of(item));
+      final resolver = _Resolver();
+      when(() => resolver.resolve(any(), mediaSourceId: any(named: 'mediaSourceId')))
+          .thenAnswer((_) async => null);
+      final hook = _FallbackHook(resolver, _Subtitles());
+      addTearDown(hook.dispose);
+      service.installPhoneTransfer(repo, hook, storage: _Storage(root));
+      final job = (await repo.beginJob('ep'))!;
+      final dir = await job.directory(root).create(recursive: true);
+      final bad = scenario == 'bad file header'
+          ? List.filled(bytes.length, 0)
+          : bytes.sublist(0, 128);
+      final file = File('${dir.path}/original.mkv')..writeAsBytesSync(bad);
+      final stopFails = scenario.endsWith('worker stop failure');
+      final plugin = scenario.endsWith('plugin size') || stopFails;
+      final unknown = scenario.endsWith('any known size');
+      await repo.upsertItem(DownloadedItemsCompanion(
+        itemId: const Value('ep'),
+        serverId: const Value('s'),
+        type: const Value('Movie'),
+        name: const Value('Fixture'),
+        downloadStatus: const Value(1),
+        localFilePath: Value(plugin ? null : file.path),
+        fileSizeBytes: Value(scenario.contains('with') ? 0 : bytes.length),
+        metadataJson: Value(jsonEncode({
+          ...item,
+          if (!scenario.endsWith('source size')) 'MediaSources': [],
+          evDownloadMediaSourceKey: 'source',
+          if (!plugin) evMacNativeOriginalKey: true,
+          'EmbyViewDownloadQueued': true,
+        })),
+      ));
+      if (plugin) {
+        final task = bgd.DownloadTask(
+          taskId: stopFails ? '70119::old' : 'ep::complete',
+          url: '${client.baseUrl}/file',
+          filename: 'original.mkv',
+          group: BackgroundDownloadCoordinator.mediaGroup,
+          metaData: jsonEncode({
+            'itemId': 'ep', 'quality': 'original', 'savePath': file.path,
+            'EmbyViewJobServerId': 's', 'EmbyViewJobGeneration': job.generation,
+          }),
+        );
+        if (stopFails) {
+          cancelFailure = 'false';
+          tasks[task.taskId] = task;
+        }
+        pluginStorage.records[task.taskId] = bgd.TaskRecord(
+          task, stopFails ? bgd.TaskStatus.running : bgd.TaskStatus.complete,
+          1, bytes.length,
+        );
+      }
+      final network = _Network(), sync = _Sync();
+      when(() => sync.syncPhoneProgress(client, serverId: 's'))
+          .thenAnswer((_) async => const SyncResult(synced: 0, failed: 0));
+      final logic = DownloadsLogic(
+        client: client, repository: repo, service: service, transfer: hook,
+        prefs: prefs, sync: sync, isAnime: (_) => false, network: network,
+      );
+      addTearDown(() async {
+        logic.dispose();
+        await network.events.close();
+      });
+      await service.recoverIncompleteDownloads();
+      await logic.start();
+      expect(logic.statusFor('ep')?.status, PhoneDownloadStatus.failed);
+      if (stopFails) {
+        await logic.retry('ep');
+        expect(logic.statusFor('ep')?.error, contains('没能停止'));
+        cancelFailure = null;
+      } else {
+        expect(logic.statusFor('ep')?.error, contains(unknown ? '无法确认文件完整' : '文件校验失败'));
+      }
+      expect(file.readAsBytesSync(), bad);
+      expect(requests, isEmpty);
+      await logic.retry('ep');
+      expect(repo.pendingMacMigrations, isEmpty, reason: logic.statusFor('ep')?.error);
+      await notifications.finished.future.timeout(const Duration(seconds: 10));
+      await logic.refresh();
+      expect(repo.pendingMacMigrations, isEmpty);
+      expect(requests, [null]);
+      expect(file.existsSync(), false);
+      final isolated = dir.listSync().whereType<File>()
+          .singleWhere((entry) => entry.path.startsWith('${file.path}.invalid-'));
+      expect(isolated.readAsBytesSync(), bad);
+      final done = (await repo.getItem('ep'))!;
+      expect(done.downloadStatus, 2);
+      expect(File(done.localFilePath!).readAsBytesSync(), bytes);
+    });
+  }
+
   for (final origin in ['complete plugin savePath', 'generation directory']) {
     test('Mac original recovers missing database path from $origin', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -1029,6 +1151,7 @@ void main() {
         fileSizeBytes: Value(scenario.contains('engine') ? 0 : mediaBytes.length),
         metadataJson: Value(jsonEncode({
           if (scoped) evDownloadMediaSourceKey: 'source',
+          if (scenario.contains('engine')) 'MediaSources': raw['MediaSources'],
           if (marked) evMacNativeOriginalKey: true,
         })),
       ));
