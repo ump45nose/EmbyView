@@ -1869,6 +1869,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     final shortcutsOpen = _shell.shortcutsOpen;
     final railExpanded = _nav?.state.railMode == NavRailMode.expanded;
     final hideRail = showOnboarding || _s4Stack.lastOrNull?.entry is _S4Users;
+    final host = widget.services.host;
     return EmbyViewAutoHideCursor(
       enabled: PlatformDetection.isWindows || widget.services.host is WindowsEmbyViewHost,
       gamepadInputEvents: widget.services.host is WindowsEmbyViewHost
@@ -1885,6 +1886,9 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       initialFocusResolver: showingStageFour ? null : evShellInitialFocusTarget,
       onBack: _handleUnifiedBack,
       onBackHold: _handleUnifiedBackHold,
+      isOsKeyPressed: PlatformDetection.isWindows && host is WindowsEmbyViewHost
+          ? host.isBackKeyPressed
+          : null,
       onBackKeyDownDismiss: _dismissTopOverlay,
       shouldIgnoreBackKey: () =>
           _shell.screensaverActive || EvMenuChannel.instance.isRecordingShortcut,
@@ -3890,6 +3894,9 @@ class WindowsEmbyViewHost implements EmbyViewHost {
   bool get gamepadConnected => _snapshot.gamepadConnected;
 
   Stream<void> get gamepadInputEvents => _gamepadInputs.stream;
+
+  Future<bool?> isBackKeyPressed(int virtualKey) =>
+      _channel.invokeMethod<bool>('isBackKeyPressed', virtualKey);
 
   Future<void> get initialLaunchArgsReady =>
       _initialArgsFuture ?? Future<void>.value();

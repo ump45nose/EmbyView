@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -544,6 +546,190 @@ void main() {
     expect(
       traces.map((t) => t.$1).toList(),
       ['armed', 'hold', 'release_after_hold'],
+    );
+  });
+
+  group('Windows back key state', () {
+    const zero = PhysicalKeyboardKey(0x1600000000);
+    const windows = TargetPlatformVariant({TargetPlatform.windows});
+    const esc = LogicalKeyboardKey.escape;
+    const browser = LogicalKeyboardKey.browserBack;
+    late List<String> actions;
+    late List<String> decisions;
+    late List<int> queries;
+    late EvBackHoldTracker tracker;
+    late Future<bool?> Function(int) query;
+    var physicalPressed = false;
+
+    setUp(() {
+      actions = [];
+      decisions = [];
+      queries = [];
+      physicalPressed = false;
+      query = (_) async => false;
+      tracker = EvBackHoldTracker(
+        holdDuration: const Duration(milliseconds: 600),
+        isPhysicalKeyPressed: (_) => physicalPressed,
+        isOsKeyPressed: (vk) {
+          queries.add(vk);
+          return query(vk);
+        },
+        onBack: () => actions.add('short'),
+        onBackHold: () => actions.add('hold'),
+        onTrace: (_, details) => decisions.add(details['decision']! as String),
+      );
+    });
+    tearDown(() => tracker.dispose());
+
+    void down([
+      LogicalKeyboardKey key = esc,
+      PhysicalKeyboardKey physical = zero,
+    ]) {
+      tracker.arm(
+        KeyDownEvent(
+          physicalKey: physical,
+          logicalKey: key,
+          timeStamp: Duration.zero,
+        ),
+        source: 'hardware',
+      );
+    }
+
+    bool up(LogicalKeyboardKey key, PhysicalKeyboardKey physical) =>
+        tracker.handleHeldKeyEvent(
+          KeyUpEvent(
+            physicalKey: physical,
+            logicalKey: key,
+            timeStamp: Duration.zero,
+          ),
+          source: 'hardware',
+        );
+
+    for (final (key, vk) in [(esc, 0x1b), (browser, 0xa6)]) {
+      testWidgets('${key.debugName} without up returns at 50ms', (
+        tester,
+      ) async {
+        down(key);
+        await tester.pump(const Duration(milliseconds: 49));
+        expect(queries, isEmpty);
+        expect(actions, isEmpty);
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(actions, ['short']);
+        expect(decisions, ['armed', 'short_os_released']);
+        expect(tracker.isHolding, isFalse);
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(queries, [vk]);
+        expect(actions, ['short']);
+      }, variant: windows);
+    }
+
+    testWidgets('without up holds once at 600ms and accepts next press', (
+      tester,
+    ) async {
+      var pressed = true;
+      query = (_) async => pressed;
+      down();
+      await tester.pump(const Duration(milliseconds: 599));
+      expect(actions, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(actions, ['hold']);
+      expect(decisions, ['armed', 'hold_os_pressed']);
+      await tester.pump(const Duration(milliseconds: 400));
+      pressed = false;
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tracker.isHolding, isFalse);
+      expect(actions, ['hold']);
+      down();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(actions, ['hold', 'short']);
+    }, variant: windows);
+
+    testWidgets('release on the 600ms check overrides earlier held samples', (
+      tester,
+    ) async {
+      var pressed = true;
+      query = (_) async => pressed;
+      down(browser);
+      await tester.pump(const Duration(milliseconds: 599));
+      pressed = false;
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(actions, ['short']);
+      expect(decisions.last, 'short_os_released');
+    }, variant: windows);
+
+    testWidgets('unavailable query keeps the original timer', (tester) async {
+      query = (_) async => throw MissingPluginException();
+      down();
+      await tester.pump(const Duration(milliseconds: 599));
+      expect(queries, [0x1b]);
+      expect(actions, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(decisions, ['armed', 'short_unpressed_on_timer']);
+      expect(actions, ['short']);
+    }, variant: windows);
+
+    testWidgets('late result after a real up cannot end the next press', (
+      tester,
+    ) async {
+      final pending = Completer<bool?>();
+      query = (_) => pending.future;
+      down();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(up(esc, zero), isTrue);
+      down();
+      pending.complete(false);
+      await tester.pump();
+      expect(actions, ['short']);
+      expect(tracker.isHolding, isTrue);
+      expect(up(esc, zero), isTrue);
+      expect(actions, ['short', 'short']);
+    }, variant: windows);
+
+    testWidgets('real Esc keeps short, hold and alias up handling', (
+      tester,
+    ) async {
+      const real = PhysicalKeyboardKey(0x70029);
+      down(esc, real);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(up(esc, real), isTrue);
+      physicalPressed = true;
+      down(esc, real);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(up(esc, real), isTrue);
+      down(esc, real);
+      physicalPressed = false;
+      expect(up(LogicalKeyboardKey.altLeft, real), isFalse);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(up(esc, real), isTrue);
+      expect(actions, ['short', 'hold', 'hold']);
+      expect(decisions, [
+        'armed',
+        'short',
+        'armed',
+        'hold',
+        'release_after_hold',
+        'armed',
+        'ignored_alias_up',
+        'hold',
+        'release_after_hold',
+      ]);
+      expect(queries, isEmpty);
+    }, variant: windows);
+
+    testWidgets(
+      'other platforms skip the query even for scan code zero',
+      (tester) async {
+        down();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(queries, isEmpty);
+        expect(decisions, ['armed', 'short_unpressed_on_timer']);
+        expect(actions, ['short']);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
     );
   });
 
