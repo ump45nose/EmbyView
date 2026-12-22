@@ -669,17 +669,30 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     final configured = _zonePreferences();
     if (configured.isEmpty) return persisted;
     final byId = {for (final z in persisted) z.id: z};
+    final views = _visibleViews.isNotEmpty
+        ? _visibleViews
+        : <Json>[
+            for (final z in persisted)
+              {
+                'Id': z.id,
+                'Name': z.name,
+                'CollectionType': switch (z.kind) {
+                  ZoneKind.movies => 'movies',
+                  ZoneKind.series || ZoneKind.anime || ZoneKind.documentaries => 'tvshows',
+                  ZoneKind.collections => 'boxsets',
+                  ZoneKind.other => 'mixed',
+                },
+              },
+          ];
+    final resolved = _displayZoneIcons(configured, views);
     final projected = <ZoneTile>[
-      for (final p in configured)
+      for (final p in resolved)
         () {
           final prev = byId[p.id];
-          final iconKey = (p.iconKey.isNotEmpty && p.iconKey != 'film')
-              ? p.iconKey
-              : (prev?.iconKey ?? p.iconKey);
           return ZoneTile(
             id: p.id,
             name: p.name,
-            iconKey: iconKey,
+            iconKey: p.iconKey,
             colorSlot: p.colorSlot,
             kind: p.rule is LibraryZoneRule ? (prev?.kind ?? ZoneKind.other) : ZoneKind.other,
             total: prev?.total ?? 0,
@@ -718,12 +731,47 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     ], ordered);
   }
 
+  static bool _isLegacyDefaultZoneIcon(ZonePreference p) {
+    final key = p.iconKey.trim();
+    if (key.isEmpty || key == 'film') return true;
+    // Legacy builds defaulted tvshows library zones to 'series'; the zone
+    // editor only writes canonical keys (e.g. 'nav_tv'), never 'series'.
+    if (key == 'series' && p.rule is LibraryZoneRule) return true;
+    return false;
+  }
+
+  static String _canonicalZoneIconKey(String key) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty || trimmed == 'film') return 'film';
+    return EvIcons.byKey(trimmed).key;
+  }
+
   List<ZonePreference> _displayZoneIcons(List<ZonePreference> preferences, List<Json> views) {
-    // Reserve explicit choices, even those appearing later in the zone order.
-    final used = {for (final p in preferences) if (p.iconKey.isNotEmpty && p.iconKey != 'film') p.iconKey};
+    // Map legacy aliases to canonical keys before deduplicating, and reserve
+    // explicit user choices (never legacy defaults) regardless of zone order.
+    final used = <String>{
+      for (final p in preferences)
+        if (!_isLegacyDefaultZoneIcon(p))
+          _canonicalZoneIconKey(p.iconKey),
+    }..remove('film');
     return [
       for (final p in preferences)
-        if (p.iconKey.isNotEmpty && p.iconKey != 'film') p else _inferredIcon(p, views, used),
+        if (!_isLegacyDefaultZoneIcon(p))
+          () {
+            final canonical = _canonicalZoneIconKey(p.iconKey);
+            return canonical == p.iconKey
+                ? p
+                : ZonePreference(
+                    id: p.id,
+                    name: p.name,
+                    iconKey: canonical,
+                    colorSlot: p.colorSlot,
+                    rule: p.rule,
+                    custom: p.custom,
+                  );
+          }()
+        else
+          _inferredIcon(p, views, used),
     ];
   }
 
@@ -731,11 +779,11 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     final view = p.rule is LibraryZoneRule
         ? views.where((v) => v['Id'].toString() == (p.rule as LibraryZoneRule).libraryId).firstOrNull
         : null;
-    var icon = _defaultZoneIconKey(view ?? {'Name': p.name});
-    if (icon == 'film' || used.contains(icon)) {
-      icon = EvIcons.zoneIcons.where((i) => !used.contains(i.key)).firstOrNull?.key ?? icon;
-    }
-    used.add(icon);
+    final inferred = _defaultZoneIconKey(view ?? {'Name': p.name});
+    // When a zone's category icon is already occupied, fall back to 'film'
+    // rather than stealing another category's icon.
+    final icon = (inferred == 'film' || used.contains(inferred)) ? 'film' : inferred;
+    if (icon != 'film') used.add(icon);
     return ZonePreference(id: p.id, name: p.name, iconKey: icon, colorSlot: p.colorSlot, rule: p.rule, custom: p.custom);
   }
 

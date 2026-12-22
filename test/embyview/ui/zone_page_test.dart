@@ -715,7 +715,10 @@ void main() {
           of: find.byKey(const Key('ev_zone_section_high_rated')),
           matching: find.byKey(const ValueKey('ev_shelf_more')),
         );
-        await tester.ensureVisible(highMoreFinder);
+        await Scrollable.ensureVisible(
+          tester.element(highMoreFinder),
+          alignment: 0.4,
+        );
         await tester.pumpAndSettle();
         await tester.tap(highMoreFinder);
         await tester.pump();

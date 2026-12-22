@@ -223,13 +223,17 @@ class _EvDetailHeroState extends State<EvDetailHero> {
 
   @override
   Widget build(BuildContext context) {
-    final outerTheme = EvTheme.of(context);
-    final isPaper = outerTheme.isPaper;
-    final s = EvScale.of(context);
+    return EvGutterScope.quiet(
+      child: Builder(
+        builder: (context) {
+          final outerTheme = EvTheme.of(context);
+          final isPaper = outerTheme.isPaper;
+          final s = EvScale.of(context);
     final isBig = s.isBig;
     final isSeries = widget.detail.card.kind == MediaKind.series;
+    final isBigMovie = isBig && widget.detail.card.kind == MediaKind.movie;
     final stripReserve = isBig
-        ? (isSeries ? s.rem(10.0) : s.peek)
+        ? (isSeries ? s.rem(10.0) : (isBigMovie ? s.rem(9.25) : s.peek))
         : (isSeries ? s.rem(19.25) : s.rem(10.5));
     final heroH = math.max(s.rem(isBig ? 18.0 : 22.0), s.vh(100) - stripReserve);
     final compactH = s.size.height <= 860;
@@ -248,7 +252,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
               ? math.min(maxW * 0.62, math.max(0.0, maxW - s.gutter * 2))
               : math.min(math.min(s.rem(44), maxW * 0.50), math.max(0.0, maxW - s.gutter * 2));
           final topPad = s.rem(isBig ? 1.5 : 5.75);
-          final bottomPad = s.rem(isBig ? 0.75 : 1.25);
+          final bottomPad = s.rem(isBigMovie ? 1.0 : (isBig ? 0.75 : 1.25));
           final availH = math.max(0.0, maxH - topPad - bottomPad);
           return Stack(
             fit: StackFit.expand,
@@ -265,6 +269,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                     child: IgnorePointer(
                       child: Stack(
                         fit: StackFit.expand,
+                        clipBehavior: Clip.none,
                         children: [
                           EvArtwork(
                             plan: paperPlan,
@@ -272,23 +277,33 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                             animateFade: false,
                             showFallbackTitle: false,
                           ),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.centerLeft,
-                                end: Alignment.centerRight,
-                                stops: const [0.0, 0.38],
-                                colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                          // The fades bleed 1px past the picture: on fractional
+                          // edges the still would otherwise show as a hairline.
+                          Positioned.fill(
+                            left: -1,
+                            bottom: -1,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  stops: const [0.0, 0.38],
+                                  colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                                ),
                               ),
                             ),
                           ),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.bottomCenter,
-                                end: Alignment.topCenter,
-                                stops: const [0.0, 0.26],
-                                colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                          Positioned.fill(
+                            left: -1,
+                            bottom: -1,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.bottomCenter,
+                                  end: Alignment.topCenter,
+                                  stops: const [0.0, 0.26],
+                                  colors: [t.bg, t.bg.withValues(alpha: 0.0)],
+                                ),
                               ),
                             ),
                           ),
@@ -320,6 +335,9 @@ class _EvDetailHeroState extends State<EvDetailHero> {
             ],
           );
         }),
+      ),
+    );
+        },
       ),
     );
   }
@@ -627,7 +645,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
         height: 1.06,
       ),
     );
-    if (logo == null || _failedLogoKey == logo.cacheKey) {
+    if (t.isPaper || logo == null || _failedLogoKey == logo.cacheKey) {
       return ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
         child: Align(
@@ -729,9 +747,15 @@ class _EvDetailHeroState extends State<EvDetailHero> {
 
     final q = widget.quality ?? card.quality;
     final activeVer = widget.activeVersion;
-    final specBadges = activeVer != null
+    final hasVersionButton = widget.versionCount > 1 && activeVer != null;
+    final allSpecBadges = activeVer != null
         ? loadingSpecBadges(activeVer)
         : (q != null ? mediaSpecBadges(q) : const <MediaSpecBadge>[]);
+    // When the version selector button is shown, it already displays resolution
+    // and video range badges; keep only audio spec badges in the info row.
+    final specBadges = hasVersionButton
+        ? [for (final b in allSpecBadges) if (b == MediaSpecBadge.dolbyAtmos) b]
+        : allSpecBadges;
     final onDark = !t.isPaper || t.onImage;
     if (specBadges.isNotEmpty) {
       items.add(
@@ -744,11 +768,14 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       );
     }
     final res = q?.resolution?.trim();
-    if (res != null && res.isNotEmpty && !specBadges.contains(MediaSpecBadge.uhd4k)) {
+    if (!hasVersionButton &&
+        res != null &&
+        res.isNotEmpty &&
+        !allSpecBadges.contains(MediaSpecBadge.uhd4k)) {
       items.add(EvNeutralSpecBadge(label: res, onDark: onDark));
     }
-    final aud = q?.audioLabel?.trim();
-    if (aud != null && aud.isNotEmpty && !specBadges.contains(MediaSpecBadge.dolbyAtmos)) {
+    final aud = (activeVer?.audioLabel ?? q?.audioLabel)?.trim();
+    if (aud != null && aud.isNotEmpty && !allSpecBadges.contains(MediaSpecBadge.dolbyAtmos)) {
       items.add(EvNeutralSpecBadge(label: aud, onDark: onDark));
     }
 
@@ -833,33 +860,6 @@ class _EvDetailHeroState extends State<EvDetailHero> {
               onPressed: () => _restart(c),
             ),
           ),
-        EvToggleIconButton.favorite(
-          key: const Key('ev_detail_favorite_btn'),
-          value: widget.isFavorite,
-          onImage: onImage,
-          onChanged: widget.favoriteBusy || widget.onToggleFavorite == null
-              ? null
-              : (_) => widget.onToggleFavorite!(),
-        ),
-        EvToggleIconButton.watched(
-          key: const Key('ev_detail_played_btn'),
-          value: widget.isPlayed,
-          onImage: onImage,
-          onChanged: widget.playedBusy || widget.onTogglePlayed == null
-              ? null
-              : (_) => widget.onTogglePlayed!(),
-        ),
-        if (widget.showDownload)
-          EvDownloadButton(
-            key: const Key('ev_detail_download_btn'),
-            phase: widget.downloadPhase,
-            progress: widget.downloadProgress,
-            sizeLabel: widget.downloadSizeLabel,
-            onImage: onImage,
-            onStartDownload: widget.onStartDownload,
-            onDownloadingTap: widget.onDownloadingTap,
-            onConfirmDelete: widget.onConfirmDeleteDownload,
-          ),
         if (widget.versionCount > 1 && widget.activeVersion != null)
           Builder(
             key: widget.versionButtonKey,
@@ -890,6 +890,33 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                 widget.onOpenSubtitlePicker!(rect);
               },
             ),
+          ),
+        EvToggleIconButton.favorite(
+          key: const Key('ev_detail_favorite_btn'),
+          value: widget.isFavorite,
+          onImage: onImage,
+          onChanged: widget.favoriteBusy || widget.onToggleFavorite == null
+              ? null
+              : (_) => widget.onToggleFavorite!(),
+        ),
+        EvToggleIconButton.watched(
+          key: const Key('ev_detail_played_btn'),
+          value: widget.isPlayed,
+          onImage: onImage,
+          onChanged: widget.playedBusy || widget.onTogglePlayed == null
+              ? null
+              : (_) => widget.onTogglePlayed!(),
+        ),
+        if (widget.showDownload)
+          EvDownloadButton(
+            key: const Key('ev_detail_download_btn'),
+            phase: widget.downloadPhase,
+            progress: widget.downloadProgress,
+            sizeLabel: widget.downloadSizeLabel,
+            onImage: onImage,
+            onStartDownload: widget.onStartDownload,
+            onDownloadingTap: widget.onDownloadingTap,
+            onConfirmDelete: widget.onConfirmDeleteDownload,
           ),
       ],
     );
@@ -1008,10 +1035,11 @@ class _EvSubtitleChipButtonState extends State<_EvSubtitleChipButton> {
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(t.isPaper ? s.rem(0.625) : 999.0);
     final Color fgColor;
     final Color bgColor;
     final Color borderColor;
+    List<BoxShadow>? shadows;
     var useGlass = false;
 
     if (t.isPaper && t.onImage) {
@@ -1025,8 +1053,9 @@ class _EvSubtitleChipButtonState extends State<_EvSubtitleChipButton> {
       borderColor = const Color(0xFFD1CFC5);
     } else {
       fgColor = t.ink;
-      bgColor = _hi ? t.fill3 : t.fill2;
+      bgColor = _hi ? t.fill3 : t.glass;
       borderColor = t.glassBorder;
+      shadows = t.glassShadow;
       useGlass = !_hi;
     }
 
@@ -1051,11 +1080,23 @@ class _EvSubtitleChipButtonState extends State<_EvSubtitleChipButton> {
     );
 
     final surface = useGlass
-        ? EvGlass(borderRadius: radius, color: bgColor, borderColor: borderColor, blurSigma: t.isPaper ? 20 : null, child: inner)
+        ? EvGlass(
+            borderRadius: radius,
+            color: bgColor,
+            borderColor: borderColor,
+            shadows: shadows,
+            blurSigma: t.isPaper ? 20 : null,
+            child: inner,
+          )
         : AnimatedContainer(
             duration: EvDurations.fast,
             curve: EvCurves.soft,
-            decoration: BoxDecoration(color: bgColor, borderRadius: radius, border: Border.all(color: borderColor)),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: radius,
+              border: Border.all(color: borderColor),
+              boxShadow: shadows,
+            ),
             child: inner,
           );
 

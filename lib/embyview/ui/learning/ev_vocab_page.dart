@@ -233,14 +233,15 @@ class _EvVocabPageState extends State<EvVocabPage> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context);
-    final s = EvScale.of(context);
     final service = _learning;
 
-    return StreamBuilder<List<VocabEntry>>(
-      stream: service?.vocabChanges,
-      initialData: service?.vocab ?? const [],
-      builder: (context, snap) {
+    return EvGutterScope.quiet(
+      child: StreamBuilder<List<VocabEntry>>(
+        stream: service?.vocabChanges,
+        initialData: service?.vocab ?? const [],
+        builder: (context, snap) {
+          final t = EvTheme.of(context);
+          final s = EvScale.of(context);
         final all = snap.data ?? service?.vocab ?? const [];
         final masteredCount = all.where((e) => e.mastered).length;
         final reviewCount = all.length - masteredCount;
@@ -495,6 +496,7 @@ class _EvVocabPageState extends State<EvVocabPage> {
           child: content,
         );
       },
+      ),
     );
   }
 

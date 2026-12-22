@@ -198,15 +198,18 @@ class _EvDownloadsPageState extends State<EvDownloadsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context);
-    final s = EvScale.of(context);
     final port = _port ?? _effectivePort;
-
     final active = port?.active ?? const <PhoneDownloadedEntry>[];
     final completed = port?.completed ?? const <PhoneDownloadGroup>[];
     final isEmpty = active.isEmpty && completed.isEmpty;
 
-    return Stack(
+    return EvGutterScope.quiet(
+      child: Builder(
+        builder: (context) {
+          final t = EvTheme.of(context);
+          final s = EvScale.of(context);
+
+          return Stack(
       fit: StackFit.expand,
       children: [
         SingleChildScrollView(
@@ -260,6 +263,9 @@ class _EvDownloadsPageState extends State<EvDownloadsPage> {
             ),
           ),
       ],
+    );
+        },
+      ),
     );
   }
 
@@ -1211,9 +1217,13 @@ class _ExpandEpisodesButtonState extends State<_ExpandEpisodesButton> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    widget.label,
-                    style: t.bodyStyle(s.fontAux, color: fg),
+                  Flexible(
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodyStyle(s.fontAux, color: fg),
+                    ),
                   ),
                   SizedBox(width: s.rem(0.25)),
                   AnimatedRotation(

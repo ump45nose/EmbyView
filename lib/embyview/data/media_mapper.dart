@@ -679,6 +679,8 @@ class MediaMapper {
       'BoxSet' => MediaKind.collection,
       _ => MediaKind.movie,
     };
+    final position = ticks(data['PlaybackPositionTicks']);
+    final runtime = media.runtime;
     return MediaCard(
       id: item['Id'].toString(),
       kind: kind,
@@ -695,6 +697,9 @@ class MediaMapper {
       art: artwork(item, parent: parent, collection: collection),
       played: data['Played'] as bool?,
       unplayedCount: media.unplayedItemCount,
+      progress: position != null && position > Duration.zero && runtime != null && runtime > Duration.zero
+          ? (position.inMilliseconds / runtime.inMilliseconds).clamp(0.0, 1.0)
+          : null,
       favorite: data['IsFavorite'] as bool?,
       seriesId: item['SeriesId'] as String?,
       seriesName: parent?['Name'] as String? ?? item['SeriesName'] as String?,

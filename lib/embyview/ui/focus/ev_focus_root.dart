@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_fence.dart';
@@ -318,6 +321,7 @@ class EvFocusRoot extends StatefulWidget {
     this.onMenu,
     this.onLeftEdge,
     this.isHeroContext,
+    this.platform,
     required this.child,
   });
 
@@ -349,6 +353,10 @@ class EvFocusRoot extends StatefulWidget {
   final VoidCallback? onMenu;
   final VoidCallback? onLeftEdge;
   final EvHeroContextPredicate? isHeroContext;
+
+  /// Optional platform override for testing platform-specific behavior
+  /// (e.g. suppressing stale mouse hover after keyboard focus on Windows).
+  final TargetPlatform? platform;
   final Widget child;
 
   @override
@@ -515,7 +523,9 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     )) {
       return true;
     }
-    if (!mounted || widget.onBackHold == null) return false;
+    if (!mounted || (widget.onBackHold == null && widget.onBack == null)) {
+      return false;
+    }
     final isBackRaw = EvKeyMapper.isBackKey(
       event.logicalKey,
       isEditingText: false,
@@ -546,8 +556,15 @@ class _EvFocusRootState extends State<EvFocusRoot> {
     if (EvKeyMapper.isBackKey(event.logicalKey, isEditingText: editing)) {
       final primary = FocusManager.instance.primaryFocus;
       if (primary == null || _backKeyHost.ancestors.contains(primary)) {
-        return _handleBackKeyEvent(event, source: 'hardware') ==
-            KeyEventResult.handled;
+        if (widget.onBackHold != null) {
+          return _handleBackKeyEvent(event, source: 'hardware') ==
+              KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent) {
+          if (_fences.dismissTop()) return true;
+          widget.onBack?.call();
+          return true;
+        }
       }
     } else if (isBackRaw && editing) {
       _backTracker.traceKeyEvent(
@@ -579,6 +596,12 @@ class _EvFocusRootState extends State<EvFocusRoot> {
       _lastPointerPos = event.position;
       _modality.enterPointerMode();
     }
+  }
+
+  bool _isWindowsPlatform() {
+    final override = widget.platform;
+    if (override != null) return override == TargetPlatform.windows;
+    return PlatformDetection.isWindows;
   }
 
   @override
@@ -626,36 +649,30 @@ class _EvFocusRootState extends State<EvFocusRoot> {
         EvMenuIntent: _EvNonTextCallbackAction<EvMenuIntent>(widget.onMenu!),
     };
 
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerHover: _onPointerHover,
-      onPointerMove: _onPointerMove,
-      onPointerDown: _onPointerDown,
-      child: EvFocusFenceRegistryScope(
-        registry: _fences,
-        child: EvFocusModality(
-          controller: _modality,
-          child: EvKeyHoldScope(
-            controller: _hold,
-            child: Shortcuts(
-              shortcuts: useTimedBack
-                  ? evNavShortcutsWithoutBack
-                  : evDefaultNavShortcuts,
-              child: Actions(
-                actions: actions,
-                child: FocusTraversalGroup(
-                  policy: EvSpatialTraversalPolicy(
-                    isHeroContext: widget.isHeroContext,
-                  ),
-                  child: Focus(
-                    focusNode: _backKeyHost,
-                    skipTraversal: true,
-                    canRequestFocus: false,
-                    onKeyEvent: useTimedBack
-                        ? (_, e) => _handleBackKeyEvent(e)
-                        : null,
-                    child: widget.child,
-                  ),
+    final content = EvFocusFenceRegistryScope(
+      registry: _fences,
+      child: EvFocusModality(
+        controller: _modality,
+        child: EvKeyHoldScope(
+          controller: _hold,
+          child: Shortcuts(
+            shortcuts: useTimedBack
+                ? evNavShortcutsWithoutBack
+                : evDefaultNavShortcuts,
+            child: Actions(
+              actions: actions,
+              child: FocusTraversalGroup(
+                policy: EvSpatialTraversalPolicy(
+                  isHeroContext: widget.isHeroContext,
+                ),
+                child: Focus(
+                  focusNode: _backKeyHost,
+                  skipTraversal: true,
+                  canRequestFocus: false,
+                  onKeyEvent: useTimedBack
+                      ? (_, e) => _handleBackKeyEvent(e)
+                      : null,
+                  child: widget.child,
                 ),
               ),
             ),
@@ -663,6 +680,105 @@ class _EvFocusRootState extends State<EvFocusRoot> {
         ),
       ),
     );
+
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerHover: _onPointerHover,
+      onPointerMove: _onPointerMove,
+      onPointerDown: _onPointerDown,
+      child: ListenableBuilder(
+        listenable: _modality,
+        child: content,
+        builder: (_, child) => _EvHoverSuppressor(
+          suppressHover: _isWindowsPlatform() && _modality.isKeyboardMode,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Suppresses descendant [MouseRegion] hover hits while keyboard focus
+/// navigation is active on Windows, without blocking pointer clicks, drags, or
+/// [Listener] hover callbacks (such as player control auto-hide).
+class _EvHoverSuppressor extends SingleChildRenderObjectWidget {
+  const _EvHoverSuppressor({required this.suppressHover, super.child});
+
+  final bool suppressHover;
+
+  @override
+  _RenderEvHoverSuppressor createRenderObject(BuildContext context) =>
+      _RenderEvHoverSuppressor(suppressHover: suppressHover);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderEvHoverSuppressor renderObject,
+  ) {
+    renderObject.suppressHover = suppressHover;
+  }
+}
+
+class _RenderEvHoverSuppressor extends RenderProxyBox {
+  _RenderEvHoverSuppressor({required bool suppressHover})
+    : _suppressHover = suppressHover;
+
+  bool _suppressHover;
+
+  bool get suppressHover => _suppressHover;
+
+  set suppressHover(bool value) {
+    if (_suppressHover == value) return;
+    _suppressHover = value;
+    // Triggers a frame so RendererBinding runs MouseTracker.updateAllDevices()
+    // post-frame and immediately dispatches onExit / onEnter for stationary
+    // pointers.
+    markNeedsPaint();
+  }
+
+  static HitTestEntry<HitTestTarget> _cloneEntry(
+    HitTestEntry<HitTestTarget> entry,
+  ) {
+    if (entry is BoxHitTestEntry) {
+      return BoxHitTestEntry(entry.target, entry.localPosition);
+    }
+    if (entry is SliverHitTestEntry) {
+      return SliverHitTestEntry(
+        entry.target,
+        mainAxisPosition: entry.mainAxisPosition,
+        crossAxisPosition: entry.crossAxisPosition,
+      );
+    }
+    return HitTestEntry<HitTestTarget>(entry.target);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    if (!_suppressHover) {
+      return super.hitTestChildren(result, position: position);
+    }
+    final probe = BoxHitTestResult();
+    final hit = super.hitTestChildren(probe, position: position);
+    if (!hit) return false;
+    var added = false;
+    for (final entry in probe.path) {
+      if (entry.target is RenderMouseRegion) continue;
+      final clone = _cloneEntry(entry);
+      final transform = entry.transform;
+      if (transform == null || transform.isIdentity()) {
+        result.add(clone);
+      } else {
+        result.addWithOutOfBandPosition(
+          rawTransform: transform,
+          hitTest: (r) {
+            r.add(clone);
+            return true;
+          },
+        );
+      }
+      added = true;
+    }
+    return added;
   }
 }
 

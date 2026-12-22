@@ -198,6 +198,8 @@ class _FakeImmersion implements ImmersionPlayback {
 }
 
 class _ScriptedLoginBackend implements EvLoginBackend {
+  _ScriptedLoginBackend({this.onDiscover});
+  final Stream<List<EvDiscoveredServer>> Function()? onDiscover;
   int connectCalls = 0;
   int trustCalls = 0;
   int signInUserCalls = 0;
@@ -218,6 +220,7 @@ class _ScriptedLoginBackend implements EvLoginBackend {
 
   @override
   Stream<List<EvDiscoveredServer>> discoverServers() =>
+      onDiscover?.call() ??
       Stream<List<EvDiscoveredServer>>.value(EvLoginDemoData.discoveredServers);
 
   @override
@@ -1258,6 +1261,315 @@ void main() {
         });
       }
     });
+
+    testWidgets('scan dot is static gray when no LAN server is found, and pulses while scanning or found', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 1. Scanning in progress -> pulsing accent dot.
+      final scanningStream = StreamController<List<EvDiscoveredServer>>();
+      addTearDown(() => unawaited(scanningStream.close()));
+      await tester.pumpWidget(
+        _wrap(
+          ThemeMode.cinema,
+          disableAnimations: false,
+          EvLoginPage(
+            key: const ValueKey('scan_dot_scanning'),
+            backend: _ScriptedLoginBackend(onDiscover: () => scanningStream.stream),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('正在扫描局域网里的 Emby…'), findsOneWidget);
+      expect(find.byKey(const Key('ev_login_scan_dot_ping')), findsOneWidget);
+      final scanningDec =
+          tester.widget<Container>(find.byKey(const Key('ev_login_scan_dot_core'))).decoration
+              as BoxDecoration;
+      expect(scanningDec.color, isNot(EvTheme.cinema.ink4));
+
+      // 2. Scan completes with no server found -> static gray (ink4) dot, no ping ring.
+      unawaited(scanningStream.close());
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('局域网里未找到 Emby 服务器'), findsOneWidget);
+      expect(find.byKey(const Key('ev_login_scan_dot_ping')), findsNothing);
+      final emptyDec =
+          tester.widget<Container>(find.byKey(const Key('ev_login_scan_dot_core'))).decoration
+              as BoxDecoration;
+      expect(emptyDec.color, EvTheme.cinema.ink4);
+
+      // 3. Server found -> keeps pulsing accent dot.
+      await tester.pumpWidget(
+        _wrap(
+          ThemeMode.cinema,
+          disableAnimations: false,
+          EvLoginPage(
+            key: const ValueKey('scan_dot_found'),
+            backend: _ScriptedLoginBackend(
+              onDiscover: () => Stream.value(EvLoginDemoData.discoveredServers),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('在局域网里找到 2 台'), findsOneWidget);
+      expect(find.byKey(const Key('ev_login_scan_dot_ping')), findsOneWidget);
+      final foundDec =
+          tester.widget<Container>(find.byKey(const Key('ev_login_scan_dot_core'))).decoration
+              as BoxDecoration;
+      expect(foundDec.color, isNot(EvTheme.cinema.ink4));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets(
+      'EmbyViewLoginHost back on server step returns to home when signed in (Esc, BrowserBack, menu back), supports users->server->home, and stays put when signed out',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final prefs = _FakePrefs(const LocalPreferences(onboardingDismissed: true));
+        final accounts = _FakeAccounts(sessionId: 'sess-keep');
+        final entry = EmbyViewEntry(
+          preferences: prefs,
+          accounts: accounts,
+          createSession: (_) => EmbyViewSessionServices(
+            data: _FakeData(),
+            playback: _FakePlayback(),
+            immersion: _FakeImmersion(),
+            dispose: () async {},
+          ),
+        );
+        await entry.ready;
+        installEmbyViewEntry(entry);
+
+        final backend = _ScriptedLoginBackend();
+        final router = GoRouter(
+          initialLocation: embyViewLoginRoute(step: EvLoginStep.server),
+          routes: [
+            GoRoute(
+              path: embyViewHomePath,
+              builder: (_, _) => const SizedBox(key: Key('home_sentinel')),
+            ),
+            GoRoute(
+              path: embyViewLoginPath,
+              builder: (_, state) {
+                final stepName = state.uri.queryParameters['step'];
+                final step = EvLoginStep.values
+                        .where((v) => v.name == stepName)
+                        .firstOrNull ??
+                    EvLoginStep.server;
+                return EmbyViewLoginHost(
+                  initialStep: step,
+                  initialServerId: state.uri.queryParameters['serverId'],
+                  backend: backend,
+                  preferences: prefs,
+                );
+              },
+            ),
+          ],
+        );
+
+        Future<void> settleNav() async {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        try {
+          await tester.pumpWidget(
+            MediaQuery(
+              data: const MediaQueryData(size: Size(1440, 900), disableAnimations: true),
+              child: WidgetsApp.router(
+                color: const Color(0xFF09090B),
+                routerConfig: router,
+              ),
+            ),
+          );
+          await settleNav();
+          expect(find.byKey(const Key('ev_login_server_card')), findsOneWidget);
+
+          // 1. Esc on server step with active session returns to Home without changing session.
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settleNav();
+          expect(find.byKey(const Key('home_sentinel')), findsOneWidget);
+          expect(entry.services.sessionId, 'sess-keep');
+          expect(accounts.snapshot.current?.id, 'srv-1/sfw');
+          expect(accounts.signOutCalls, 0);
+
+          // 2. Windows remote BrowserBack on server step returns to Home (also when address input has focus).
+          router.go(embyViewLoginRoute(step: EvLoginStep.server));
+          await settleNav();
+          expect(find.byKey(const Key('ev_login_server_card')), findsOneWidget);
+          await tester.tap(find.byType(EditableText).first);
+          await settleNav();
+          await tester.sendKeyEvent(
+            LogicalKeyboardKey.browserBack,
+            platform: 'windows',
+          );
+          await settleNav();
+          expect(find.byKey(const Key('home_sentinel')), findsOneWidget);
+
+          // 3. Mac menu "返回" on server step returns to Home.
+          router.go(embyViewLoginRoute(step: EvLoginStep.server));
+          await settleNav();
+          expect(find.byKey(const Key('ev_login_server_card')), findsOneWidget);
+          expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
+          await settleNav();
+          expect(find.byKey(const Key('home_sentinel')), findsOneWidget);
+
+          // 4. Two-step back: users -> server -> Home.
+          router.go(embyViewLoginRoute(step: EvLoginStep.users, serverId: 'srv-1'));
+          await settleNav();
+          expect(find.byKey(const Key('ev_login_users_title')), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settleNav();
+          expect(find.byKey(const Key('ev_login_server_card')), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settleNav();
+          expect(find.byKey(const Key('home_sentinel')), findsOneWidget);
+          expect(entry.services.sessionId, 'sess-keep');
+
+          // 5. Signed-out session: Esc and menu back stay on server step.
+          final signedOutAccounts = _FakeAccounts(
+            phase: AccountPhase.signedOut,
+            current: null,
+            sessionId: null,
+          );
+          final signedOutEntry = EmbyViewEntry(
+            preferences: prefs,
+            accounts: signedOutAccounts,
+            createSession: (_) => EmbyViewSessionServices(
+              data: _FakeData(),
+              playback: _FakePlayback(),
+              immersion: _FakeImmersion(),
+              dispose: () async {},
+            ),
+          );
+          await signedOutEntry.ready;
+          installEmbyViewEntry(signedOutEntry);
+          addTearDown(() async {
+            unawaited(signedOutEntry.close());
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+            signedOutEntry.dispose();
+            await tester.runAsync(() => signedOutAccounts.close());
+          });
+
+          router.go(embyViewLoginRoute(step: EvLoginStep.server));
+          await settleNav();
+          expect(find.byKey(const Key('ev_login_server_card')), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settleNav();
+          expect(find.byKey(const Key('ev_login_server_card')), findsOneWidget);
+          expect(find.byKey(const Key('home_sentinel')), findsNothing);
+          expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isFalse);
+          await settleNav();
+          expect(find.byKey(const Key('ev_login_server_card')), findsOneWidget);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          router.dispose();
+          installEmbyViewEntry(null);
+          unawaited(entry.close());
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          entry.dispose();
+          await tester.runAsync(() async {
+            await accounts.close();
+            await prefs.close();
+          });
+        }
+      },
+    );
+
+    testWidgets(
+      'EmbyViewPhoneLoginHost back on server step returns to home only when signed in',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 932);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final prefs = _FakePrefs(const LocalPreferences(onboardingDismissed: true));
+        final signedInAccounts = _FakeAccounts();
+        final signedOutAccounts = _FakeAccounts(
+          phase: AccountPhase.signedOut,
+          current: null,
+          sessionId: null,
+        );
+        final signedInServices = EmbyViewServices(
+          preferences: prefs,
+          accounts: signedInAccounts,
+          sessionId: 'sess-phone',
+          data: _FakeData(),
+          playback: _FakePlayback(),
+        );
+        final signedOutServices = EmbyViewServices(
+          preferences: prefs,
+          accounts: signedOutAccounts,
+        );
+        var currentServices = signedInServices;
+
+        final router = GoRouter(
+          initialLocation: embyViewLoginRoute(step: EvLoginStep.server),
+          routes: [
+            GoRoute(
+              path: embyViewHomePath,
+              builder: (_, _) => const SizedBox(key: Key('phone_home_sentinel')),
+            ),
+            GoRoute(
+              path: embyViewLoginPath,
+              builder: (_, _) => EmbyViewPhoneLoginHost(
+                services: currentServices,
+                backend: _ScriptedLoginBackend(),
+                initialStep: EvLoginStep.server,
+              ),
+            ),
+          ],
+        );
+
+        try {
+          await tester.pumpWidget(
+            MediaQuery(
+              data: const MediaQueryData(size: Size(430, 932), disableAnimations: true),
+              child: WidgetsApp.router(
+                color: const Color(0xFF09090B),
+                routerConfig: router,
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump();
+
+          // Signed in: back returns to home.
+          expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isTrue);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('phone_home_sentinel')), findsOneWidget);
+
+          // Signed out: back does not leave login.
+          currentServices = signedOutServices;
+          router.go(embyViewLoginRoute(step: EvLoginStep.server));
+          await tester.pumpAndSettle();
+          expect(EvMenuChannel.instance.dispatchAction(EvMenuAction.back), isFalse);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('phone_home_sentinel')), findsNothing);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          router.dispose();
+          await tester.runAsync(() async {
+            await signedInAccounts.close();
+            await signedOutAccounts.close();
+            await prefs.close();
+          });
+        }
+      },
+    );
   });
 }
 

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride, defaultTargetPlatform;
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shell/shell_logic.dart';
@@ -133,6 +135,7 @@ class EvAvatarMenu extends StatefulWidget {
     this.logic,
     this.services,
     this.themeMode,
+    this.platform,
     this.onSelectProfile,
     this.onSwitchUsers,
     this.onOpenVocab,
@@ -146,6 +149,7 @@ class EvAvatarMenu extends StatefulWidget {
   final ShellLogic? logic;
   final EmbyViewServices? services;
   final ThemeMode? themeMode;
+  final TargetPlatform? platform;
   final ValueChanged<AccountProfile>? onSelectProfile;
   final VoidCallback? onSwitchUsers, onOpenVocab, onOpenLook, onManageZones, onOpenShortcuts, onOpenSettings, onSignOut, onDismiss;
 
@@ -164,6 +168,31 @@ class _EvAvatarMenuState extends State<EvAvatarMenu> {
     ThemeMode.paper => '纸面',
     ThemeMode.automatic => '昼夜自动',
   };
+
+  String? _settingsShortcutLabel(ShortcutBindings? shortcuts) {
+    final effectivePlatform =
+        widget.platform ?? debugDefaultTargetPlatformOverride ?? defaultTargetPlatform;
+    if (effectivePlatform != TargetPlatform.macOS &&
+        effectivePlatform != TargetPlatform.windows &&
+        effectivePlatform != TargetPlatform.linux) {
+      return null;
+    }
+    final binding = shortcuts != null
+        ? shortcuts.bindingFor(ShortcutAction.openSettings)
+        : shortcutActionSpec(ShortcutAction.openSettings).defaultBinding;
+    if (binding == null) return null;
+    if (effectivePlatform == TargetPlatform.macOS) {
+      return binding.toKeycapSpec();
+    }
+    final keyToken = binding.toKeycapSpec().split(' ').last;
+    final parts = <String>[
+      if (binding.meta || binding.control) 'Ctrl',
+      if (binding.alt) 'Alt',
+      if (binding.shift) 'Shift',
+      keyToken,
+    ];
+    return parts.join(' + ');
+  }
 
   Widget _divider(EvTheme theme, EvScale scale) => Padding(
     padding: EdgeInsets.symmetric(horizontal: scale.rem(0.5), vertical: scale.rem(0.375)),
@@ -372,7 +401,7 @@ class _EvAvatarMenuState extends State<EvAvatarMenu> {
                   key: const Key('ev_avatar_menu_settings'),
                   leading: EvIcon(EvIcons.gear, size: scale.rem(1.125), color: theme.ink),
                   label: '设置',
-                  shortcut: '⌘ ,',
+                  shortcut: _settingsShortcutLabel(state.preferences.shortcuts),
                   onTap: () {
                     widget.onDismiss?.call();
                     widget.onOpenSettings?.call();

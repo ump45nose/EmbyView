@@ -137,6 +137,7 @@ class MediaCard {
     this.art = const CardArtwork(),
     this.played,
     this.unplayedCount,
+    this.progress,
     this.favorite,
     this.seriesId,
     this.seriesName,
@@ -160,6 +161,9 @@ class MediaCard {
   final CardArtwork art;
   final bool? played;
   final int? unplayedCount;
+
+  /// Resume position as a fraction of the runtime; null when not in progress.
+  final double? progress;
   final bool? favorite;
   final String? seriesId;
   final String? seriesName;

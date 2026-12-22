@@ -208,7 +208,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
-    final scope = EvScope.of(context), t = EvTheme.of(context), s = EvScale.of(context);
+    final scope = EvScope.of(context);
     final services = _boundServices ?? scope.services;
     final logic = _logic!;
     final disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -225,9 +225,11 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
       });
     }
     final paneKey = ValueKey<EvSettingsSection>(effectiveSection);
-    return ListenableBuilder(
-      listenable: logic,
-      builder: (context, _) {
+    return EvGutterScope.quiet(
+      child: ListenableBuilder(
+        listenable: logic,
+        builder: (context, _) {
+          final t = EvTheme.of(context), s = EvScale.of(context);
         final state = logic.state;
         final editTile = _editingZone != null ? state.tilesById[_editingZone!.id] : null;
         return Stack(fit: StackFit.expand, children: [
@@ -310,6 +312,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
             )),
         ]);
       },
+      ),
     );
   }
 

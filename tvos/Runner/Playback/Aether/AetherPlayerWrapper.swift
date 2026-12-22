@@ -98,6 +98,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     }()
     #if os(macOS)
         lazy var pictureInPictureController = MacosAetherPictureInPictureController(wrapper: self)
+        private var requestedSubtitleClearance: CGFloat = 0
     #endif
 
     func nativePlaybackPayload(event: String = "nativePlayback") -> [String: Any] {
@@ -1009,6 +1010,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             view.addSubview(subtitleOverlay, positioned: .above, relativeTo: playerView)
             secondarySubtitleOverlay.autoresizingMask = [.width, .height]
             view.addSubview(secondarySubtitleOverlay, positioned: .above, relativeTo: subtitleOverlay)
+            applySubtitleBottomClearance()
         #endif
         subtitleOverlay.videoRectProvider = { [weak self] in
             self?.currentVideoRect() ?? .zero
@@ -2652,6 +2654,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             assRenderer.setFrameSize(
                 width: Int32(canvas.width * scale),
                 height: Int32(canvas.height * scale))
+            assRenderer.setLinePosition(subtitleOverlay.assLinePosition)
             switch assRenderer.render(atTimeMs: Int64((seconds * 1000).rounded())) {
             case .unchanged:
                 break
@@ -2951,6 +2954,27 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         subtitleOverlay.setSubtitlePosition(basePosition: pos)
         secondarySubtitleOverlay.setSubtitlePosition(basePosition: pos)
     }
+
+    #if os(macOS)
+    /// Keeps captions above the Flutter controls drawn over the picture. The
+    /// floating window has no such controls, so it always uses the full height.
+    func setSubtitleBottomClearance(_ points: CGFloat) {
+        requestedSubtitleClearance = max(0, points)
+        applySubtitleBottomClearance()
+    }
+
+    private func applySubtitleBottomClearance() {
+        let points = pictureInPictureController.isActive ? 0 : requestedSubtitleClearance
+        guard points != subtitleOverlay.bottomClearance else { return }
+        subtitleOverlay.bottomClearance = points
+        secondarySubtitleOverlay.bottomClearance = points
+        #if canImport(Libass)
+        if assConfiguredForTrackID != nil, let engine = Self._sharedEngine {
+            renderAss(atSeconds: engine.sourceTime - subtitleOverlay.delaySeconds)
+        }
+        #endif
+    }
+    #endif
 
     var baseSubtitlePos: Int { baseSubtitlePosition }
 

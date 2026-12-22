@@ -260,20 +260,39 @@ final class SettingsState {
           (prefs.subtitleSources.contains(SubtitleSource.openSubtitles) &&
               !configuredSecrets.contains(SecretKind.openSubtitles)));
 
-  List<ZonePreference> get displayedZones => prefs.zones.isNotEmpty
-      ? prefs.zones
-      : List<ZonePreference>.unmodifiable(
-          zoneTiles.map(
-            (t) => ZonePreference(
-              id: t.id,
-              name: t.name,
-              iconKey: t.iconKey,
-              colorSlot: t.colorSlot,
-              rule: ZoneRule.library(t.id),
-              custom: false,
-            ),
+  List<ZonePreference> get displayedZones {
+    if (prefs.zones.isEmpty) {
+      return List<ZonePreference>.unmodifiable(
+        zoneTiles.map(
+          (t) => ZonePreference(
+            id: t.id,
+            name: t.name,
+            iconKey: t.iconKey,
+            colorSlot: t.colorSlot,
+            rule: ZoneRule.library(t.id),
+            custom: false,
           ),
-        );
+        ),
+      );
+    }
+    if (zoneTiles.isEmpty) return prefs.zones;
+    final byId = tilesById;
+    return List<ZonePreference>.unmodifiable([
+      for (final p in prefs.zones)
+        () {
+          final resolved = byId[p.id]?.iconKey;
+          if (resolved == null || resolved == p.iconKey) return p;
+          return ZonePreference(
+            id: p.id,
+            name: p.name,
+            iconKey: resolved,
+            colorSlot: p.colorSlot,
+            rule: p.rule,
+            custom: p.custom,
+          );
+        }(),
+    ]);
+  }
   Map<String, ZoneTile> get tilesById =>
       Map<String, ZoneTile>.unmodifiable({
         for (final tile in zoneTiles) tile.id: tile,

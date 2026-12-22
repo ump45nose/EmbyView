@@ -394,6 +394,7 @@ class EvLoginPageState extends State<EvLoginPage>
         : state.discovering
         ? '正在扫描局域网里的 Emby…'
         : '局域网里未找到 Emby 服务器';
+    final noServerFound = !state.discovering && discovered.isEmpty;
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: s.rem(35.0)),
@@ -419,7 +420,11 @@ class EvLoginPageState extends State<EvLoginPage>
               SizedBox(height: s.rem(1.5)),
               Row(
                 children: [
-                  _ScanDot(animation: _scanPingCtrl),
+                  _ScanDot(
+                    key: const Key('ev_login_scan_dot'),
+                    animation: noServerFound ? null : _scanPingCtrl,
+                    muted: noServerFound,
+                  ),
                   SizedBox(width: s.rem(0.625)),
                   Expanded(
                     child: Text(
@@ -1011,22 +1016,26 @@ class EvLoginPageState extends State<EvLoginPage>
 }
 
 class _ScanDot extends StatelessWidget {
-  const _ScanDot({required this.animation});
+  const _ScanDot({super.key, required this.animation, this.muted = false});
   final AnimationController? animation;
+  final bool muted;
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
     final d = s.rem(0.5);
-    final color = t.isPaper ? _kPaperTerracotta : _kCinemaGreen;
+    final color = muted
+        ? t.ink4
+        : (t.isPaper ? _kPaperTerracotta : _kCinemaGreen);
     final core = Container(
+      key: const Key('ev_login_scan_dot_core'),
       width: d,
       height: d,
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
     final anim = animation;
-    if (anim == null) return core;
+    if (anim == null || muted) return core;
     return SizedBox(
       width: d,
       height: d,
@@ -1035,6 +1044,7 @@ class _ScanDot extends StatelessWidget {
         alignment: Alignment.center,
         children: [
           AnimatedBuilder(
+            key: const Key('ev_login_scan_dot_ping'),
             animation: anim,
             builder: (_, _) {
               final v = EvCurves.out.transform(anim.value);

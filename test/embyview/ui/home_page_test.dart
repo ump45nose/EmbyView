@@ -795,8 +795,8 @@ void main() {
         expect(find.byKey(const ValueKey<String>('ev_hero_logo_home_test_logo_hero_resume')), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.byType(EvScoreBadge)), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('9.2')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('4K')), findsOneWidget);
-        expect(find.descendant(of: heroFinder, matching: find.text('杜比视界')), findsOneWidget);
+        expect(find.descendant(of: heroFinder, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsOneWidget);
+        expect(find.descendant(of: heroFinder, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
         expect(find.descendant(of: heroFinder, matching: find.text('5.1')), findsOneWidget);
         expect(find.byKey(const Key('ev_hero_overview')), findsOneWidget);
         expect(find.byKey(const Key('ev_hero_resume_line')), findsOneWidget);
@@ -1445,6 +1445,48 @@ void main() {
         h.shell.onRetryHome?.call();
         await tester.pumpAndSettle();
         expect(h.stage.activeBackdropKey, contains('home_test_bg_cw_2'));
+      },
+    );
+
+    testWidgets(
+      'R5 hero uses unified EvSpecBadgeRow (gold 4K, Dolby Vision, Dolby Atmos) instead of text EvQualityBadge pills',
+      (tester) async {
+        tester.view.physicalSize = const Size(1728, 945);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final h = _createHarness(
+          homeBuilder: (_) async => HomeData(
+            recommendations: [
+              HomeRecommendation(
+                card: _makeCard(
+                  id: 'rec_4k',
+                  title: '沙丘 2',
+                  quality: const MediaQuality(
+                    resolution: '4K',
+                    videoRange: '杜比视界',
+                    audioLabel: 'Dolby Atmos',
+                  ),
+                ),
+                reason: RecommendationReason.daily,
+              ),
+            ],
+          ),
+        );
+        addTearDown(h.dispose);
+
+        await tester.pumpWidget(_wrapHome(h, enableAnimations: false));
+        await tester.pumpAndSettle();
+
+        final meta = find.byKey(const Key('ev_hero_meta'));
+        expect(find.descendant(of: meta, matching: find.byKey(const Key('ev_spec_badge_uhd4k'))), findsOneWidget);
+        expect(find.descendant(of: meta, matching: find.byKey(const Key('ev_spec_badge_dolbyVision'))), findsOneWidget);
+        expect(find.descendant(of: meta, matching: find.byKey(const Key('ev_spec_badge_dolbyAtmos'))), findsOneWidget);
+        expect(find.descendant(of: meta, matching: find.byType(EvQualityBadge)), findsNothing);
+        expect(find.descendant(of: meta, matching: find.text('杜比视界')), findsNothing);
       },
     );
   });

@@ -33,7 +33,8 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
   EmbyViewServices? _attachedServices;
   CollectionLogic? _logic;
   CollectionDetail? _lastAppliedBackdropDetail;
-  bool _trackHovered = false;
+  double? _trackSliderFraction;
+  double _trackSliderOffset = 0.0;
   String? _failedLogoKey;
   Timer? _previewTimer;
 
@@ -41,6 +42,35 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _trackScroll.addListener(_syncTrackSlider);
+  }
+
+  void _syncTrackSlider() {
+    if (!mounted || !_trackScroll.hasClients) return;
+    final pos = _trackScroll.position;
+    if (!pos.hasContentDimensions || !pos.hasViewportDimension) return;
+    final max = pos.maxScrollExtent;
+    final vw = pos.viewportDimension;
+    if (max <= 1.0 || vw <= 0) {
+      if (_trackSliderFraction != null) {
+        setState(() {
+          _trackSliderFraction = null;
+          _trackSliderOffset = 0.0;
+        });
+      }
+      return;
+    }
+    final frac = (vw / (vw + max)).clamp(0.08, 1.0);
+    final ratio = (pos.pixels / max).clamp(0.0, 1.0);
+    final off = ratio * (1.0 - frac);
+    if (_trackSliderFraction == null ||
+        (_trackSliderFraction! - frac).abs() > 0.005 ||
+        (_trackSliderOffset - off).abs() > 0.005) {
+      setState(() {
+        _trackSliderFraction = frac;
+        _trackSliderOffset = off;
+      });
+    }
   }
 
   void _attachLogic(EmbyViewServices services) {
@@ -197,24 +227,32 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
     _scroll
       ..removeListener(_onScroll)
       ..dispose();
-    _trackScroll.dispose();
+    _trackScroll
+      ..removeListener(_syncTrackSlider)
+      ..dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final t = EvTheme.of(context), s = EvScale.of(context);
     final logic = _logic!;
-    return ScrollConfiguration(
-      key: const Key('ev_collection_page'),
-      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: SingleChildScrollView(
-        key: const Key('ev_collection_scroller'),
-        controller: _scroll,
-        child: ListenableBuilder(
-          listenable: logic,
-          builder: (_, _) => _buildBody(t, s, logic.state),
-        ),
+    return EvGutterScope.quiet(
+      child: Builder(
+        builder: (context) {
+          final t = EvTheme.of(context), s = EvScale.of(context);
+          return ScrollConfiguration(
+            key: const Key('ev_collection_page'),
+            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              key: const Key('ev_collection_scroller'),
+              controller: _scroll,
+              child: ListenableBuilder(
+                listenable: logic,
+                builder: (_, _) => _buildBody(t, s, logic.state),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -639,49 +677,47 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(s.gutter, 0, s.gutter, s.rem(0.25)),
-            child: Text('按上映顺序', style: t.shelfStyle(s.font(1.5))),
+            child: EvShelfHeader(
+              title: '按上映顺序',
+              sliderFraction: horizontal ? _trackSliderFraction : null,
+              sliderOffset: _trackSliderOffset,
+              sliderController: _trackScroll,
+              showAllLabel: '',
+            ),
           ),
           if (horizontal)
-            MouseRegion(
-              onEnter: (_) => setState(() => _trackHovered = true),
-              onExit: (_) => setState(() => _trackHovered = false),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                    child: SingleChildScrollView(
-                      key: const Key('ev_collection_horizontal_track'),
-                      controller: _trackScroll,
-                      scrollDirection: Axis.horizontal,
-                      clipBehavior: Clip.none,
-                      padding: EdgeInsets.fromLTRB(s.gutter, s.rem(1), s.gutter, s.rem(1.25)),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (var i = 0; i < items.length; i++) ...[
-                            if (i > 0) SizedBox(width: s.rem(1.25)),
-                            SizedBox(
-                              width: s.rem(22),
-                              child: _EvCollectionFilmCard(
-                                key: Key('ev_collection_film_${items[i].card.id}'),
-                                index: i,
-                                item: items[i],
-                                onTap: openItem != null ? () => openItem(items[i].card.id) : null,
-                                onHighlightChanged: (active) => _onFilmHighlight(items[i], active),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
+            NotificationListener<ScrollMetricsNotification>(
+              onNotification: (_) {
+                WidgetsBinding.instance.addPostFrameCallback((_) => _syncTrackSlider());
+                return false;
+              },
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                child: SingleChildScrollView(
+                  key: const Key('ev_collection_horizontal_track'),
+                  controller: _trackScroll,
+                  scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.none,
+                  padding: EdgeInsets.fromLTRB(s.gutter, s.rem(1), s.gutter, s.rem(1.25)),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var i = 0; i < items.length; i++) ...[
+                        if (i > 0) SizedBox(width: s.rem(1.25)),
+                        SizedBox(
+                          width: s.rem(22),
+                          child: _EvCollectionFilmCard(
+                            key: Key('ev_collection_film_${items[i].card.id}'),
+                            index: i,
+                            item: items[i],
+                            onTap: openItem != null ? () => openItem(items[i].card.id) : null,
+                            onHighlightChanged: (active) => _onFilmHighlight(items[i], active),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  EvShelfScrollbar(
-                    controller: _trackScroll,
-                    shelfHovered: _trackHovered,
-                    margin: EdgeInsets.symmetric(horizontal: s.gutter),
-                  ),
-                ],
+                ),
               ),
             )
           else

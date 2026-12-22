@@ -428,7 +428,7 @@ void main() {
     expect(genreQueries.where((ids) => ids == 'english' || ids == 'chinese'), isEmpty);
   });
 
-  test('inferred zone icons are distinct and saved manual choices stay unchanged', () async {
+  test('occupied category icons fall back to film while saved manual choices stay unchanged', () async {
     final f = Fixture();
     addTearDown(f.dispose);
     f.preferences.addAll([
@@ -437,9 +437,54 @@ void main() {
       const ZonePreference(id: 'manual', name: '手选', iconKey: 'nav_movie', colorSlot: 2, rule: ZoneRule.genre('g1')),
     ]);
     final zones = await f.data.zones();
-    expect(zones.map((z) => z.iconKey).toSet().length, 3);
-    expect(zones.last.iconKey, 'nav_movie');
+    expect(zones.map((z) => z.iconKey).toList(), ['film', 'film', 'nav_movie']);
     expect(f.preferences.map((z) => z.iconKey), ['film', 'film', 'nav_movie']);
+  });
+
+  test('legacy icon names + occupied clapperboard keep movie as film, series as nav_tv, and preserve user choice & order', () async {
+    final f = Fixture();
+    addTearDown(f.dispose);
+    f.hook = (o) async {
+      if (o.path.endsWith('/Views')) {
+        return {
+          'Items': [
+            {'Id': 'v_movie', 'Name': '电影', 'CollectionType': 'movies'},
+            {'Id': 'v_anime', 'Name': '番剧', 'CollectionType': 'tvshows'},
+            {'Id': 'v_doc', 'Name': '纪录片', 'CollectionType': 'tvshows'},
+            {'Id': 'v_tv', 'Name': '剧集', 'CollectionType': 'tvshows'},
+            {'Id': 'v_box', 'Name': '合集', 'CollectionType': 'boxsets'},
+          ],
+        };
+      }
+      return null;
+    };
+    f.preferences.addAll([
+      const ZonePreference(id: 'v_movie', name: '电影', iconKey: 'film', colorSlot: 0, rule: ZoneRule.library('v_movie'), custom: false),
+      const ZonePreference(id: 'v_anime', name: '番剧', iconKey: 'series', colorSlot: 1, rule: ZoneRule.library('v_anime'), custom: false),
+      const ZonePreference(id: 'v_doc', name: '纪录片', iconKey: 'nav_movie', colorSlot: 2, rule: ZoneRule.library('v_doc'), custom: false),
+      const ZonePreference(id: 'v_tv', name: '剧集', iconKey: 'series', colorSlot: 3, rule: ZoneRule.library('v_tv'), custom: false),
+      const ZonePreference(id: 'v_box', name: '合集', iconKey: 'film', colorSlot: 4, rule: ZoneRule.library('v_box'), custom: false),
+    ]);
+
+    final zones = await f.data.zones();
+    expect(
+      {for (final z in zones) z.id: z.iconKey},
+      {
+        'v_movie': 'film',
+        'v_anime': 'nav_anime',
+        'v_doc': 'nav_movie',
+        'v_tv': 'nav_tv',
+        'v_box': 'nav_box',
+      },
+    );
+    // Saved order and raw persisted preferences stay untouched.
+    expect(zones.map((z) => z.id).toList(), ['v_movie', 'v_anime', 'v_doc', 'v_tv', 'v_box']);
+    expect(f.preferences.map((z) => z.iconKey).toList(), ['film', 'series', 'nav_movie', 'series', 'film']);
+    // Cached projection produces the exact same display icons.
+    expect(
+      {for (final z in f.data.cachedZones()!) z.id: z.iconKey},
+      {for (final z in zones) z.id: z.iconKey},
+    );
   });
 
   test('episode 20806 inherits series identity, including when only the series has a Logo', () async {
@@ -507,6 +552,18 @@ void main() {
       final key = TitleKey(entry.key, SharedPinyin.transliterate);
       expect([key.sort, key.initials, key.letter], entry.value);
     }
+  });
+
+  test('card progress is the resume position over the runtime, null when idle', () {
+    final mapper = MediaMapper(server: 'https://example.test', user: 'viewer', token: 'test');
+    Map<String, dynamic> row(Object? position, Object? runtime) => {
+      'Id': 'm1', 'Type': 'Movie', 'Name': 'M', 'RunTimeTicks': ?runtime,
+      'UserData': {'Played': false, 'PlaybackPositionTicks': ?position},
+    };
+    expect(mapper.card(row(27000000000, 54000000000)).progress, 0.5);
+    expect(mapper.card(row(0, 54000000000)).progress, isNull);
+    expect(mapper.card(row(null, 54000000000)).progress, isNull);
+    expect(mapper.card(row(27000000000, null)).progress, isNull);
   });
 
   test('W1.9 replaces an episode filename with its episode number, not a real title', () {
@@ -1062,9 +1119,9 @@ void main() {
         'v_tv': 'nav_tv',
         'v_anime': 'nav_anime',
         'v_doc': 'nav_doc',
-        'v_doc_trad': 'nav_box',
-        'v_box': 'star',
-        'v_other': 'heart',
+        'v_doc_trad': 'film',
+        'v_box': 'nav_box',
+        'v_other': 'film',
       },
     );
   });

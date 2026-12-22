@@ -929,8 +929,10 @@ class _EvShellState extends State<EvShell> {
                                       downloading: dlPort?.hasActiveTransfer ?? (_nav?.state.downloading ?? false),
                                       downloadProgress: dlPort?.activeProgress ?? 0.0,
                                       currentProfile: state.account.current, avatarMenuOpen: _avatarMenuOpen,
-                                      enableWindowDrag: widget.configureWindow,
-                                      windowDragBuilder: widget.configureWindow ? widget.windowDragBuilder : null,
+                                      enableWindowDrag: widget.configureWindow && _shell.current is! EvWallDestination,
+                                      windowDragBuilder: widget.configureWindow && _shell.current is! EvWallDestination
+                                          ? widget.windowDragBuilder
+                                          : null,
                                       onBack: () => _handleBack(context),
                                       onSearchTap: _shell.onOpenSearch,
                                       onDownloadsTap: _shell.onOpenDownloads,

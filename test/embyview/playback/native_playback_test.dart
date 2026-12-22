@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -90,6 +91,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await backend.setSubtitleTrack(2);
       expect(backend.activeSubtitleTrackIndex, 2);
+      await native.setSubtitleSafeInsets(const EdgeInsets.only(bottom: 180));
+      expect(calls.last.method, 'setSubtitleBottomClearance');
+      expect(calls.last.arguments, {'points': 180.0});
       await native.loadExternalSubtitle('file:///subtitle.srt', select: false);
       expect(calls.last.arguments['select'], isFalse);
       expect(backend.activeSubtitleTrackIndex, 2);
