@@ -302,7 +302,7 @@ void main() {
             child: PhoneCollectionPage(
               state: PhoneCollectionState(
                 title: '测试合集',
-                metaLine: '12 部影片',
+                metaItems: const ['12 部影片'],
                 backdrop: _fakeBackdrop,
                 entries: entries,
               ),
@@ -313,10 +313,12 @@ void main() {
         expect(_topOverlayStyle(tester).statusBarIconBrightness, Brightness.dark);
 
         final collScroll = tester.state<ScrollableState>(
-          find.descendant(
-            of: find.byType(SingleChildScrollView),
-            matching: find.byType(Scrollable),
-          ),
+          find
+              .descendant(
+                of: find.byType(SingleChildScrollView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
         collScroll.position.jumpTo(300);
         await tester.pump(const Duration(milliseconds: 900));

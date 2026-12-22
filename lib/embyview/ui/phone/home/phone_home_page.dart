@@ -628,7 +628,7 @@ class _HomeContentBodyState extends State<_HomeContentBody> {
               const SizedBox(height: 10),
               PhoneStaggeredEntrance(
                 index: 1,
-                child: _HeroMetaRow(
+                child: PhoneHeroMetaRow(
                   score: hero.score,
                   items: hero.metaItems,
                 ),
@@ -1014,91 +1014,6 @@ class _HeroLogoShadow extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _HeroMetaRow extends StatelessWidget {
-  const _HeroMetaRow({
-    this.score,
-    this.items = const [],
-  });
-
-  final String? score;
-  final List<String> items;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final dividerColor = theme.isPaper
-        ? const Color(0xFFD1CFC5)
-        : theme.ink.withValues(alpha: 0.24);
-    final starColor = theme.isPaper
-        ? const Color(0xFFD97757)
-        : const Color(0xFFF5B73B);
-    final pillBg = theme.isPaper
-        ? const Color(0xFFF0EEE6)
-        : const Color.fromRGBO(255, 255, 255, 0.14);
-
-    final children = <Widget>[];
-    if (score != null && score!.isNotEmpty) {
-      children.add(
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: pillBg,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              EvIcon(EvIcons.star, size: 13, color: starColor, active: false),
-              const SizedBox(width: 4),
-              Text(
-                score!,
-                style: PhoneText.body(
-                  theme,
-                  size: 14,
-                  weight: FontWeight.w700,
-                  color: theme.ink,
-                  tabular: true,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    for (final item in items) {
-      if (children.isNotEmpty) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Container(
-              width: 1,
-              height: 12,
-              color: dividerColor,
-            ),
-          ),
-        );
-      }
-      children.add(
-        Text(
-          item,
-          style: PhoneText.body(
-            theme,
-            size: 14,
-            color: PhoneColors.subtle(theme),
-            tabular: true,
-          ),
-        ),
-      );
-    }
-
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      runSpacing: 6,
-      children: children,
-    );
-  }
 }
 
 class _HomeLoadingBody extends StatelessWidget {

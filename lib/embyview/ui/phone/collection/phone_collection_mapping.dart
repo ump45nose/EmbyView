@@ -8,8 +8,15 @@ import 'phone_collection_page.dart';
 String _formatScore(double s) =>
     s == s.roundToDouble() ? s.toInt().toString() : s.toStringAsFixed(1);
 
-String _formatMinutes(Duration d) =>
-    '${math.max(1, (d.inSeconds / 60).round())} 分钟';
+int _minutes(Duration d) => math.max(1, (d.inSeconds / 60).round());
+
+String _formatMinutes(Duration d) => '${_minutes(d)} 分钟';
+
+String _formatTotal(int minutes) {
+  final h = minutes ~/ 60, m = minutes % 60;
+  if (h == 0) return '共 $m 分';
+  return m == 0 ? '共 $h 小时' : '共 $h 小时 $m 分';
+}
 
 /// Pure mapping from shared collection data/status fields to [PhoneCollectionState].
 PhoneCollectionState mapPhoneCollectionState({
@@ -46,7 +53,7 @@ PhoneCollectionState mapPhoneCollectionState({
   final items = detail.items;
   final backdropWidth = math.max(390, (390 * devicePixelRatio).round());
   final logoWidth = math.max(240, (240 * devicePixelRatio).round());
-  final posterWidth = math.max(96, (64 * devicePixelRatio).round());
+  final thumbWidth = math.max(320, (320 * devicePixelRatio).round());
 
   final card = detail.card;
   final fallbackBackdrop = items.isEmpty
@@ -64,17 +71,17 @@ PhoneCollectionState mapPhoneCollectionState({
   final doneCount = items.where((item) => item.isDone).length;
   final allPlayed = items.isNotEmpty && doneCount == items.length;
 
-  final metaParts = <String>['${items.length} 部'];
-  if (years.isNotEmpty) {
-    metaParts.add(
-      years.first == years.last
-          ? '${years.first}'
-          : '${years.first} – ${years.last}',
-    );
-  }
-  if (doneCount > 0) {
-    metaParts.add('已看 $doneCount');
-  }
+  final durations = [
+    for (final item in items)
+      if ((item.card.duration ?? Duration.zero) > Duration.zero)
+        item.card.duration!,
+  ];
+  // Summed from the rounded per-film minutes, so it matches the list below.
+  final totalMinutes = durations.fold<int>(0, (sum, d) => sum + _minutes(d));
+  final scores = [
+    for (final item in items)
+      if (item.card.score != null && item.card.score! > 0) item.card.score!,
+  ];
 
   final entries = <PhoneCollectionEntry>[
     for (final item in items)
@@ -91,16 +98,27 @@ PhoneCollectionState mapPhoneCollectionState({
         ].join(' · '),
         played: item.isDone,
         progress: item.isInProgress ? item.resumeFraction : null,
-        posterImage: resolveArtworkImage(
-          item.card.art.poster,
-          physicalWidth: posterWidth,
+        overview: item.card.overview?.trim() ?? '',
+        thumbImage: resolveArtworkImage(
+          item.card.art.landscape,
+          physicalWidth: thumbWidth,
         ),
       ),
   ];
 
   return PhoneCollectionState(
     title: detail.displayName,
-    metaLine: metaParts.join(' · '),
+    score: scores.isEmpty
+        ? null
+        : (scores.reduce((a, b) => a + b) / scores.length).toStringAsFixed(1),
+    metaItems: [
+      if (years.isNotEmpty)
+        years.first == years.last
+            ? '${years.first}'
+            : '${years.first}–${years.last}',
+      if (totalMinutes > 0) _formatTotal(totalMinutes),
+    ],
+    overview: card.overview?.trim() ?? '',
     backdrop: backdrop,
     logo: logo,
     entries: entries,

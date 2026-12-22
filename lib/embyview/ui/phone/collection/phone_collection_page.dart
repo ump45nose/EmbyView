@@ -19,7 +19,8 @@ class PhoneCollectionEntry {
     required this.metaLine,
     this.played = false,
     this.progress,
-    this.posterImage,
+    this.overview = '',
+    this.thumbImage,
   });
 
   final MediaCard card;
@@ -27,7 +28,8 @@ class PhoneCollectionEntry {
   final String metaLine;
   final bool played;
   final double? progress;
-  final ImageProvider<Object>? posterImage;
+  final String overview;
+  final ImageProvider<Object>? thumbImage;
 }
 
 /// Immutable state for [PhoneCollectionPage].
@@ -38,7 +40,9 @@ class PhoneCollectionState {
     this.errorTitle,
     this.errorDetails,
     this.title = '',
-    this.metaLine = '',
+    this.score,
+    this.metaItems = const [],
+    this.overview = '',
     this.backdrop,
     this.logo,
     this.entries = const [],
@@ -54,7 +58,9 @@ class PhoneCollectionState {
   final String? errorTitle;
   final String? errorDetails;
   final String title;
-  final String metaLine;
+  final String? score;
+  final List<String> metaItems;
+  final String overview;
   final ImageProvider<Object>? backdrop;
   final ImageProvider<Object>? logo;
   final List<PhoneCollectionEntry> entries;
@@ -68,8 +74,8 @@ class PhoneCollectionState {
   bool get showingError => !loading && errorTitle != null;
 }
 
-/// Phone collection detail page. Uses the collection Logo for the title when
-/// available, falling back to monochrome `nav_box` icon + title text.
+/// Phone collection page: a full-height poster hero like home, then every film
+/// in release order.
 class PhoneCollectionPage extends StatelessWidget {
   const PhoneCollectionPage({
     super.key,
@@ -170,6 +176,12 @@ class _CollectionContentBody extends StatefulWidget {
 }
 
 class _CollectionContentBodyState extends State<_CollectionContentBody> {
+  /// The hero fills the first screen down to a peek of the film list.
+  static const double _heroFraction = 0.90;
+
+  /// Longer series scroll sideways instead of stretching the page.
+  static const int _maxStackedFilms = 6;
+
   final PhoneScrollOffsetTracker _scrollOffset = PhoneScrollOffsetTracker();
   bool _overHeroBackdrop = true;
 
@@ -193,6 +205,48 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
     super.dispose();
   }
 
+  List<Widget> _buildFilms(List<PhoneCollectionEntry> entries) {
+    Widget film(int i, {double? width}) => _CollectionFilm(
+          index: i + 1,
+          entry: entries[i],
+          width: width,
+          onTap: () => widget.onTapEntry?.call(entries[i].card),
+          onPlay: widget.onPlayEntry == null
+              ? null
+              : () => widget.onPlayEntry!.call(entries[i].card),
+        );
+    if (entries.length <= _maxStackedFilms) {
+      return [
+        for (var i = 0; i < entries.length; i++)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              PhoneMetrics.pagePadding,
+              0,
+              PhoneMetrics.pagePadding,
+              24,
+            ),
+            child: film(i),
+          ),
+      ];
+    }
+    return [
+      SingleChildScrollView(
+        key: const Key('ev_phone_collection_track'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: PhoneMetrics.pagePadding),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < entries.length; i++) ...[
+              if (i > 0) const SizedBox(width: 16),
+              film(i, width: 288),
+            ],
+          ],
+        ),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
@@ -204,7 +258,6 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
         state.nextActionLabel != null || state.allPlayedLabel != null;
     final hasDarkTopBackdrop =
         !theme.isPaper && state.backdrop != null && _overHeroBackdrop;
-    final topSpacer = (screenH * (theme.isPaper ? 0.34 : 0.30)).clamp(210.0, 310.0);
     final pillRadius = BorderRadius.circular(theme.isPaper ? 10 : 22);
     final pillBg = theme.isPaper ? const Color(0xFFFFFFFF) : theme.glass;
     final pillBorder = theme.isPaper ? const Color(0xFFD1CFC5) : theme.glassBorder;
@@ -217,11 +270,10 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
           PhonePosterBackdrop(
             image: state.backdrop,
             scrollOffsetListenable: _scrollOffset,
-            paperFadeStart: 0.24,
-            paperFadeEnd: 0.44,
-            paperTopBrightenFraction: 0.14,
-            cinemaFadeStart: 0.28,
-            cinemaFadeEnd: 0.66,
+            paperFadeStart: 0.36,
+            paperFadeEnd: 0.68,
+            cinemaFadeStart: 0.38,
+            cinemaFadeEnd: 0.76,
           ),
           PhoneScrollOffsetObserver(
             tracker: _scrollOffset,
@@ -234,115 +286,97 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(height: topSpacer),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: PhoneMetrics.pagePadding,
-                    ),
-                    child: Align(
-                      alignment: Alignment.bottomLeft,
-                      child: !theme.isPaper && state.logo != null
-                          ? ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                maxWidth: 260,
-                                maxHeight: 68,
-                              ),
-                              child: Image(
-                                image: state.logo!,
-                                height: 64,
-                                fit: BoxFit.contain,
-                                alignment: Alignment.bottomLeft,
-                                errorBuilder: (_, _, _) =>
-                                    _CollectionTitleFallback(title: state.title),
-                              ),
-                            )
-                          : _CollectionTitleFallback(title: state.title),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: PhoneMetrics.pagePadding,
-                    ),
-                    child: Text(
-                      state.metaLine,
-                      style: PhoneText.meta(theme, size: 15),
-                    ),
-                  ),
-                  if (hasActions) ...[
-                    const SizedBox(height: 14),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: PhoneMetrics.pagePadding,
-                      ),
-                      child: Row(
-                        children: [
-                          if (state.nextActionLabel != null) ...[
-                            EvPlayButton(
-                              key: const Key('ev_phone_collection_play_next'),
-                              onImage: !theme.isPaper,
-                              onPressed: widget.onPlayNext,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: screenH * _heroFraction),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(height: backTop + 56),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: PhoneMetrics.pagePadding,
+                          ),
+                          child: _CollectionHeroInfo(state: state),
+                        ),
+                        if (hasActions) ...[
+                          const SizedBox(height: 16),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: PhoneMetrics.pagePadding,
                             ),
-                            const SizedBox(width: 10),
-                            GestureDetector(
-                              key: const Key('ev_phone_collection_next'),
-                              behavior: HitTestBehavior.opaque,
-                              onTap: widget.onPlayNext,
-                              child: Container(
-                                height: PhoneMetrics.iconBtnSize,
-                                padding: const EdgeInsets.symmetric(horizontal: 16),
-                                decoration: BoxDecoration(
-                                  color: pillBg,
-                                  borderRadius: pillRadius,
-                                  border: Border.all(color: pillBorder, width: 1),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    EvIcon(
-                                      EvIcons.stack,
-                                      size: 18,
-                                      color: theme.ink,
-                                      active: false,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      state.nextActionLabel!,
-                                      style: PhoneText.body(
-                                        theme,
-                                        size: 15,
-                                        weight: FontWeight.w600,
-                                        color: theme.ink,
+                            child: Row(
+                              children: [
+                                if (state.nextActionLabel != null) ...[
+                                  EvPlayButton(
+                                    key: const Key('ev_phone_collection_play_next'),
+                                    onImage: !theme.isPaper,
+                                    onPressed: widget.onPlayNext,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  GestureDetector(
+                                    key: const Key('ev_phone_collection_next'),
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: widget.onPlayNext,
+                                    child: Container(
+                                      height: PhoneMetrics.iconBtnSize,
+                                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                                      decoration: BoxDecoration(
+                                        color: pillBg,
+                                        borderRadius: pillRadius,
+                                        border: Border.all(color: pillBorder, width: 1),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          EvIcon(
+                                            EvIcons.stack,
+                                            size: 18,
+                                            color: theme.ink,
+                                            active: false,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            state.nextActionLabel!,
+                                            style: PhoneText.body(
+                                              theme,
+                                              size: 15,
+                                              weight: FontWeight.w600,
+                                              color: theme.ink,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ],
-                                ),
-                              ),
+                                  ),
+                                ],
+                                if (state.nextActionLabel != null &&
+                                    state.allPlayedLabel != null)
+                                  const SizedBox(width: 10),
+                                if (state.allPlayedLabel != null)
+                                  PhoneMorphTransition(
+                                    trigger: state.allPlayed,
+                                    child: EvToggleIconButton.watched(
+                                      key: const Key('ev_phone_collection_all_played'),
+                                      value: state.allPlayed,
+                                      tooltip: state.saving
+                                          ? '处理中…'
+                                          : state.allPlayedLabel!,
+                                      onImage: !theme.isPaper,
+                                      onChanged: state.saving
+                                          ? null
+                                          : (_) => widget.onToggleAllPlayed?.call(),
+                                    ),
+                                  ),
+                              ],
                             ),
-                          ],
-                          if (state.nextActionLabel != null &&
-                              state.allPlayedLabel != null)
-                            const SizedBox(width: 10),
-                          if (state.allPlayedLabel != null)
-                            PhoneMorphTransition(
-                              trigger: state.allPlayed,
-                              child: EvToggleIconButton.watched(
-                                key: const Key('ev_phone_collection_all_played'),
-                                value: state.allPlayed,
-                                tooltip: state.saving
-                                    ? '处理中…'
-                                    : state.allPlayedLabel!,
-                                onImage: !theme.isPaper,
-                                onChanged: state.saving
-                                    ? null
-                                    : (_) => widget.onToggleAllPlayed?.call(),
-                              ),
-                            ),
+                          ),
                         ],
-                      ),
+                      ],
                     ),
-                  ],
-                  const SizedBox(height: 18),
+                  ),
+                  const SizedBox(height: 20),
                   if (state.entries.isEmpty)
                     const Padding(
                       padding: EdgeInsets.only(top: 64),
@@ -352,16 +386,11 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
                         title: '这个合集里还没有影片',
                       ),
                     )
-                  else
-                    for (var i = 0; i < state.entries.length; i++)
-                      _CollectionRow(
-                        index: i + 1,
-                        entry: state.entries[i],
-                        onTap: () => widget.onTapEntry?.call(state.entries[i].card),
-                        onPlay: widget.onPlayEntry == null
-                            ? null
-                            : () => widget.onPlayEntry!.call(state.entries[i].card),
-                      ),
+                  else ...[
+                    const PhoneSectionHeader(title: '按上映顺序', showChevron: false),
+                    const SizedBox(height: 12),
+                    ..._buildFilms(state.entries),
+                  ],
                 ],
               ),
             ),
@@ -394,42 +423,120 @@ class _CollectionContentBodyState extends State<_CollectionContentBody> {
   }
 }
 
-class _CollectionTitleFallback extends StatelessWidget {
-  const _CollectionTitleFallback({required this.title});
+class _CollectionHeroInfo extends StatelessWidget {
+  const _CollectionHeroInfo({required this.state});
 
-  final String title;
+  final PhoneCollectionState state;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    final wordmark = Text(
+      state.title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: PhoneText.title(theme, size: 32),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        PhoneZoneIcon(EvIcons.navBox, size: 28, color: theme.ink),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Text(
-            title,
-            maxLines: 1,
+        if (!theme.isPaper && state.logo != null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 260, maxHeight: 80),
+            child: Image(
+              image: state.logo!,
+              height: 76,
+              fit: BoxFit.contain,
+              alignment: Alignment.bottomLeft,
+              errorBuilder: (_, _, _) => wordmark,
+            ),
+          )
+        else
+          wordmark,
+        if (state.score != null || state.metaItems.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          PhoneHeroMetaRow(score: state.score, items: state.metaItems),
+        ],
+        if (state.overview.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            state.overview,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: PhoneText.title(theme),
+            style: PhoneText.body(
+              theme,
+              size: 15,
+              color: PhoneColors.subtle(theme),
+              height: 1.5,
+            ),
           ),
-        ),
+        ],
+        if (state.entries.length > 1) ...[
+          const SizedBox(height: 16),
+          _CollectionProgress(entries: state.entries),
+        ],
       ],
     );
   }
 }
 
-class _CollectionRow extends StatelessWidget {
-  const _CollectionRow({
+/// One segment per film: filled when watched, partly filled while in progress.
+class _CollectionProgress extends StatelessWidget {
+  const _CollectionProgress({required this.entries});
+
+  final List<PhoneCollectionEntry> entries;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final fill = theme.isPaper ? const Color(0xFFD97757) : theme.ink;
+    final track = theme.isPaper
+        ? const Color.fromRGBO(20, 20, 19, 0.12)
+        : const Color.fromRGBO(255, 255, 255, 0.22);
+    final gap = entries.length > 20 ? 2.0 : 4.0;
+    return Semantics(
+      label: '已看 ${entries.where((e) => e.played).length} / ${entries.length} 部',
+      child: Row(
+        key: const Key('ev_phone_collection_progress'),
+        children: [
+          for (var i = 0; i < entries.length; i++) ...[
+            if (i > 0) SizedBox(width: gap),
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: Container(
+                  height: 5,
+                  color: track,
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: entries[i].played
+                        ? 1.0
+                        : (entries[i].progress ?? 0.0).clamp(0.0, 1.0),
+                    heightFactor: 1,
+                    child: ColoredBox(color: fill),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CollectionFilm extends StatelessWidget {
+  const _CollectionFilm({
     required this.index,
     required this.entry,
+    this.width,
     this.onTap,
     this.onPlay,
   });
 
   final int index;
   final PhoneCollectionEntry entry;
+  final double? width;
   final VoidCallback? onTap;
   final VoidCallback? onPlay;
 
@@ -440,61 +547,92 @@ class _CollectionRow extends StatelessWidget {
       key: Key('ev_phone_collection_entry_${entry.card.id}'),
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: PhoneMetrics.pagePadding,
-          vertical: 8,
-        ),
+      child: SizedBox(
+        width: width,
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            PhonePoster(
-              image: entry.posterImage ?? resolveArtworkImage(entry.card.art.poster),
-              fallbackTitle: entry.displayTitle,
-              width: 64,
-              played: entry.played,
-              progress: entry.progress,
-              compactBadge: true,
+            SizedBox(
+              width: 60,
+              child: Text(
+                index.toString().padLeft(2, '0'),
+                maxLines: 1,
+                softWrap: false,
+                style: PhoneText.title(
+                  theme,
+                  size: 40,
+                  color: PhoneColors.faint(theme),
+                ).copyWith(height: 1, fontFeatures: PhoneMetrics.tabularNums),
+              ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 8),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    entry.displayTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: PhoneText.body(theme, size: 16, weight: FontWeight.w600),
+                  PhoneThumb(
+                    image: entry.thumbImage,
+                    fallbackTitle: entry.displayTitle,
+                    fallbackColor: entry.card.art.landscape.fallbackColor,
+                    played: entry.played,
+                    progress: entry.progress,
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    entry.metaLine,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: PhoneText.meta(theme, size: 14),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              entry.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PhoneText.body(
+                                theme,
+                                size: 16,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              entry.metaLine,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PhoneText.meta(theme, size: 14),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (onPlay != null) ...[
+                        const SizedBox(width: 8),
+                        EvIconButton(
+                          key: Key('ev_phone_collection_play_${entry.card.id}'),
+                          icon: EvIcons.play,
+                          size: 36,
+                          iconSize: 16,
+                          semanticLabel: '播放 ${entry.displayTitle}',
+                          onPressed: onPlay,
+                        ),
+                      ],
+                    ],
                   ),
+                  if (entry.overview.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      entry.overview,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: PhoneText.body(
+                        theme,
+                        size: 14,
+                        color: PhoneColors.subtle(theme),
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
                 ],
               ),
-            ),
-            if (onPlay != null) ...[
-              const SizedBox(width: 8),
-              EvIconButton(
-                key: Key('ev_phone_collection_play_${entry.card.id}'),
-                icon: EvIcons.play,
-                size: 36,
-                iconSize: 16,
-                semanticLabel: '播放 ${entry.displayTitle}',
-                onPressed: onPlay,
-              ),
-            ],
-            const SizedBox(width: 10),
-            Text(
-              index.toString().padLeft(2, '0'),
-              style: PhoneText.title(
-                theme,
-                size: 26,
-                color: PhoneColors.faint(theme),
-              ).copyWith(fontFeatures: PhoneMetrics.tabularNums),
             ),
           ],
         ),
@@ -510,50 +648,41 @@ class _CollectionLoadingBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final screenH = MediaQuery.sizeOf(context).height;
     return Stack(
+      fit: StackFit.expand,
       children: [
-        const Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          child: PhoneSkeleton(height: 219, borderRadius: 0),
+        Align(
+          alignment: Alignment.topCenter,
+          child: PhoneSkeleton(height: screenH * 0.52, borderRadius: 0),
         ),
         Positioned(
           left: PhoneMetrics.topBarPaddingHorizontal,
-          top: PhoneMetrics.topBarPaddingTop,
-          child: PhoneBackButton(
-            onPressed: onBack,
+          top: math.max(
+            PhoneMetrics.topBarPaddingTop,
+            MediaQuery.paddingOf(context).top + 8.0,
+          ),
+          child: PhoneBackButton(onPressed: onBack),
+        ),
+        Positioned(
+          left: PhoneMetrics.pagePadding,
+          right: PhoneMetrics.pagePadding,
+          top: screenH * 0.58,
+          child: const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PhoneSkeleton(width: 220, height: 34, borderRadius: 8),
+              SizedBox(height: 14),
+              PhoneSkeleton(width: 240, height: 18, borderRadius: 6),
+              SizedBox(height: 14),
+              PhoneSkeleton(height: 16, borderRadius: 6),
+              SizedBox(height: 8),
+              PhoneSkeleton(width: 260, height: 16, borderRadius: 6),
+              SizedBox(height: 24),
+              PhoneSkeleton(width: 220, height: 48, borderRadius: 24),
+            ],
           ),
         ),
-        const Positioned(
-          left: PhoneMetrics.pagePadding,
-          top: 190,
-          child: PhoneSkeleton(width: 180, height: 32, borderRadius: 8),
-        ),
-        const Positioned(
-          left: PhoneMetrics.pagePadding,
-          top: 238,
-          child: PhoneSkeleton(width: 200, height: 15, borderRadius: 6),
-        ),
-        for (var i = 0; i < 5; i++)
-          Positioned(
-            left: PhoneMetrics.pagePadding,
-            top: 280.0 + i * 112,
-            child: const Row(
-              children: [
-                PhoneSkeleton(width: 64, height: 96, borderRadius: 6),
-                SizedBox(width: 14),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    PhoneSkeleton(width: 140, height: 16, borderRadius: 6),
-                    SizedBox(height: 8),
-                    PhoneSkeleton(width: 180, height: 14, borderRadius: 6),
-                  ],
-                ),
-              ],
-            ),
-          ),
       ],
     );
   }

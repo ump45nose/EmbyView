@@ -197,7 +197,7 @@ void main() {
             kind: MediaKind.movie,
             title: '诺博士',
             year: 1962,
-            duration: Duration(minutes: 110),
+            duration: Duration(minutes: 109, seconds: 40),
             score: 7.0,
           ),
           played: true,
@@ -208,7 +208,7 @@ void main() {
             kind: MediaKind.movie,
             title: '俄罗斯之恋',
             year: 1963,
-            duration: Duration(minutes: 115),
+            duration: Duration(minutes: 114, seconds: 40),
             score: 7.1,
           ),
           played: false,
@@ -228,12 +228,65 @@ void main() {
         saving: false,
       );
       expect(mapped.title, '007');
-      expect(mapped.metaLine, '2 部 · 1962 – 1963 · 已看 1');
+      expect(mapped.score, '7.0');
+      expect(mapped.metaItems, ['1962–1963', '共 3 小时 45 分']);
       expect(mapped.nextActionLabel, '接着看第 2 部');
       expect(mapped.allPlayedLabel, '全部已看');
       expect(mapped.entries[0].played, isTrue);
       expect(mapped.entries[0].metaLine, '1962 · 110 分钟 · ★ 7');
       expect(mapped.entries[1].metaLine, '1963 · 115 分钟 · ★ 7.1');
+    });
+
+    testWidgets('合集页：大图占满首屏，超过 6 部横向滑动', (tester) async {
+      tester.view.physicalSize = const Size(411, 914);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      Widget page(int count) => Directionality(
+            textDirection: TextDirection.ltr,
+            child: MediaQuery(
+              data: const MediaQueryData(size: Size(411, 914)),
+              child: EvThemeScope(
+                themeMode: ThemeMode.cinema,
+                child: PhoneCollectionPage(
+                  state: PhoneCollectionState(
+                    title: '测试合集',
+                    score: '8.6',
+                    metaItems: const ['2005–2012', '共 7 小时 37 分'],
+                    overview: '简介',
+                    nextActionLabel: '从头看第 1 部',
+                    allPlayedLabel: '全部已看',
+                    entries: [
+                      for (var i = 0; i < count; i++)
+                        PhoneCollectionEntry(
+                          card: MediaCard(
+                            id: 'f$i',
+                            kind: MediaKind.movie,
+                            title: '影片 $i',
+                          ),
+                          displayTitle: '影片 $i',
+                          metaLine: '2005 · 140 分钟',
+                          played: i == 0,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(page(3));
+      await tester.pump(const Duration(seconds: 1));
+      final header = tester.getTopLeft(find.text('按上映顺序')).dy;
+      expect(header, greaterThan(914 * 0.86));
+      expect(header, lessThan(914 * 0.96));
+      expect(tester.getTopLeft(find.text('测试合集')).dy, greaterThan(914 * 0.5));
+      expect(find.byKey(const Key('ev_phone_collection_progress')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_collection_track')), findsNothing);
+
+      await tester.pumpWidget(page(7));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const Key('ev_phone_collection_track')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     test('mapPhonePersonState maps single work and multi-role chips with sortLabel', () {
@@ -329,6 +382,9 @@ void main() {
 
   group('widget integration tests', () {
     testWidgets('PhoneCollectionView supports next play, single play, toggleAllPlayed and playback refresh', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
       final data = _Stage7FakeData()
         ..collectionResult = const CollectionDetail(
           card: MediaCard(id: 'col1', kind: MediaKind.collection, title: '007 系列'),
@@ -375,17 +431,23 @@ void main() {
       expect(playedTargets.last.queueItemIds, ['m2']);
 
       // Single item play
+      await tester.ensureVisible(find.byKey(const Key('ev_phone_collection_play_m1')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('ev_phone_collection_play_m1')));
       await tester.pump();
       expect(playedTargets.last.itemId, 'm1');
       expect(playedTargets.last.queueItemIds, isEmpty);
 
       // Tap row -> open detail
+      await tester.ensureVisible(find.byKey(const Key('ev_phone_collection_entry_m1')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('ev_phone_collection_entry_m1')));
       await tester.pump();
       expect(openedDetails, ['m1']);
 
       // Toggle all played
+      await tester.ensureVisible(find.byKey(const Key('ev_phone_collection_all_played')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('ev_phone_collection_all_played')));
       await tester.pumpAndSettle();
       expect(data.setPlayedCalls, [('m2', true)]);
