@@ -251,6 +251,11 @@ class _EvDetailHeroState extends State<EvDetailHero> {
           final infoW = isBig
               ? math.min(maxW * 0.62, math.max(0.0, maxW - s.gutter * 2))
               : math.min(math.min(s.rem(44), maxW * 0.50), math.max(0.0, maxW - s.gutter * 2));
+          // The action row may run past the text column: it stays on one line.
+          final actionsW = math.max(
+            infoW,
+            isBig ? maxW - s.gutter * 2 : math.min(s.rem(52), maxW * 0.62),
+          );
           final topPad = s.rem(isBig ? 1.5 : 5.75);
           final bottomPad = s.rem(isBigMovie ? 1.0 : (isBig ? 0.75 : 1.25));
           final availH = math.max(0.0, maxH - topPad - bottomPad);
@@ -316,10 +321,10 @@ class _EvDetailHeroState extends State<EvDetailHero> {
                 left: s.gutter,
                 top: topPad,
                 bottom: bottomPad,
-                width: infoW,
+                width: actionsW,
                 child: Align(
                   alignment: Alignment.bottomLeft,
-                  child: _buildInfo(ctx, t, s, compactH: compactH, availH: availH),
+                  child: _buildInfo(ctx, t, s, compactH: compactH, availH: availH, textW: infoW),
                 ),
               ),
               if (widget.canTrailer)
@@ -348,6 +353,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     EvScale s, {
     required bool compactH,
     required double availH,
+    required double textW,
   }) {
     final d = widget.detail, card = d.card;
     final isBig = s.isBig;
@@ -361,170 +367,180 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     final sepStyle = t.bodyStyle(s.font(0.9375), color: t.ink3, height: 1.5);
     final resLine = _resumeLine;
 
+    final showTagline = !(isBig && isSeries) && (d.tagline?.trim().isNotEmpty ?? false);
+
     // Dynamically cap logo height so it never overflows or clips at the top.
     final reservedBelowLogo = s.rem(isBig ? 10.5 : (compactH ? 13.0 : 14.5)) +
-        (isBig && isSeries && resLine.isNotEmpty ? s.rem(2.2) : 0.0);
+        (isBig && isSeries && resLine.isNotEmpty ? s.rem(2.2) : 0.0) +
+        (isBig && showTagline ? s.rem(2.1) : 0.0);
     final targetLogoH = s.rem(isBig ? 4.5 : (compactH ? 6.0 : 7.5));
     final logoMaxH = availH > 0
         ? math.min(targetLogoH, math.max(s.rem(2.5), availH - reservedBelowLogo))
         : targetLogoH;
 
+    final actions = EvStaggerRise(
+      key: ValueKey('ev_detail_stagger_actions_${card.id}'),
+      index: 3,
+      enabled: widget.enableAnimations,
+      child: _buildActions(t, s),
+    );
+    final rows = <Widget>[
+      EvStaggerRise(
+        key: ValueKey('ev_detail_stagger_title_${card.id}'),
+        index: 0,
+        enabled: widget.enableAnimations,
+        child: _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
+      ),
+      if (showTagline) ...[
+        SizedBox(height: gap),
+        EvStaggerRise(
+          key: ValueKey('ev_detail_stagger_tagline_${card.id}'),
+          index: 1,
+          enabled: widget.enableAnimations,
+          child: Text(
+            d.tagline!.trim(),
+            key: const Key('ev_detail_tagline'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.displayStyle(s.font(isBig ? 1.0625 : 1.2), color: t.ink, height: 1.35).copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+      SizedBox(height: gap),
+      EvStaggerRise(
+        key: ValueKey('ev_detail_stagger_meta_${card.id}'),
+        index: 1,
+        enabled: widget.enableAnimations,
+        child: _buildMetaLine(t, s, card),
+      ),
+      if (card.overview?.trim().isNotEmpty ?? false) ...[
+        SizedBox(height: gap),
+        EvStaggerRise(
+          key: ValueKey('ev_detail_stagger_overview_${card.id}'),
+          index: 2,
+          enabled: widget.enableAnimations,
+          child: _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: (isBig || compactH) ? 2 : 3),
+        ),
+      ],
+      if (isSeries && resLine.isNotEmpty) ...[
+        SizedBox(height: s.rem(isBig ? 0.5 : 0.75)),
+        EvStaggerRise(
+          key: ValueKey('ev_detail_stagger_resume_${card.id}'),
+          index: 2,
+          enabled: widget.enableAnimations,
+          child: Text(
+            resLine,
+            key: const Key('ev_detail_resume_line'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t
+                .bodyStyle(
+                  isBig ? s.fontLabel : s.font(0.9375),
+                  fontWeight: FontWeight.w600,
+                  color: t.ink2,
+                )
+                .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
+          ),
+        ),
+      ],
+      SizedBox(height: gap),
+      actions,
+      if (widget.actionError?.isNotEmpty ?? false) ...[
+        SizedBox(height: s.rem(0.65)),
+        EvGlass(
+          key: const Key('ev_detail_action_error'),
+          solid: true,
+          borderRadius: BorderRadius.circular(s.rem(0.625)),
+          borderColor: const Color.fromRGBO(229, 72, 77, 0.55),
+          padding: EdgeInsets.symmetric(horizontal: s.rem(0.875), vertical: s.rem(0.4375)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  widget.actionError!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: t.ink),
+                ),
+              ),
+              if (widget.onDismissActionError != null) ...[
+                SizedBox(width: s.rem(0.5)),
+                Semantics(
+                  button: true,
+                  label: '关闭错误提示',
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      key: const Key('ev_detail_action_error_dismiss'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onDismissActionError,
+                      child: Padding(
+                        padding: EdgeInsets.all(s.rem(0.125)),
+                        child: EvIcon(EvIcons.x, size: s.rem(0.875), color: t.ink2),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+      if (dirs.isNotEmpty || acts.isNotEmpty) ...[
+        SizedBox(height: gap),
+        Builder(
+          builder: (_) {
+            final seenIds = <String, int>{};
+            Key creditKey(String id) {
+              final count = (seenIds[id] ?? 0) + 1;
+              seenIds[id] = count;
+              return Key(
+                count == 1 ? 'ev_detail_credit_$id' : 'ev_detail_credit_${id}_$count',
+              );
+            }
+            return Wrap(
+              key: const Key('ev_detail_credits'),
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: s.rem(0.2),
+              children: [
+                if (dirs.isNotEmpty) ...[
+                  Padding(padding: EdgeInsets.only(right: s.rem(0.45)), child: Text('导演', style: credLbl)),
+                  for (var i = 0; i < dirs.length; i++) ...[
+                    if (i > 0) Text('、', style: sepStyle),
+                    _EvPersonNameLink(
+                      key: creditKey(dirs[i].id),
+                      person: dirs[i],
+                      onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(dirs[i]) : null,
+                    ),
+                  ],
+                ],
+                if (dirs.isNotEmpty && acts.isNotEmpty) SizedBox(width: s.rem(1.25)),
+                if (acts.isNotEmpty) ...[
+                  Padding(padding: EdgeInsets.only(right: s.rem(0.45)), child: Text('主演', style: credLbl)),
+                  for (var i = 0; i < acts.length; i++) ...[
+                    if (i > 0) Text('、', style: sepStyle),
+                    _EvPersonNameLink(
+                      key: creditKey(acts[i].id),
+                      person: acts[i],
+                      onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(acts[i]) : null,
+                    ),
+                  ],
+                ],
+              ],
+            );
+          },
+        ),
+      ],
+    ];
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        EvStaggerRise(
-          key: ValueKey('ev_detail_stagger_title_${card.id}'),
-          index: 0,
-          enabled: widget.enableAnimations,
-          child: _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
-        ),
-        if (!isBig && (d.tagline?.trim().isNotEmpty ?? false)) ...[
-          SizedBox(height: gap),
-          EvStaggerRise(
-            key: ValueKey('ev_detail_stagger_tagline_${card.id}'),
-            index: 1,
-            enabled: widget.enableAnimations,
-            child: Text(
-              d.tagline!.trim(),
-              key: const Key('ev_detail_tagline'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.displayStyle(s.font(1.2), color: t.ink, height: 1.35).copyWith(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-        SizedBox(height: gap),
-        EvStaggerRise(
-          key: ValueKey('ev_detail_stagger_meta_${card.id}'),
-          index: 1,
-          enabled: widget.enableAnimations,
-          child: _buildMetaLine(t, s, card),
-        ),
-        if (card.overview?.trim().isNotEmpty ?? false) ...[
-          SizedBox(height: gap),
-          EvStaggerRise(
-            key: ValueKey('ev_detail_stagger_overview_${card.id}'),
-            index: 2,
-            enabled: widget.enableAnimations,
-            child: _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: (isBig || compactH) ? 2 : 3),
-          ),
-        ],
-        if (isSeries && resLine.isNotEmpty) ...[
-          SizedBox(height: s.rem(isBig ? 0.5 : 0.75)),
-          EvStaggerRise(
-            key: ValueKey('ev_detail_stagger_resume_${card.id}'),
-            index: 2,
-            enabled: widget.enableAnimations,
-            child: Text(
-              resLine,
-              key: const Key('ev_detail_resume_line'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t
-                  .bodyStyle(
-                    isBig ? s.fontLabel : s.font(0.9375),
-                    fontWeight: FontWeight.w600,
-                    color: t.ink2,
-                  )
-                  .copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
-            ),
-          ),
-        ],
-        SizedBox(height: gap),
-        EvStaggerRise(
-          key: ValueKey('ev_detail_stagger_actions_${card.id}'),
-          index: 3,
-          enabled: widget.enableAnimations,
-          child: _buildActions(t, s),
-        ),
-        if (widget.actionError?.isNotEmpty ?? false) ...[
-          SizedBox(height: s.rem(0.65)),
-          EvGlass(
-            key: const Key('ev_detail_action_error'),
-            solid: true,
-            borderRadius: BorderRadius.circular(s.rem(0.625)),
-            borderColor: const Color.fromRGBO(229, 72, 77, 0.55),
-            padding: EdgeInsets.symmetric(horizontal: s.rem(0.875), vertical: s.rem(0.4375)),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    widget.actionError!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: t.ink),
-                  ),
-                ),
-                if (widget.onDismissActionError != null) ...[
-                  SizedBox(width: s.rem(0.5)),
-                  Semantics(
-                    button: true,
-                    label: '关闭错误提示',
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        key: const Key('ev_detail_action_error_dismiss'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: widget.onDismissActionError,
-                        child: Padding(
-                          padding: EdgeInsets.all(s.rem(0.125)),
-                          child: EvIcon(EvIcons.x, size: s.rem(0.875), color: t.ink2),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-        if (dirs.isNotEmpty || acts.isNotEmpty) ...[
-          SizedBox(height: gap),
-          Builder(
-            builder: (_) {
-              final seenIds = <String, int>{};
-              Key creditKey(String id) {
-                final count = (seenIds[id] ?? 0) + 1;
-                seenIds[id] = count;
-                return Key(
-                  count == 1 ? 'ev_detail_credit_$id' : 'ev_detail_credit_${id}_$count',
-                );
-              }
-              return Wrap(
-                key: const Key('ev_detail_credits'),
-                crossAxisAlignment: WrapCrossAlignment.center,
-                runSpacing: s.rem(0.2),
-                children: [
-                  if (dirs.isNotEmpty) ...[
-                    Padding(padding: EdgeInsets.only(right: s.rem(0.45)), child: Text('导演', style: credLbl)),
-                    for (var i = 0; i < dirs.length; i++) ...[
-                      if (i > 0) Text('、', style: sepStyle),
-                      _EvPersonNameLink(
-                        key: creditKey(dirs[i].id),
-                        person: dirs[i],
-                        onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(dirs[i]) : null,
-                      ),
-                    ],
-                  ],
-                  if (dirs.isNotEmpty && acts.isNotEmpty) SizedBox(width: s.rem(1.25)),
-                  if (acts.isNotEmpty) ...[
-                    Padding(padding: EdgeInsets.only(right: s.rem(0.45)), child: Text('主演', style: credLbl)),
-                    for (var i = 0; i < acts.length; i++) ...[
-                      if (i > 0) Text('、', style: sepStyle),
-                      _EvPersonNameLink(
-                        key: creditKey(acts[i].id),
-                        person: acts[i],
-                        onTap: widget.onOpenPerson != null ? () => widget.onOpenPerson!(acts[i]) : null,
-                      ),
-                    ],
-                  ],
-                ],
-              );
-            },
-          ),
-        ],
+        for (final row in rows)
+          identical(row, actions)
+              ? row
+              : ConstrainedBox(constraints: BoxConstraints(maxWidth: textW), child: row),
       ],
     );
   }

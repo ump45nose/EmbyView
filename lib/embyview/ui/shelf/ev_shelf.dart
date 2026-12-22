@@ -185,7 +185,9 @@ class _EvShelfState extends State<EvShelf> {
     if (left - gutter < pos.pixels) {
       target = (left - gutter).clamp(0.0, pos.maxScrollExtent);
     } else if (right + gutter > pos.pixels + vw) {
-      target = (right + gutter - vw).clamp(0.0, pos.maxScrollExtent);
+      // Snap to a card edge so the first visible card lines up with the title.
+      final step = cardW + gap;
+      target = (((right + gutter - vw) / step - 0.01).ceil() * step).clamp(0.0, pos.maxScrollExtent);
     }
     if (target != null && (target - pos.pixels).abs() > 0.5) {
       _controller.animateTo(target, duration: EvDurations.normal, curve: EvCurves.out);

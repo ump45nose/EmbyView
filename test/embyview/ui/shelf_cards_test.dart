@@ -514,6 +514,8 @@ void main() {
         addTearDown(controller.dispose);
         final targetNode = FocusNode();
         addTearDown(targetNode.dispose);
+        final midNode = FocusNode();
+        addTearDown(midNode.dispose);
 
         await tester.pumpWidget(
           _harness(
@@ -526,13 +528,29 @@ void main() {
               itemBuilder: (context, index) => EvCard(
                 card: _card('k$index', title: '条目 $index'),
                 style: EvCardStyle.landscape,
-                focusNode: index == 8 ? targetNode : null,
+                focusNode: switch (index) { 5 => midNode, 8 => targetNode, _ => null },
               ),
             ),
           ),
         );
         await tester.pumpAndSettle();
         expect(controller.offset, 0.0);
+
+        // Mid-row focus stops on a card edge, so a whole card sits under the title.
+        midNode.requestFocus();
+        await tester.pumpAndSettle();
+        final rail = tester.getTopLeft(find.byType(EvCard).first).dx;
+        final titleLeft = tester.getTopLeft(find.text('横向焦点测试')).dx;
+        expect(controller.offset, greaterThan(0.0));
+        expect(controller.offset, lessThan(controller.position.maxScrollExtent));
+        expect(
+          find.byType(EvCard).evaluate().any((e) {
+            final box = e.renderObject! as RenderBox;
+            return (box.localToGlobal(Offset.zero).dx - titleLeft).abs() < 1.0;
+          }),
+          isTrue,
+          reason: 'first card at $rail, title at $titleLeft',
+        );
 
         targetNode.requestFocus();
         await tester.pumpAndSettle();

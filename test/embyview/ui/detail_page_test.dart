@@ -3356,6 +3356,79 @@ void main() {
       },
     );
 
+    for (final theme in [ThemeMode.cinema, ThemeMode.paper]) {
+      testWidgets(
+        'big-screen movie keeps every action on one row under the tagline ($theme)',
+        (tester) async {
+          const bigSize = Size(1920, 1080);
+          tester.view.physicalSize = bigSize;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          const quality = MediaQuality(resolution: '4K', videoRange: '杜比视界', audioLabel: 'Atmos');
+          final card = _makeCard(
+            id: 'm_row',
+            title: '戴高乐之战',
+            kind: MediaKind.movie,
+            year: 2026,
+            score: 7.8,
+            genres: const ['历史', '剧情', '战争'],
+            duration: const Duration(minutes: 159),
+            quality: quality,
+            withLogo: true,
+          );
+          final harness = _createHarness(
+            initialPrefs: LocalPreferences(
+              theme: theme,
+              uiSize: UiSizePreference.big,
+              detailTrailerDelay: null,
+              themeMusic: false,
+            ),
+            data: _FakeDetailData(details: {
+              'm_row': MediaDetail(
+                card: card,
+                tagline: '你的头脑就是犯罪现场。',
+                resume: ResumeCard(
+                  card: card,
+                  target: const PlayTarget(itemId: 'm_row', startAt: Duration(minutes: 115)),
+                  position: const Duration(minutes: 115),
+                  duration: const Duration(minutes: 159),
+                ),
+                versions: const [
+                  MediaVersion(id: 'v1', name: '4K', resolution: '4K', videoRange: '杜比视界'),
+                  MediaVersion(id: 'v2', name: '1080p', resolution: '1080p'),
+                ],
+              ),
+            }),
+          );
+          addTearDown(harness.dispose);
+          await tester.pumpWidget(_wrapDetail(
+            harness,
+            size: bigSize,
+            child: const EvDetailPage(itemId: 'm_row', enableAnimations: false),
+          ));
+          await tester.pumpAndSettle();
+
+          Rect at(String key) => tester.getRect(find.byKey(Key(key)));
+          final play = at('ev_detail_play_btn');
+          for (final key in [
+            'ev_detail_restart_btn',
+            'ev_detail_version_btn',
+            'ev_detail_sub_btn',
+            'ev_detail_favorite_btn',
+            'ev_detail_played_btn',
+            'ev_detail_download_btn',
+          ]) {
+            expect(at(key).center.dy, closeTo(play.center.dy, 1.0), reason: key);
+          }
+          expect(play.center.dy / bigSize.height, closeTo(0.633, 0.03));
+          final tagline = at('ev_detail_tagline');
+          expect(tagline.bottom, lessThan(at('ev_detail_meta').top));
+          expect(tagline.top, greaterThan(100));
+        },
+      );
+    }
+
     testWidgets(
       'R5 addendum 2: next-up badge sits bottom-left above progress bar, subtitle badge stays top-left, cast/collection titles omit counts, and episodes-to-similar spacing matches mockup',
       (tester) async {

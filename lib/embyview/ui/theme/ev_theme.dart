@@ -113,28 +113,31 @@ class EvTheme extends ThemeExtension<EvTheme> {
   Brightness get brightness => isPaper ? Brightness.light : Brightness.dark;
   String get displayName => isPaper ? '纸面' : '影院';
 
+  // YaHei comes before Segoe UI: it has no semibold, so with Segoe first the
+  // Latin digits of a w600 line render semibold next to full-bold Chinese.
   List<String> get sansFallback => isPaper
       ? const [
           'PingFang SC',
           'Hiragino Sans GB',
           'SF Pro Text',
-          'Segoe UI',
           'Microsoft YaHei UI',
           'Microsoft YaHei',
+          'Segoe UI',
           'Roboto',
         ]
       : const [
           'SF Pro Text',
           'PingFang SC',
           'Helvetica Neue',
-          'Segoe UI',
           'Microsoft YaHei UI',
           'Microsoft YaHei',
+          'Segoe UI',
           'Roboto',
         ];
+  // SimSun ships with Windows; it must precede YaHei or titles lose their serifs.
   List<String> get serifFallback => isPaper
-      ? const ['Songti SC', 'Noto Serif CJK SC', 'Georgia', 'Microsoft YaHei UI', 'SimSun']
-      : const ['Iowan Old Style', 'Songti SC', 'Noto Serif SC', 'Georgia', 'Microsoft YaHei UI', 'SimSun'];
+      ? const ['Songti SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Georgia', 'SimSun', 'Microsoft YaHei UI']
+      : const ['Iowan Old Style', 'Songti SC', 'Noto Serif SC', 'Georgia', 'SimSun', 'Microsoft YaHei UI'];
   List<String> get displayFallback => isPaper ? serifFallback : sansFallback;
 
   Color get anime => zoneColor(0);
