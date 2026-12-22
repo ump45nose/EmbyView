@@ -13,6 +13,7 @@ Widget _harness({
   bool initialKeyboardMode = true,
   ThemeMode themeMode = ThemeMode.cinema,
   EvSizeClass sizeClass = EvSizeClass.desk,
+  TargetPlatform? platform,
   VoidCallback? onPrevZone,
   VoidCallback? onNextZone,
   VoidCallback? onMenu,
@@ -23,6 +24,7 @@ Widget _harness({
     child: MaterialApp(
       home: EvFocusRoot(
         initialKeyboardMode: initialKeyboardMode,
+        platform: platform,
         onPrevZone: onPrevZone,
         onNextZone: onNextZone,
         onMenu: onMenu,
@@ -800,6 +802,167 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       expect(fallbackNode.hasFocus, isTrue);
+    });
+  });
+
+  group('Windows keyboard focus hover suppression (R5 item 13)', () {
+    testWidgets(
+      'clears stale hover on arrow navigation, restores on mouse move, and keeps stationary click and Listener hover working',
+      (tester) async {
+        final nodeA = FocusNode(debugLabel: 'btnA');
+        final nodeB = FocusNode(debugLabel: 'btnB');
+        addTearDown(() {
+          nodeA.dispose();
+          nodeB.dispose();
+        });
+
+        var hoveredA = false;
+        var focusedA = false;
+        var focusedB = false;
+        var tapsA = 0;
+        var listenerHoverEvents = 0;
+
+        await tester.pumpWidget(
+          _harness(
+            initialKeyboardMode: false,
+            platform: TargetPlatform.windows,
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerHover: (_) => listenerHoverEvents++,
+              child: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    EvInteractive(
+                      key: const Key('win_hover_a'),
+                      focusNode: nodeA,
+                      label: '键A',
+                      onTap: () => tapsA++,
+                      builder: (_, hovered, focused) {
+                        hoveredA = hovered;
+                        focusedA = focused;
+                        return const SizedBox(width: 100, height: 60);
+                      },
+                    ),
+                    const SizedBox(width: 24),
+                    EvInteractive(
+                      key: const Key('win_hover_b'),
+                      focusNode: nodeB,
+                      label: '键B',
+                      onTap: () {},
+                      builder: (_, _, focused) {
+                        focusedB = focused;
+                        return const SizedBox(width: 100, height: 60);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        nodeA.requestFocus();
+        await tester.pump();
+
+        final centerA = tester.getCenter(find.byKey(const Key('win_hover_a')));
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: const Offset(4, 4));
+        await mouse.moveTo(centerA);
+        await tester.pump();
+
+        // Resting mouse hovers A while pointer mode hides focus ring.
+        expect(hoveredA, isTrue);
+        expect(focusedA, isFalse);
+
+        // ArrowRight moves focus to B -> A's stale hover extinguishes so only B highlights.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.pump();
+        expect(nodeB.hasFocus, isTrue);
+        expect(focusedB, isTrue);
+        expect(hoveredA, isFalse);
+
+        // Clicking at the stationary mouse position without moving still hits A on the first click.
+        await mouse.down(centerA);
+        await mouse.up();
+        await tester.pump();
+        expect(tapsA, 1);
+
+        // ArrowRight again suppresses hover on A once more.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.pump();
+        expect(hoveredA, isFalse);
+
+        // Moving the mouse restores hover on A and keeps inner Listener hover callbacks alive.
+        final hoverCountBefore = listenerHoverEvents;
+        await mouse.moveTo(centerA + const Offset(4, 0));
+        await tester.pump();
+        await tester.pump();
+        expect(listenerHoverEvents, greaterThan(hoverCountBefore));
+        expect(hoveredA, isTrue);
+      },
+    );
+
+    testWidgets('does not suppress hover on macOS', (tester) async {
+      final nodeA = FocusNode(debugLabel: 'macA');
+      final nodeB = FocusNode(debugLabel: 'macB');
+      addTearDown(() {
+        nodeA.dispose();
+        nodeB.dispose();
+      });
+
+      var hoveredA = false;
+      await tester.pumpWidget(
+        _harness(
+          initialKeyboardMode: false,
+          platform: TargetPlatform.macOS,
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EvInteractive(
+                  key: const Key('mac_hover_a'),
+                  focusNode: nodeA,
+                  label: '键A',
+                  onTap: () {},
+                  builder: (_, hovered, _) {
+                    hoveredA = hovered;
+                    return const SizedBox(width: 100, height: 60);
+                  },
+                ),
+                const SizedBox(width: 24),
+                EvInteractive(
+                  key: const Key('mac_hover_b'),
+                  focusNode: nodeB,
+                  label: '键B',
+                  onTap: () {},
+                  builder: (_, _, _) => const SizedBox(width: 100, height: 60),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      nodeA.requestFocus();
+      await tester.pump();
+
+      final centerA = tester.getCenter(find.byKey(const Key('mac_hover_a')));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: const Offset(4, 4));
+      await mouse.moveTo(centerA);
+      await tester.pump();
+      expect(hoveredA, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.pump();
+      expect(nodeB.hasFocus, isTrue);
+      expect(hoveredA, isTrue);
     });
   });
 }
