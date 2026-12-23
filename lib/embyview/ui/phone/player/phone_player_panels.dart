@@ -1761,7 +1761,7 @@ class PhonePlayerPeopleDrawer extends StatelessWidget {
                                 ),
                                 if ((p.character ?? p.role).isNotEmpty)
                                   Text(
-                                    p.character ?? p.role,
+                                    p.character ?? evLocalizePersonRole(p.role),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     textAlign: TextAlign.center,

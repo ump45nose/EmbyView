@@ -57,6 +57,12 @@ AccountSnapshot _account({String serverName = '家里的 Emby', String user = 's
     );
 
 void main() {
+  test('people without a character show their job in Chinese', () {
+    expect(evLocalizePersonRole('Actor'), '演员');
+    expect(evLocalizePersonRole('GuestStar'), '客串');
+    expect(evLocalizePersonRole('Director'), '导演');
+  });
+
   group('C2.1 首页映射 (mapPhoneHomeState)', () {
     test('加载态、出错态、连不上、空库映射正确', () {
       final loading = mapPhoneHomeState(

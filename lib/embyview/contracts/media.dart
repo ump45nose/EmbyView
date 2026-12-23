@@ -373,6 +373,17 @@ PersonWorkRole? parsePersonWorkRole(String? raw) {
   };
 }
 
+/// Localized display label for a [PersonCredit] role when no character name is present.
+String evLocalizePersonRole(String role) => switch (role.trim().toLowerCase()) {
+  'director' || '导演' => '导演',
+  'writer' || '编剧' => '编剧',
+  'producer' || '制片' || '制片人' => '制片人',
+  'actor' || '主演' || '演员' => '演员',
+  'composer' || '配乐' => '配乐',
+  'gueststar' || 'guest star' || '客串' => '客串',
+  _ => role.trim(),
+};
+
 class PersonWork {
   const PersonWork({
     required this.card,
