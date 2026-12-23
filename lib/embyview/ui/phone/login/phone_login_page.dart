@@ -252,9 +252,7 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
                 PhoneListHeader(
                   title: '地址',
                   icon: EvIcons.server,
-                  margin: theme.isPaper
-                      ? const EdgeInsets.fromLTRB(20, 0, 20, 12)
-                      : const EdgeInsets.fromLTRB(32, 0, 20, 10),
+                  margin: EdgeInsets.fromLTRB(20, 0, 20, theme.isPaper ? 12 : 10),
                 ),
                 _buildAddressCard(context, theme, state),
                 if (state.certChallenge != null)
@@ -527,7 +525,7 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
           );
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
+      margin: const EdgeInsets.symmetric(horizontal: PhoneMetrics.pagePadding),
       decoration: BoxDecoration(
         color: PhoneColors.card(theme),
         borderRadius: BorderRadius.circular(r),
@@ -588,7 +586,7 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
     final err = PhoneColors.destructive(theme);
     return Container(
       key: const Key('ev_phone_login_server_err_alert'),
-      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
         color: err.withValues(alpha: 0.12),
@@ -634,7 +632,7 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
     final warn = PhoneColors.warning(theme);
     return Container(
       key: const Key('ev_phone_login_cert_box'),
-      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: warn.withValues(alpha: 0.14),

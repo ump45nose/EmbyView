@@ -651,7 +651,7 @@ class _PhoneDownloadedSeriesPageState extends State<PhoneDownloadedSeriesPage> {
                 ),
                 const PhoneListHeader(
                   title: '已下载剧集',
-                  margin: EdgeInsets.fromLTRB(32, 22, 20, 10),
+                  margin: EdgeInsets.fromLTRB(20, 22, 20, 10),
                 ),
                 PhoneListCard(
                   children: [

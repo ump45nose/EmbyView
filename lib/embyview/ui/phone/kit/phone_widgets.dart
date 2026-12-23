@@ -2672,7 +2672,7 @@ class PhoneListCard extends StatelessWidget {
   const PhoneListCard({
     super.key,
     required this.children,
-    this.margin = const EdgeInsets.symmetric(horizontal: 16),
+    this.margin = const EdgeInsets.symmetric(horizontal: PhoneMetrics.pagePadding),
     this.padding,
     this.selected = false,
   });

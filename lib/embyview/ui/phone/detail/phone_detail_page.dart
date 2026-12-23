@@ -467,6 +467,8 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
     final topSpacer = state.isSeries
         ? math.max(minSpacer, screenH * 0.30)
         : math.max(minSpacer, screenH * 0.40);
+    // The still has to fade out behind the text, and series text starts higher.
+    final infoTop = screenH > 0 ? (topSpacer / screenH).clamp(0.16, 0.8) : 0.40;
 
     final showOverviewToggle =
         state.overview.length > 48 || state.overview.contains('\n');
@@ -482,10 +484,10 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
             image: state.backdrop,
             scrollOffsetListenable: _scrollOffsetNotifier,
             paperTopBrightenFraction: 0.14,
-            paperFadeStart: 0.24,
-            paperFadeEnd: 0.44,
-            cinemaFadeStart: 0.30,
-            cinemaFadeEnd: 0.68,
+            paperFadeStart: infoTop - 0.16,
+            paperFadeEnd: infoTop + 0.04,
+            cinemaFadeStart: infoTop - 0.14,
+            cinemaFadeEnd: infoTop + 0.20,
           ),
           NotificationListener<ScrollNotification>(
             onNotification: (n) {

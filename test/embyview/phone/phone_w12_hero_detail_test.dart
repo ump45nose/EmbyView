@@ -352,6 +352,26 @@ void main() {
       expect(verticalScroll.position.pixels, 0.0);
     });
 
+    testWidgets('detail still fades out behind the text for films and series', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      for (final kind in [MediaKind.movie, MediaKind.series]) {
+        await tester.pumpWidget(_wrap(PhoneDetailPage(
+          key: ValueKey(kind),
+          state: PhoneDetailState(
+            card: MediaCard(id: kind.name, kind: kind, title: '片名'),
+            backdrop: _pixel,
+          ),
+        )));
+        await tester.pump(const Duration(milliseconds: 900));
+        final titleTop = tester.getTopLeft(find.text('片名').first).dy / 844;
+        final still = tester.widget<PhonePosterBackdrop>(find.byType(PhonePosterBackdrop));
+        expect(still.cinemaFadeStart, lessThan(titleTop - 0.1), reason: kind.name);
+        expect(still.paperFadeEnd, lessThan(titleTop + 0.06), reason: kind.name);
+      }
+    });
+
     testWidgets('home scroll shows topbar backdrop shield over scrolled content', (tester) async {
       await tester.pumpWidget(
         _wrap(

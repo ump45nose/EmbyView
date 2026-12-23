@@ -318,7 +318,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                   ),
                   if (state.error != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
                       child: PhoneSettingsToast(
                         key: const Key('ev_phone_settings_error'),
                         text: state.error!,
@@ -327,7 +327,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                     )
                   else if (state.notice != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
                       child: PhoneSettingsToast(
                         key: const Key('ev_phone_settings_notice'),
                         text: state.notice!,
@@ -559,7 +559,7 @@ class PhoneAppearanceSettingsPage extends StatelessWidget {
       children: [
         const PhoneListHeader(title: '主题'),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
           child: PhoneSegmented<ThemeMode>(
             key: const Key('ev_phone_settings_theme_seg'),
             items: const [
@@ -1331,7 +1331,7 @@ class PhoneAboutSettingsPage extends StatelessWidget {
         ),
         if (error != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
             child: PhoneSettingsToast(
               key: const Key('ev_phone_settings_error'),
               text: error!,
@@ -1340,7 +1340,7 @@ class PhoneAboutSettingsPage extends StatelessWidget {
           )
         else if (notice != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
             child: PhoneSettingsToast(
               key: const Key('ev_phone_settings_notice'),
               text: notice!,
@@ -1520,7 +1520,7 @@ class PhoneMobileNetSettingsPage extends StatelessWidget {
                     const PhoneListHeader(
                       title: '起播提醒',
                       icon: EvIcons.bell,
-                      margin: EdgeInsets.fromLTRB(32, 26, 20, 12),
+                      margin: EdgeInsets.fromLTRB(20, 26, 20, 12),
                     ),
                     Center(
                       child: Container(
