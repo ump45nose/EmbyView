@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/prefs/machine_preferences.dart';
 import 'package:moonfin/playback/aether_backend.dart';
@@ -172,6 +173,23 @@ void main() {
       );
     });
     tearDown(() => messenger.setMockMethodCallHandler(folderChannel, null));
+
+    test('picture ratio survives a restart and unknown values fall back', () async {
+      var prefs = await MachinePreferences.open();
+      expect(prefs.current.videoZoomMode, VideoZoomMode.fit);
+      await prefs.update(prefs.current.copyWith(videoZoomMode: VideoZoomMode.ratio21x9));
+      await prefs.close();
+      prefs = await MachinePreferences.open();
+      expect(prefs.current.videoZoomMode, VideoZoomMode.ratio21x9);
+      await prefs.close();
+
+      SharedPreferences.setMockInitialValues({
+        'embyview.machine.v1': '{"videoZoomMode":"imax"}',
+      });
+      prefs = await MachinePreferences.open();
+      expect(prefs.current.videoZoomMode, VideoZoomMode.fit);
+      await prefs.close();
+    });
 
     test('defaults to bufferingOnly for legacy configs and persists all modes', () async {
       SharedPreferences.setMockInitialValues({

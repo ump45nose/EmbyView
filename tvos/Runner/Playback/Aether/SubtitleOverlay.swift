@@ -251,7 +251,9 @@ final class SubtitleOverlay: PlatformView {
     private var subtitlePositionBase = 100
     // The authored cue's vertical position remains the baseline. This offset
     // moves top cues down and bottom cues up, never middle cues.
-    private var authoredVerticalOffset: CGFloat = 0
+    // Matches the default of the subtitle position setting, for a host that never
+    // sends a style.
+    private var authoredVerticalOffset: CGFloat = 0.04
     private var subtitleFontWeight: PlatformFontWeight = .semibold
     private var subtitleTextColor: PlatformColor = .white
     private var subtitleBgColor: PlatformColor = .clear
@@ -362,6 +364,11 @@ final class SubtitleOverlay: PlatformView {
             label.alignment = .center
             label.isBezeled = false
             label.drawsBackground = false
+            // labelWithString builds a clipping, non-wrapping cell, which drops
+            // everything past the first line of a long cue.
+            label.cell?.wraps = true
+            label.cell?.isScrollable = false
+            label.lineBreakMode = .byWordWrapping
         }
         bitmapView.imageScaling = .scaleAxesIndependently
         assImageView.imageScaling = .scaleAxesIndependently

@@ -210,7 +210,7 @@ class _Native extends Fake implements EmbyViewNativePlayback {
   @override
   Widget videoSurface({Key? key, required VideoZoomMode zoomMode}) => AetherVideoView(
     key: key, zoomMode: switch (zoomMode) {
-      VideoZoomMode.fit => 'fit', VideoZoomMode.fill => 'autoCrop', VideoZoomMode.stretch => 'stretch',
+      VideoZoomMode.fit => 'fit', VideoZoomMode.stretch => 'stretch', _ => 'autoCrop',
     });
   final mounted = <String>{};
   bool mountSidecars = false;

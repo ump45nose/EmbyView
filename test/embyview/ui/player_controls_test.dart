@@ -331,6 +331,9 @@ void main() {
       expect(evZoomModeLabel(VideoZoomMode.fit), '适应');
       expect(evZoomModeLabel(VideoZoomMode.fill), '铺满');
       expect(evZoomModeLabel(VideoZoomMode.stretch), '拉伸');
+      expect(evZoomModeLabel(VideoZoomMode.ratio16x9), '16:9');
+      expect(evZoomModeLabel(VideoZoomMode.ratio21x9), '21:9');
+      expect(evZoomModeLabel(VideoZoomMode.ratio4x3), '4:3');
       expect(evPlaybackMethodLabel(PlaybackMethod.directPlay), '直放');
       expect(evPlaybackMethodLabel(PlaybackMethod.directStream), '直接流');
       expect(evPlaybackMethodLabel(PlaybackMethod.transcode), '转码');

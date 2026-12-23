@@ -302,6 +302,14 @@ final class PlayerFlowLogic extends ChangeNotifier {
     );
   }
 
+  /// Applies the picture ratio and keeps it for later films on this machine.
+  Future<void> setZoomMode(VideoZoomMode mode) async {
+    await _session.setZoomMode(mode);
+    final preferences = _services?.preferences;
+    if (preferences == null || preferences.current.videoZoomMode == mode) return;
+    await preferences.update(preferences.current.copyWith(videoZoomMode: mode));
+  }
+
   Future<void> dismissCreditsPrompt({required int creditsRun}) async {
     if (!_canHandleCredits(creditsRun)) return;
     await _action(_session.dismissCreditsPrompt, '取消下一集失败', credits: true);

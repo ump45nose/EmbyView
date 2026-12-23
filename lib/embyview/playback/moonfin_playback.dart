@@ -620,7 +620,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   int _adjacentEpoch = 0;
   Future<void>? _nextSwitch;
   MediaQuality? _quality;
-  VideoZoomMode _zoomMode = VideoZoomMode.fit;
+  late VideoZoomMode _zoomMode = _owner.preferences?.call().videoZoomMode ?? VideoZoomMode.fit;
   PlaybackStats? _stats;
   Object? _statsKey;
   PlaybackSubtitleSource? _subtitleSource;

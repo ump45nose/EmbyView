@@ -32,7 +32,21 @@ enum PlaybackTrackSource { embedded, embyExternal, nas, online, ai }
 
 enum PlaybackMethod { directPlay, directStream, transcode }
 
-enum VideoZoomMode { fit, fill, stretch }
+/// How the picture sits on the screen. The ratio modes crop the picture, without
+/// distorting it, to a frame of that shape centred on the screen.
+enum VideoZoomMode {
+  fit,
+  fill,
+  stretch,
+  ratio16x9(16 / 9),
+  ratio21x9(64 / 27),
+  ratio4x3(4 / 3);
+
+  const VideoZoomMode([this.frameRatio]);
+
+  /// Width over height of the frame to fill, or null for the whole screen.
+  final double? frameRatio;
+}
 
 enum CreditsPromptState { hidden, countingDown, dismissed }
 

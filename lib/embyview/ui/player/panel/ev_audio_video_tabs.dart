@@ -173,7 +173,7 @@ class EvVideoTab extends StatelessWidget {
     final speedIdx = evPlaybackSpeedOptions.indexWhere(
       (v) => (v - snapshot.playbackSpeed).abs() < 0.01,
     );
-    const zoomModes = [VideoZoomMode.fit, VideoZoomMode.fill, VideoZoomMode.stretch];
+    const zoomModes = VideoZoomMode.values;
     final zoomIdx = zoomModes.indexOf(snapshot.zoomMode);
 
     Widget stat(String label, String val) => Expanded(

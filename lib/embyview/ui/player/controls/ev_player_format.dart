@@ -350,6 +350,9 @@ String evZoomModeLabel(VideoZoomMode mode) => switch (mode) {
   VideoZoomMode.fit => '适应',
   VideoZoomMode.fill => '铺满',
   VideoZoomMode.stretch => '拉伸',
+  VideoZoomMode.ratio16x9 => '16:9',
+  VideoZoomMode.ratio21x9 => '21:9',
+  VideoZoomMode.ratio4x3 => '4:3',
 };
 
 /// Localized label for [PlaybackMethod].
