@@ -289,8 +289,8 @@ class _Media3SurfaceState extends State<_Media3Surface> {
   void _zoom() => unawaited(
     widget.backend.setZoomMode(switch (widget.zoomMode) {
       VideoZoomMode.fit => 'fit',
-      VideoZoomMode.fill => 'zoomToFill',
       VideoZoomMode.stretch => 'stretch',
+      _ => 'zoomToFill',
     }),
   );
   @override

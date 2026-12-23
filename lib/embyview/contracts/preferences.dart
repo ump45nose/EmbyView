@@ -244,6 +244,7 @@ class LocalPreferences {
     this.preResolve115 = true,
     this.readAheadBytes = 256 * 1024 * 1024,
     this.downloadSpeedDisplay = DownloadSpeedDisplayMode.bufferingOnly,
+    this.videoZoomMode = VideoZoomMode.fit,
     this.autoPlayNext = true,
     this.autoSkipIntro = false,
     this.frameRateMode = FrameRateMode.off,
@@ -304,6 +305,9 @@ class LocalPreferences {
   final bool preResolve115;
   final int readAheadBytes;
   final DownloadSpeedDisplayMode downloadSpeedDisplay;
+
+  /// The picture ratio last picked in the player on this machine.
+  final VideoZoomMode videoZoomMode;
   final bool autoPlayNext;
   final bool autoSkipIntro;
   final FrameRateMode frameRateMode;
@@ -373,6 +377,7 @@ class LocalPreferences {
     bool? preResolve115,
     int? readAheadBytes,
     DownloadSpeedDisplayMode? downloadSpeedDisplay,
+    VideoZoomMode? videoZoomMode,
     bool? autoPlayNext,
     bool? autoSkipIntro,
     FrameRateMode? frameRateMode,
@@ -431,6 +436,7 @@ class LocalPreferences {
     preResolve115: preResolve115 ?? this.preResolve115,
     readAheadBytes: readAheadBytes ?? this.readAheadBytes,
     downloadSpeedDisplay: downloadSpeedDisplay ?? this.downloadSpeedDisplay,
+    videoZoomMode: videoZoomMode ?? this.videoZoomMode,
     autoPlayNext: autoPlayNext ?? this.autoPlayNext,
     autoSkipIntro: autoSkipIntro ?? this.autoSkipIntro,
     frameRateMode: frameRateMode ?? this.frameRateMode,
@@ -499,6 +505,7 @@ class LocalPreferences {
           other.preResolve115 == preResolve115 &&
           other.readAheadBytes == readAheadBytes &&
           other.downloadSpeedDisplay == downloadSpeedDisplay &&
+          other.videoZoomMode == videoZoomMode &&
           other.autoPlayNext == autoPlayNext &&
           other.autoSkipIntro == autoSkipIntro &&
           other.frameRateMode == frameRateMode &&
@@ -552,6 +559,7 @@ class LocalPreferences {
     preResolve115,
     readAheadBytes,
     downloadSpeedDisplay,
+    videoZoomMode,
     autoPlayNext,
     autoSkipIntro,
     frameRateMode,

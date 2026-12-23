@@ -162,8 +162,8 @@ class AetherNativePlayback with WindowListener implements EmbyViewNativePlayback
   Widget videoSurface({Key? key, required VideoZoomMode zoomMode}) =>
       AetherVideoView(key: key, zoomMode: switch (zoomMode) {
         VideoZoomMode.fit => 'fit',
-        VideoZoomMode.fill => 'autoCrop',
         VideoZoomMode.stretch => 'stretch',
+        _ => 'autoCrop',
       });
   @override
   Future<void> setFrameRateMode(FrameRateMode mode, {double? sourceFps}) async {
