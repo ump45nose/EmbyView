@@ -372,6 +372,35 @@ void main() {
       }
     });
 
+    testWidgets('poster fade follows the text while scrolling instead of blanking out', (tester) async {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      for (final mode in [ThemeMode.cinema, ThemeMode.paper]) {
+        await tester.pumpWidget(_wrap(
+          Stack(children: [PhonePosterBackdrop(image: _pixel, scrollOffset: 200, enableKenBurns: false)]),
+          themeMode: mode,
+        ));
+        await tester.pump(const Duration(milliseconds: 900));
+        final fade = tester.widget<DecoratedBox>(find.byKey(const Key('ev_phone_poster_bottom_fade')));
+        final gradient = (fade.decoration as BoxDecoration).gradient! as LinearGradient;
+        // 渐暗整体上移的距离等于滚动距离（Alignment 以半屏为 1）
+        final screenH = MediaQuery.sizeOf(
+          tester.element(find.byKey(const Key('ev_phone_poster_bottom_fade'))),
+        ).height;
+        expect((gradient.begin as Alignment).y, closeTo(-1 - 400 / screenH, 1e-6));
+        expect((gradient.end as Alignment).y, closeTo(1 - 400 / screenH, 1e-6));
+        // 海报此时只褪到一半，没有变成空白
+        final fogs = tester
+            .widgetList<ColoredBox>(find.descendant(
+              of: find.byKey(const Key('ev_phone_poster_backdrop')),
+              matching: find.byType(ColoredBox),
+            ))
+            .map((b) => b.color.a);
+        expect(fogs.where((a) => a > 0.5 && a < 1), isEmpty);
+      }
+    });
+
     testWidgets('home scroll shows topbar backdrop shield over scrolled content', (tester) async {
       await tester.pumpWidget(
         _wrap(

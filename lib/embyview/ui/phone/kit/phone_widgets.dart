@@ -309,10 +309,14 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
     if (widget.image == null && _previousImage == null) {
       return const PhoneAmbient();
     }
-    final progress = (scrollOffset / 260.0).clamp(0.0, 1.0);
-    final sigma = widget.baseBlur + progress * widget.blurMax;
     final topInset = MediaQuery.paddingOf(context).top;
     final screenH = MediaQuery.sizeOf(context).height;
+    // Fully fogged after half a screen, as in the mockup. The bottom fade rises
+    // with the text, so the poster stays visible above the title while the text
+    // always sits on the solid part of the fade.
+    final progress = (scrollOffset / (screenH * 0.5)).clamp(0.0, 1.0);
+    final fadeLift = 2.0 * math.max(0.0, scrollOffset) / screenH;
+    final sigma = widget.baseBlur + progress * widget.blurMax;
     final paperTopScrimFade = (1.0 - (scrollOffset / 96.0).clamp(0.0, 1.0));
     final paperStatusBandHeight = (topInset > 0 ? topInset : 32.0) + 16.0;
     final paperTopBrightenHeight = screenH * widget.paperTopBrightenFraction;
@@ -525,10 +529,11 @@ class _PhonePosterBackdropState extends State<PhonePosterBackdrop>
               ),
             // Bottom fade into theme.bg.
             DecoratedBox(
+              key: const Key('ev_phone_poster_bottom_fade'),
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
+                  begin: Alignment(0, -1 - fadeLift),
+                  end: Alignment(0, 1 - fadeLift),
                   stops: [fadeStart, fadeMid, fadeEnd, 1.0],
                   colors: [
                     theme.bg.withValues(alpha: 0.0),
