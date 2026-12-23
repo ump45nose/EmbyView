@@ -106,6 +106,7 @@ class PhoneTopBarConfig {
     this.onOpenSearch,
     this.onOpenSettings,
     this.profileId = '',
+    this.profileImage,
     this.showBackdropFade = false,
   });
 
@@ -115,6 +116,7 @@ class PhoneTopBarConfig {
   final VoidCallback? onOpenSearch;
   final VoidCallback? onOpenSettings;
   final String profileId;
+  final ImageProvider<Object>? profileImage;
   final bool showBackdropFade;
 }
 
@@ -241,6 +243,7 @@ class PhoneTopBar extends StatelessWidget {
                         ),
                         child: PhoneAvatar(
                           profileId: config.profileId,
+                          image: config.profileImage,
                           size: 32,
                         ),
                       ),

@@ -9,6 +9,7 @@ import '../../logic/downloads/downloads_logic.dart';
 import '../../logic/home/home_logic.dart';
 import '../../logic/player/mobile_network_playback.dart';
 import '../../logic/search/search_logic.dart';
+import '../../logic/shell/current_profile_logic.dart';
 import '../../logic/shell/nav_logic.dart';
 import '../detail/ev_version_picker.dart';
 import '../icons/ev_icons.dart';
@@ -181,7 +182,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   PhoneRouteDirection _navDirection = PhoneRouteDirection.push;
   List<ZoneTile> _zones = const [];
   String? _lastZoneId;
-  String _profileId = 'sfw';
+  late CurrentProfileLogic _currentProfile;
   bool _drawerOpen = false;
   bool _wallSheetOpen = false;
   ThemeMode? _routeThemeOverride;
@@ -234,6 +235,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   @override
   void initState() {
     super.initState();
+    _bindCurrentProfile();
     PhonePortraitOrientation.acquire(this);
     _navLogic = NavLogic.forServices(widget.services);
     final cachedZones = _navLogic?.state.zones ?? const <ZoneTile>[];
@@ -355,10 +357,6 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     void onUpdate() {
       final s = logic.state;
       final zones = s.zones.isNotEmpty ? s.zones : (s.home?.zones ?? const <ZoneTile>[]);
-      final pid = s.account.current?.id ?? '';
-      if (pid.isNotEmpty && pid != _profileId && mounted) {
-        setState(() => _profileId = pid);
-      }
       if (zones.isNotEmpty && mounted) {
         _onZonesLoaded(zones);
       }
@@ -433,6 +431,13 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             !validIds.contains(route.zoneId),
       );
     });
+  }
+
+  void _bindCurrentProfile() {
+    _currentProfile = CurrentProfileLogic(widget.services)
+      ..addListener(() {
+        if (mounted) setState(() {});
+      });
   }
 
   void _bindPreferences() {
@@ -518,6 +523,8 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _navLogic?.dispose();
       _navLogic = NavLogic.forServices(widget.services);
       _bindPreferences();
+      _currentProfile.dispose();
+      _bindCurrentProfile();
       _homeCache.clear();
       _pendingHomeReconnect = null;
       _searchLogic?.dispose();
@@ -527,7 +534,6 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _preservedViewKeys.clear();
       _zones = _navLogic?.state.zones ?? const [];
       _lastZoneId = _zones.firstOrNull?.id;
-      _profileId = 'sfw';
       _drawerOpen = false;
       _root = const _PhoneHomeRoot();
     }
@@ -538,6 +544,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     _hostNoticeTimer?.cancel();
     _launchSplashMinTimer?.cancel();
     _launchSplashMaxTimer?.cancel();
+    _currentProfile.dispose();
     unawaited(_prefsSub?.cancel());
     unawaited(_networkSub?.cancel());
     if (_menuToken != null) {
@@ -889,7 +896,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (_stack.isNotEmpty) return null;
     if (_offline || _root is _PhoneDownloadsRoot) return null;
 
-    final profileId = _profileId;
+    final profile = _currentProfile.profile;
     final List<PhoneTopBarSegment> segments;
     final bool showBackdropFade;
     switch (_root) {
@@ -927,7 +934,10 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       onOpenDrawer: () => setState(() => _drawerOpen = true),
       onOpenSearch: _openSearch,
       onOpenSettings: _openSettings,
-      profileId: profileId,
+      profileId: profile?.id ?? '',
+      profileImage: profile?.avatar?.imageForWidth(
+        (32 * MediaQuery.devicePixelRatioOf(context)).round(),
+      ),
       showBackdropFade: showBackdropFade,
     );
   }
@@ -1477,9 +1487,6 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
           onOpenDownloads: () => _selectNavId(PhoneNavIds.downloads),
           onTapUser: _openSettings,
           onZonesLoaded: _onZonesLoaded,
-          onProfileLoaded: (id) {
-            if (mounted && id != _profileId) setState(() => _profileId = id);
-          },
           onInitialContentReady: _markLaunchContentReady,
         ),
       _PhoneFavRoot() => _buildFavoritesWall(),

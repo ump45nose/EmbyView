@@ -25,11 +25,6 @@ String? _formatScore(double? score) {
       : score.toStringAsFixed(1);
 }
 
-String _formatRuntimeShort(Duration d) {
-  final mins = math.max(1, (d.inSeconds / 60).round());
-  return '$mins 分钟';
-}
-
 List<String> _heroMetaItems(MediaCard card) {
   final items = <String>[];
   if (card.year != null && card.year! > 0) {
@@ -45,7 +40,7 @@ List<String> _heroMetaItems(MediaCard card) {
   } else if (card.kind == MediaKind.movie &&
       card.duration != null &&
       card.duration! > Duration.zero) {
-    items.add(_formatRuntimeShort(card.duration!));
+    items.add(formatPhoneRuntime(card.duration!));
   }
   if (card.rating != null && card.rating!.trim().isNotEmpty) {
     items.add(card.rating!.trim());

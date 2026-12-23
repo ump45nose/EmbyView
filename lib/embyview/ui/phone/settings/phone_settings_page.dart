@@ -33,6 +33,7 @@ enum PhoneSettingsFocusTarget {
 class PhoneSettingsState {
   const PhoneSettingsState({
     this.profileId = '',
+    this.profileImage,
     this.profileName = '',
     this.serverName = '',
     this.themeMode = ThemeMode.cinema,
@@ -59,6 +60,7 @@ class PhoneSettingsState {
   });
 
   final String profileId;
+  final ImageProvider<Object>? profileImage;
   final String profileName;
   final String serverName;
   final ThemeMode themeMode;
@@ -161,6 +163,7 @@ class _PhoneSettingsPageState extends State<PhoneSettingsPage> {
                           children: [
                             PhoneAvatar(
                               profileId: state.profileId,
+                              image: state.profileImage,
                               size: 52,
                               backgroundColor: PhoneColors.chart1(theme),
                             ),

@@ -1227,6 +1227,9 @@ class _PhoneAccountSettingsPageState extends State<PhoneAccountSettingsPage> {
                                   children: [
                                     PhoneAvatar(
                                       profileId: p.id,
+                                      image: p.avatar?.imageForWidth(
+                                        (40 * MediaQuery.devicePixelRatioOf(context)).round(),
+                                      ),
                                       size: 40,
                                       backgroundColor: avatarColor,
                                     ),

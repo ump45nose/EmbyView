@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
@@ -1228,4 +1230,132 @@ void main() {
       },
     );
   });
+
+  group('手机头像：顶栏、设置页头部、账号列表', () {
+    test('片长按小时写', () {
+      expect(formatPhoneRuntime(const Duration(minutes: 117)), '1 小时 57 分');
+      expect(formatPhoneRuntime(const Duration(minutes: 120)), '2 小时');
+      expect(formatPhoneRuntime(const Duration(minutes: 45)), '45 分钟');
+    });
+
+    testWidgets('没有图、加载中、加载失败时画涂鸦脸，加载完换成头像', (tester) async {
+      final picture = (await tester.runAsync(() => createTestImage(width: 8, height: 8)))!;
+      Future<void> pump(ImageProvider<Object>? image) => tester.pumpWidget(
+        _wrapViewport(
+          Center(child: PhoneAvatar(profileId: 'u1', image: image, size: 52)),
+          size: const Size(411, 914),
+        ),
+      );
+
+      await pump(null);
+      expect(find.byType(EvIcon), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+
+      final loading = _ManualImage();
+      await pump(loading);
+      expect(find.byType(EvIcon), findsOneWidget);
+      loading.complete(picture);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(EvIcon), findsNothing);
+      expect(tester.getSize(find.byType(PhoneAvatar)), const Size(52, 52));
+
+      final broken = _ManualImage();
+      await pump(broken);
+      expect(find.byType(EvIcon), findsOneWidget);
+      broken.fail();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(EvIcon), findsOneWidget);
+    });
+
+    testWidgets('头像晚到、切换用户、去掉头像后，三处都跟着变', (tester) async {
+      const plain = AccountProfile(id: 'u1', displayName: '甲', serverId: 's1');
+      final first = _FakeAvatar('u1|t1'), second = _FakeAvatar('u2|t1');
+      final u1 = AccountProfile(id: 'u1', displayName: '甲', serverId: 's1', avatar: first);
+      final u2 = AccountProfile(id: 'u2', displayName: '乙', serverId: 's1', avatar: second);
+      AccountSnapshot signedIn(AccountProfile current, List<AccountProfile> profiles) => AccountSnapshot(
+        phase: AccountPhase.signedIn,
+        current: current,
+        profiles: profiles,
+        serverName: '家庭影院',
+      );
+      final prefs = _InteractiveFakePreferences(const LocalPreferences());
+      final accounts = _InteractiveFakeAccounts(signedIn(plain, const [plain]));
+      addTearDown(() async {
+        await prefs.close();
+        await accounts.close();
+      });
+      await tester.pumpWidget(
+        _wrapViewport(
+          EvPhoneHost(
+            services: EmbyViewServices(
+              accounts: accounts,
+              preferences: prefs,
+              data: _InteractiveFakeData(prefs),
+            ),
+            initialRoute: '/embyview/home',
+          ),
+          size: const Size(411, 914),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Finder within(Key key) => find.descendant(of: find.byKey(key), matching: find.byType(PhoneAvatar));
+      PhoneAvatar top() => tester.widget(within(const Key('ev_phone_top_avatar')));
+      expect((top().profileId, top().image), ('u1', null));
+
+      // 编号没变，只是头像同步回来了。
+      accounts._emit(signedIn(u1, [u1]));
+      await tester.pump();
+      expect((top().profileId, top().image), ('u1', first.image));
+
+      accounts._emit(signedIn(u2, [u1, u2]));
+      await tester.pump();
+      expect((top().profileId, top().image), ('u2', second.image));
+
+      await tester.tap(find.byKey(const Key('ev_phone_top_avatar')));
+      await tester.pumpAndSettle();
+      PhoneAvatar header() => tester.widget(within(const Key('ev_phone_settings_scroll')));
+      expect((header().profileId, header().image), ('u2', second.image));
+      accounts._emit(signedIn(u1, [u1, u2]));
+      await tester.pump();
+      expect((header().profileId, header().image), ('u1', first.image));
+
+      await tester.tap(find.byKey(const Key('ev_phone_settings_sec_account')));
+      await tester.pumpAndSettle();
+      PhoneAvatar row(String id) =>
+          tester.widget(within(Key('ev_phone_account_row_$id')));
+      expect(row('u1').image, first.image);
+      expect(row('u2').image, second.image);
+      accounts._emit(signedIn(plain, [plain, u2]));
+      await tester.pump();
+      expect(row('u1').image, isNull);
+      expect(row('u2').image, second.image);
+    });
+  });
+}
+
+class _FakeAvatar extends Fake implements ArtworkRef {
+  _FakeAvatar(this.cacheKey);
+  @override
+  final String cacheKey;
+  @override
+  final ImageProvider<Object> image = _ManualImage();
+  @override
+  ImageProvider<Object> imageForWidth(int physicalWidth) => image;
+}
+
+class _ManualImage extends ImageProvider<_ManualImage> {
+  final _done = Completer<ImageInfo>();
+  void complete(ui.Image image) => _done.complete(ImageInfo(image: image));
+  void fail() => _done.completeError(StateError('avatar'));
+
+  @override
+  Future<_ManualImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(_ManualImage key, ImageDecoderCallback decode) =>
+      OneFrameImageStreamCompleter(_done.future);
 }

@@ -316,7 +316,7 @@ PhoneDetailState mapPhoneDetailState({
     }
   } else {
     if (card.duration != null && card.duration! > Duration.zero) {
-      metaParts.add(_formatRuntime(card.duration!));
+      metaParts.add(formatPhoneRuntime(card.duration!));
     }
     final movieRem = (resumeLine ?? '').trim();
     if (movieRem.isNotEmpty) {
