@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
@@ -141,7 +142,7 @@ class _EvZoneHintToastState extends State<EvZoneHintToast> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _KeyCap(label: 'LB', theme: theme, scale: scale),
+                      _KeyCap(label: isEmbyViewAndroidTv ? 'CH−' : 'LB', theme: theme, scale: scale),
                       for (var i = 0; i < zones.length; i++) ...[
                         if (i > 0) SizedBox(width: scale.rem(0.25)),
                         _ZoneChip(
@@ -152,7 +153,7 @@ class _EvZoneHintToastState extends State<EvZoneHintToast> {
                           disableAnimations: disableAnimations,
                         ),
                       ],
-                      _KeyCap(label: 'RB', theme: theme, scale: scale),
+                      _KeyCap(label: isEmbyViewAndroidTv ? 'CH+' : 'RB', theme: theme, scale: scale),
                     ],
                   ),
                 ),
