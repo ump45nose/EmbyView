@@ -786,6 +786,10 @@ void main() {
 
     // Cinema theme: detail still displays image logo, topbar search icon stays clean when inactive.
     await tester.pumpWidget(buildScene(cinemaPrefs));
+    // Decode the logo for real; while it is loading a text title stands in for it.
+    await tester.runAsync(
+      () => precacheImage(movieWithLogo.art.logo!.image, tester.element(find.byType(EvDetailHero))),
+    );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey<String>('ev_detail_logo_test_logo_m_logo')), findsOneWidget);
     expect(find.byKey(const Key('ev_detail_wordmark')), findsNothing);

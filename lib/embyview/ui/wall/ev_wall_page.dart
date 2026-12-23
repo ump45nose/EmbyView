@@ -126,6 +126,7 @@ class _EvWallPageState extends State<EvWallPage> {
   double _lastScrollOffset = 0.0;
   bool _scrollingUp = false;
   bool _stageSeeded = false;
+  bool _firstCardFocusDone = false;
   bool _initialStaggerConsumed = false;
   final Set<String> _animatedCardIds = <String>{};
 
@@ -213,6 +214,10 @@ class _EvWallPageState extends State<EvWallPage> {
         }
       });
     }
+    if (!_firstCardFocusDone && state.pages.values.any((page) => page.isNotEmpty)) {
+      _firstCardFocusDone = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusFirstCard());
+    }
     if (!_stageSeeded && state.pages.isNotEmpty) {
       for (final page in state.pages.values) {
         for (final item in page) {
@@ -226,6 +231,20 @@ class _EvWallPageState extends State<EvWallPage> {
         }
         if (_stageSeeded) break;
       }
+    }
+  }
+
+  /// A remote needs a visible starting point; leave focus alone once it is on
+  /// something, and never move it for the mouse.
+  void _focusFirstCard() {
+    if (!mounted || EvFocusModality.maybeControllerOf(context)?.value != true) return;
+    final scope = FocusScope.of(context);
+    if (!scope.hasPrimaryFocus) return;
+    for (final node in scope.traversalDescendants) {
+      if (!node.canRequestFocus || node.skipTraversal) continue;
+      if (node.context?.findAncestorWidgetOfExactType<EvCard>() == null) continue;
+      node.requestFocus();
+      return;
     }
   }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show isSubtitleTranslationMetered;
 import 'package:moonfin/embyview/ui/kit.dart';
@@ -671,7 +672,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
           (v) => widget.onUpdatePrefs(prefs.copyWith(autoSwitchServerAddress: v)),
         ),
       ]),
-      EvSettingsGroup(title: '这台 Mac 上保存的账号', children: [
+      EvSettingsGroup(title: '${evThisDevice}上保存的账号', children: [
         for (var i = 0; i < profiles.length; i++) () {
           final p = profiles[i];
           final isCurrent = cur?.id == p.id;
@@ -719,7 +720,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
                     spacing: s.rem(0.5),
                     runSpacing: s.rem(0.375),
                     children: [
-                      Text('只删这台 Mac 上的登录', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
+                      Text('只删$evThisDevice上的登录', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
                       _dangerBtn(
                         t, s,
                         key: Key('ev_settings_remove_ok_${p.id}'),
@@ -760,7 +761,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
         _toggleRow(
           'ev_toggle_choose_user',
           '打开时询问“谁在看”',
-          '多人共用这台 Mac 时开启；关着就直接进上次的账号',
+          '多人共用$evThisDevice时开启；关着就直接进上次的账号',
           prefs.chooseUserOnStartup,
           (v) => widget.onUpdatePrefs(prefs.copyWith(chooseUserOnStartup: v)),
         ),
@@ -785,7 +786,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
                   spacing: s.rem(0.5),
                   runSpacing: s.rem(0.375),
                   children: [
-                    Text('只删这台 Mac 上的记录', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
+                    Text('只删$evThisDevice上的记录', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
                     _dangerBtn(
                       t, s,
                       key: const Key('ev_settings_remove_server_ok'),

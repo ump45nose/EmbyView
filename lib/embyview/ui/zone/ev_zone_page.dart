@@ -48,6 +48,8 @@ class _EvZonePageState extends State<EvZonePage> {
   int _leadIndex = 0;
   bool _leadFocused = false;
   double _leadShiftPx = 0.0;
+  double _currentShift = 0.0;
+  bool _snapShiftToZero = false;
   HomeRecommendation? _activeHero;
   MediaCard? _hoveredCard;
   MediaCard? _focusedCard;
@@ -162,7 +164,7 @@ class _EvZonePageState extends State<EvZonePage> {
       final ambient = EvTheme.of(context).zoneColor(result.zone.colorSlot);
       _appliedAmbientColor = ambient;
       _activeHero = nextHero;
-      _previewCard.value = null;
+      _dropStalePreview();
       if (_canUpdateStage(scope)) {
         scope.stage
           ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
@@ -414,6 +416,15 @@ class _EvZonePageState extends State<EvZonePage> {
     if (_previewCard.value != null) _previewCard.value = null;
   }
 
+  /// A data refresh must not reset the hero text alone: while a card is still
+  /// focused, the backdrop behind it stays on that card.
+  void _dropStalePreview() {
+    final id = _activeInteractionCardId;
+    if (id != null && id == (_hoveredCard ?? _focusedCard)?.id) return;
+    if (id != null) _clearInteraction(id);
+    _previewCard.value = null;
+  }
+
   void _onCardHover(MediaCard card, bool active) {
     if (active) {
       _hoveredCard = card;
@@ -452,6 +463,7 @@ class _EvZonePageState extends State<EvZonePage> {
 
   void _setLeadFocused(bool focused) {
     if (!mounted) return;
+    if (focused) _snapShiftToZero = false;
     final nextShift = focused ? _computeLeadShift(EvScale.of(context)) : 0.0;
     if (_leadFocused == focused && (nextShift - _leadShiftPx).abs() < 0.5) {
       return;
@@ -552,7 +564,30 @@ class _EvZonePageState extends State<EvZonePage> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
+      // Trade the lead shift for real scroll before focus moves on. Otherwise the
+      // next row counts as visible, then slides off screen as the shift unwinds.
+      final compensate = _currentShift;
+      _snapShiftToZero = true;
       _setLeadFocused(false);
+      if (compensate > 0.5 && _scrollController.hasClients) {
+        _scrollController.jumpTo(
+          (_scrollController.offset + compensate).clamp(
+            0.0,
+            _scrollController.position.maxScrollExtent,
+          ),
+        );
+        // Until the next frame the scroll and the old shift are both applied, so
+        // positions read now are too high. Move focus once they have settled.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final focused = FocusManager.instance.primaryFocus?.context;
+          if (!mounted || focused == null) return;
+          Actions.maybeInvoke(
+            focused,
+            const DirectionalFocusIntent(TraversalDirection.down),
+          );
+        });
+        return KeyEventResult.handled;
+      }
       return KeyEventResult.ignored;
     }
     return KeyEventResult.ignored;
@@ -688,15 +723,18 @@ class _EvZonePageState extends State<EvZonePage> {
                 controller: _scrollController,
                 child: TweenAnimationBuilder<double>(
                   tween: Tween<double>(end: targetShift),
-                  duration: disableAnim
+                  duration: disableAnim || _snapShiftToZero
                       ? Duration.zero
                       : const Duration(milliseconds: 450),
                   curve: EvCurves.out,
-                  builder: (_, shift, child) => Transform.translate(
-                    key: const Key('ev_zone_lead_shift'),
-                    offset: Offset(0, -shift),
-                    child: child,
-                  ),
+                  builder: (_, shift, child) {
+                    _currentShift = shift;
+                    return Transform.translate(
+                      key: const Key('ev_zone_lead_shift'),
+                      offset: Offset(0, -shift),
+                      child: child,
+                    );
+                  },
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

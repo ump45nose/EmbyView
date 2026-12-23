@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide ThemeMode;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/playback/playback_events.dart';
@@ -505,6 +506,44 @@ Widget _wrapInScope(
 }
 
 void main() {
+  testWidgets('the second row scrolls into view, and a refresh keeps the hero on the focused card', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final h = _createHarness(zoneBuilder: (_) async => _buildSixZonesData()['movie']!);
+    addTearDown(h.dispose);
+    await tester.pumpWidget(_wrapInScope(h, const EvFocusRoot(child: EvZonePage(zoneId: 'movie'))));
+    await tester.pumpAndSettle();
+
+    tester.widget<EvHero>(find.byKey(const ValueKey('ev_zone_hero_movie'))).playFocusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+
+    final section = find.byKey(const Key('ev_zone_section_latest'));
+    final focused = FocusManager.instance.primaryFocus!;
+    expect(find.descendant(of: section, matching: find.byWidget(focused.context!.widget)), findsOneWidget);
+    expect(focused.rect.top, greaterThanOrEqualTo(0));
+    expect(focused.rect.bottom, lessThanOrEqualTo(900));
+
+    // Back at the top the hero previews the focused card, text and backdrop alike.
+    tester.widget<SingleChildScrollView>(find.byKey(const Key('ev_zone_scroller'))).controller!.jumpTo(0);
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    final hero = find.byKey(const Key('ev_hero'));
+    expect(find.descendant(of: hero, matching: find.text('电影最新甲')), findsOneWidget);
+    final backdrop = h.stage.activeBackdropKey;
+
+    h.playbackEvents.emit(const PlaybackEnded([PlayTarget(itemId: 'movie')]));
+    await tester.pumpAndSettle();
+    expect(h.data.zoneCalls.length, 2);
+    expect(h.stage.activeBackdropKey, backdrop);
+    expect(find.descendant(of: hero, matching: find.text('电影最新甲')), findsOneWidget);
+  });
+
   testWidgets('playback completion silently refreshes zone data for the current account', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;

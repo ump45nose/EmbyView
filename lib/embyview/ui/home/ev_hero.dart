@@ -409,6 +409,9 @@ class _EvHeroState extends State<EvHero> {
               alignment: Alignment.bottomLeft,
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
+              frameBuilder: EvLateTitle.standIn(
+                () => _wordmark(theme, scale, card.title),
+              ),
               errorBuilder: (_, _, _) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted && _failedLogoKey != logo.cacheKey) {

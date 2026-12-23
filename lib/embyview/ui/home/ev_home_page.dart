@@ -427,7 +427,7 @@ class _EvHomePageState extends State<EvHomePage> {
         _leadIndex = preservedIdx >= 0 ? preservedIdx : 0;
         final nextHero = leads.isEmpty ? null : leads[_leadIndex];
         _activeHero = nextHero;
-        _previewCard.value = null;
+        _dropStalePreview();
         _setHasVisibleLibraries(scope.shell, true);
         if (scope.shell.notice?.kind == EvNoticeKind.offline) {
           _runAfterBuild(() {
@@ -544,6 +544,15 @@ class _EvHomePageState extends State<EvHomePage> {
     _activeInteractionCardId = null;
     scope.immersion.onCardHoverEnd(cardId: cardId);
     if (_previewCard.value != null) _previewCard.value = null;
+  }
+
+  /// A data refresh must not reset the hero text alone: while a card is still
+  /// focused, the backdrop behind it stays on that card.
+  void _dropStalePreview() {
+    final id = _activeInteractionCardId;
+    if (id != null && id == (_hoveredCard ?? _focusedCard)?.id) return;
+    if (id != null) _clearInteraction(id);
+    _previewCard.value = null;
   }
 
   void _onCardHover(MediaCard card, bool active) {

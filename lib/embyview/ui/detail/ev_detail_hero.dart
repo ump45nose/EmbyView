@@ -726,6 +726,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
               alignment: Alignment.bottomLeft,
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
+              frameBuilder: EvLateTitle.standIn(wm),
               errorBuilder: (_, _, _) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted && _failedLogoKey != logo.cacheKey) setState(() => _failedLogoKey = logo.cacheKey);

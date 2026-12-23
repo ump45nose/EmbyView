@@ -7,6 +7,7 @@ export 'ev_download_button.dart';
 export 'ev_featured_wall.dart';
 export 'ev_genre_item.dart';
 export 'ev_icon_button.dart';
+export 'ev_late_title.dart';
 export 'ev_media_actions.dart';
 export 'ev_play_button.dart';
 export 'ev_player_bar_button.dart';

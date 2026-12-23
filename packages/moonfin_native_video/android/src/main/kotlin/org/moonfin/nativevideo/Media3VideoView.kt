@@ -752,6 +752,9 @@ class Media3VideoView(
         )
 
         private const val ASS_SIDE_PANEL_MIN_FRACTION = 0.2f
+
+        /** Past this, a line of text no longer fits the space the insets leave. */
+        private const val MAX_INSET_TEXT_SCALE = 5f
         private const val ASS_FALLBACK_FONT_ASSET = "fonts/NotoSans-Regular.ttf"
         private const val ASS_FALLBACK_FONT_NAME = "Noto Sans"
         private const val ASS_MAX_CACHE_SIZE_MB = 128
@@ -865,6 +868,8 @@ class Media3VideoView(
     private var secondarySubtitleUrl: String? = null
     private var secondarySubtitleCodec: String? = null
     private var secondarySubtitleDelayMs = 0L
+    private var subtitleTextFraction = SubtitleView.DEFAULT_TEXT_SIZE_FRACTION
+    private var subtitleTextScale = 1f
     private var subtitleSafeLeftDp = 0f
     private var subtitleSafeTopDp = 0f
     private var subtitleSafeRightDp = 0f
@@ -5407,6 +5412,21 @@ class Media3VideoView(
             bottomMargin = safeBottomPx,
         )
 
+        // Media3 sizes text by the height left after the insets. Undo that, or the
+        // controls shrink the subtitles and the episode drawer makes them vanish.
+        val textAreaH = containerH - safeTopPx - safeBottomPx
+        val insetTextScale = if (containerH > 0 && textAreaH > 0) {
+            (containerH.toFloat() / textAreaH).coerceAtMost(MAX_INSET_TEXT_SCALE)
+        } else {
+            1f
+        }
+        secondarySubtitleOverlay.setTextScale(insetTextScale)
+        val primaryTextScale = if (selectedSubtitleIsAss) 1f else insetTextScale
+        if (primaryTextScale != subtitleTextScale) {
+            subtitleTextScale = primaryTextScale
+            subtitleView.setFractionalTextSize(subtitleTextFraction * subtitleTextScale)
+        }
+
         // ASS is positioned against the video picture, so its overlay tracks
         // the video box. Everything else belongs on the full frame: PGS and
         // VOBSUB cues carry positions relative to their own full-frame plane,
@@ -5785,8 +5805,8 @@ class Media3VideoView(
         )
 
         if (fontSize != null) {
-            val fractionalTextSize = (fontSize / 24f) * 0.06f
-            subtitleView.setFractionalTextSize(fractionalTextSize.coerceAtLeast(0.01f))
+            subtitleTextFraction = ((fontSize / 24f) * 0.06f).coerceAtLeast(0.01f)
+            subtitleView.setFractionalTextSize(subtitleTextFraction * subtitleTextScale)
             assFontScale = fontSize / 20f
             assOverlayView?.setFontScale(assFontScale)
         }

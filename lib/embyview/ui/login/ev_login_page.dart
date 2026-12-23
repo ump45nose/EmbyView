@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/logic/login/login_logic.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
@@ -1638,6 +1639,10 @@ class _RememberCheckbox extends StatefulWidget {
   State<_RememberCheckbox> createState() => _RememberCheckboxState();
 }
 
+String get _rememberLabel => evThisDevice.contains('Mac')
+    ? '记住密码（存在这台 Mac 的钥匙串里）'
+    : '记住密码（存在$evThisDevice上）';
+
 class _RememberCheckboxState extends State<_RememberCheckbox> {
   bool _focused = false;
 
@@ -1648,7 +1653,7 @@ class _RememberCheckboxState extends State<_RememberCheckbox> {
     return Semantics(
       checked: widget.checked,
       enabled: widget.enabled,
-      label: '记住密码（存在这台 Mac 的钥匙串里）',
+      label: _rememberLabel,
       child: Focus(
         canRequestFocus: widget.enabled,
         onFocusChange: (v) => setState(() => _focused = v),
@@ -1694,7 +1699,7 @@ class _RememberCheckboxState extends State<_RememberCheckbox> {
                 ),
                 SizedBox(width: s.rem(0.5)),
                 Text(
-                  '记住密码（存在这台 Mac 的钥匙串里）',
+                  _rememberLabel,
                   style: t.bodyStyle(s.font(0.9375), color: t.ink3),
                 ),
               ],

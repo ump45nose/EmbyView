@@ -541,6 +541,7 @@ Widget buildStageFivePlayerPage(
       ? session.native
       : (playback is MoonfinPlaybackAdapter ? playback.native : null);
   final androidTv = isAndroidTvOverride ?? isEmbyViewAndroidTv;
+  final canvasScale = androidTv ? androidTvCanvasScaleOf(context) : 1.0;
   final page = EvPlayerPage(
     session: session,
     origin: origin,
@@ -550,7 +551,7 @@ Widget buildStageFivePlayerPage(
     onChromeLayoutChanged: (layout) => unawaited(
       session.setSubtitleSafeInsets(
         androidTv
-            ? resolveAndroidTvSubtitleSafeInsets(layout)
+            ? resolveAndroidTvSubtitleSafeInsets(layout, canvasScale: canvasScale)
             : resolveDesktopSubtitleSafeInsets(layout),
       ),
     ),

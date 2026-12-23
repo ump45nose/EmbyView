@@ -20,6 +20,7 @@ import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.text.subrip.SubripParser
 import androidx.media3.extractor.text.tx3g.Tx3gParser
 import androidx.media3.extractor.text.webvtt.WebvttParser
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -510,4 +511,19 @@ class SecondarySubtitleRenderingTest {
         }
     }
 
+    @Test
+    fun textScaleSizesTheSecondaryLikeAScaledPrimary() {
+        val f = Scene().configurePrimary(textSize = 0.06f * 2f)
+        // The default style draws a box behind the text, which would be measured too.
+        f.primary.setStyle(CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_NONE, Color.TRANSPARENT, null))
+        f.overlay.setTextScale(2f)
+        f.show(listOf(cue("Primary")), "Primary")
+
+        val (primary, secondary) = f.bounds()
+        assertTrue("Both lines must scale together ($primary / $secondary)",
+            kotlin.math.abs(primary.height() - secondary.height()) <= 2)
+        assertTrue("Scaled lines must not overlap ($primary / $secondary)",
+            primary.bottom <= secondary.top || secondary.bottom <= primary.top)
+    }
 }
