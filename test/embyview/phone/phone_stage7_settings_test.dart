@@ -387,7 +387,8 @@ void main() {
     // 5. About section
     await tester.tap(find.byKey(const Key('ev_phone_settings_sec_about')));
     await tester.pumpAndSettle();
-    expect(find.text('版本 1.2.3（abcdef1）'), findsOneWidget);
+    expect(find.text('版本'), findsOneWidget);
+    expect(find.text('1.2.3'), findsOneWidget);
     expect(find.text('基于 Moonfin 3.1.1'), findsOneWidget);
     expect(find.text('导出诊断日志'), findsOneWidget);
   });

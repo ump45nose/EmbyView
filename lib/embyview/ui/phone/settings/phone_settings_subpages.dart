@@ -249,7 +249,7 @@ class _StatusBanner extends StatelessWidget {
     if (tone == PhoneSettingsStatusTone.ok ||
         tone == PhoneSettingsStatusTone.error) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
         child: PhoneSettingsToast(
           text: text,
           isError: tone == PhoneSettingsStatusTone.error,
@@ -259,7 +259,7 @@ class _StatusBanner extends StatelessWidget {
     final theme = EvTheme.of(context);
     final color = phoneStatusToneColor(theme, tone);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
@@ -353,7 +353,7 @@ class PhoneSubtitleLangSettingsPage extends StatelessWidget {
           margin: EdgeInsets.fromLTRB(20, 4, 20, 12),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
           child: PhoneSegmented<SubtitleAutoMode>(
             items: const [
               (SubtitleAutoMode.always, '自动匹配'),

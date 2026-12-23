@@ -156,7 +156,7 @@ PhoneSearchState mapPhoneSearchState({
         PhoneSearchPersonResult(
           id: p.id,
           name: p.name,
-          subtitle: p.role.isNotEmpty ? p.role : (p.character ?? ''),
+          subtitle: p.role.isNotEmpty ? evLocalizePersonRole(p.role) : (p.character ?? ''),
           portrait: p.avatar?.imageForWidth(avatarWidth),
         ),
   ];

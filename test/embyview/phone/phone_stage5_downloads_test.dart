@@ -242,6 +242,11 @@ void main() {
       expect(find.text('还没有下载'), findsOneWidget);
       expect(find.text('0 / 40 GB'), findsOneWidget);
       expect(find.text('去片库'), findsOneWidget);
+      // 设置按钮和页标题在同一行，不悬在标题上方
+      expect(
+        tester.getCenter(find.byKey(const Key('ev_phone_downloads_settings'))).dy,
+        closeTo(tester.getCenter(find.text('下载').first).dy, 1),
+      );
 
       // 2. Populate active + completed -> default online state
       port.usedBytes = _gb(18.4);

@@ -255,6 +255,7 @@ class _PhoneDownloadsPageState extends State<PhoneDownloadsPage> {
           const PhoneAmbient(),
           if (state.isEmpty)
             _DownloadsEmptyBody(
+              headerTop: headerTop,
               offline: state.offline,
               pendingSyncCount: state.pendingSyncCount,
               limitLabel: state.effectiveLimitLabel,
@@ -651,7 +652,7 @@ class _PhoneDownloadedSeriesPageState extends State<PhoneDownloadedSeriesPage> {
                 ),
                 const PhoneListHeader(
                   title: '已下载剧集',
-                  margin: EdgeInsets.fromLTRB(32, 22, 20, 10),
+                  margin: EdgeInsets.fromLTRB(20, 22, 20, 10),
                 ),
                 PhoneListCard(
                   children: [
@@ -1585,6 +1586,7 @@ class _DownloadedEpisodeRow extends StatelessWidget {
 
 class _DownloadsEmptyBody extends StatelessWidget {
   const _DownloadsEmptyBody({
+    required this.headerTop,
     required this.offline,
     required this.pendingSyncCount,
     required this.limitLabel,
@@ -1592,6 +1594,7 @@ class _DownloadsEmptyBody extends StatelessWidget {
     this.onGoLibrary,
   });
 
+  final double headerTop;
   final bool offline;
   final int pendingSyncCount;
   final String limitLabel;
@@ -1603,30 +1606,33 @@ class _DownloadsEmptyBody extends StatelessWidget {
     final theme = EvTheme.of(context);
     return Stack(
       children: [
-        if (offline)
-          Positioned(
-            left: 16,
-            right: 16,
-            top: 44,
-            child: _OfflineBanner(pendingSyncCount: pendingSyncCount),
-          )
-        else
-          Positioned(
-            right: PhoneMetrics.topBarPaddingHorizontal,
-            top: PhoneMetrics.topBarPaddingTop,
-            child: EvIconButton(
-              key: const Key('ev_phone_downloads_settings'),
-              icon: EvIcons.gear,
-              size: PhoneMetrics.iconBtnSize,
-              iconSize: 22,
-              semanticLabel: '下载设置',
-              onPressed: onOpenSettings,
-            ),
-          ),
         Positioned(
           left: PhoneMetrics.pagePadding,
-          top: 98,
-          child: Text('下载', style: PhoneText.title(theme)),
+          right: PhoneMetrics.pagePadding,
+          top: headerTop,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text('下载', style: PhoneText.title(theme))),
+                  if (!offline)
+                    EvIconButton(
+                      key: const Key('ev_phone_downloads_settings'),
+                      icon: EvIcons.gear,
+                      size: PhoneMetrics.iconBtnSize,
+                      iconSize: 22,
+                      semanticLabel: '下载设置',
+                      onPressed: onOpenSettings,
+                    ),
+                ],
+              ),
+              if (offline) ...[
+                const SizedBox(height: 12),
+                _OfflineBanner(pendingSyncCount: pendingSyncCount),
+              ],
+            ],
+          ),
         ),
         Positioned(
           left: 0,

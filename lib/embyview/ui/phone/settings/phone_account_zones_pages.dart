@@ -889,12 +889,12 @@ class _PhoneAccountSettingsPageState extends State<PhoneAccountSettingsPage> {
       children: [
         if (widget.error != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: PhoneSettingsToast(text: widget.error!, isError: true),
           )
         else if (widget.notice != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: PhoneSettingsToast(text: widget.notice!),
           ),
         const PhoneListHeader(
@@ -1624,12 +1624,12 @@ class _PhoneZonesSettingsPageState extends State<PhoneZonesSettingsPage> {
       children: [
         if (widget.error != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: PhoneSettingsToast(text: widget.error!, isError: true),
           )
         else if (widget.notice != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: PhoneSettingsToast(text: widget.notice!),
           ),
         Padding(

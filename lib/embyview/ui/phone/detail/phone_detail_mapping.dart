@@ -443,7 +443,7 @@ PhoneDetailState mapPhoneDetailState({
       PhoneDetailCastMember(
         id: p.id,
         name: p.name,
-        role: p.character?.isNotEmpty == true ? p.character! : p.role,
+        role: p.character?.isNotEmpty == true ? p.character! : evLocalizePersonRole(p.role),
         portrait: p.avatar?.imageForWidth(castWidth),
       ),
   ];

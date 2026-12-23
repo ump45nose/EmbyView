@@ -137,7 +137,7 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
                 ),
                 if (state.isMissing)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
                     child: PhoneEmptyState(
                       illustration: EvIcons.illAnki,
                       illustrationSize: 88,
@@ -239,7 +239,7 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
                   // Permission / setup action
                   if (state.statusKind == PhoneAnkiStatusKind.notAuthorized)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
                       child: PhoneButton(
                         key: const Key('ev_phone_anki_authorize_btn'),
                         label: '授权访问 AnkiDroid',
@@ -262,7 +262,7 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
                       child: PhoneButton(
                         key: const Key('ev_phone_anki_recheck_btn'),
                         label: '重新检查',
@@ -302,7 +302,7 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
                       ],
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
                       child: PhoneButton(
                         key: const Key('ev_phone_anki_retry_btn'),
                         label: state.pushing ? '正在重试…' : '重试',
@@ -347,7 +347,7 @@ class _PhoneAnkiSettingsPageState extends State<PhoneAnkiSettingsPage> {
                       state.statusKind == PhoneAnkiStatusKind.connected &&
                       state.pendingCount > 0)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
                       child: PhoneButton(
                         key: const Key('ev_phone_anki_push_btn'),
                         label: state.pushButtonLabel,
