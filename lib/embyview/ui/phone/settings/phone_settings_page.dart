@@ -557,7 +557,10 @@ class PhoneAppearanceSettingsPage extends StatelessWidget {
       title: '外观',
       onBack: onBack,
       children: [
-        const PhoneListHeader(title: '主题'),
+        const PhoneListHeader(
+          title: '主题',
+          margin: EdgeInsets.fromLTRB(20, 0, 20, 10),
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: PhoneSegmented<ThemeMode>(
@@ -810,7 +813,10 @@ class _PhoneDownloadsSettingsPageState
       title: '下载',
       onBack: widget.onBack,
       children: [
-        const PhoneListHeader(title: '空间'),
+        const PhoneListHeader(
+          title: '空间',
+          margin: EdgeInsets.fromLTRB(20, 0, 20, 10),
+        ),
         PhoneListCard(
           children: [
             Padding(

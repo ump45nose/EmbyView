@@ -229,7 +229,12 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: EdgeInsets.fromLTRB(24, 120 + safeTop, 24, 0),
+                  padding: EdgeInsets.fromLTRB(
+                    PhoneMetrics.pagePadding,
+                    120 + safeTop,
+                    PhoneMetrics.pagePadding,
+                    0,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -746,7 +751,7 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 28, 24, 0),
+                  padding: const EdgeInsets.fromLTRB(PhoneMetrics.pagePadding, 28, PhoneMetrics.pagePadding, 0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

@@ -565,7 +565,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
       mediaStatus: settings.mediaStatus,
       configuredSecrets: settings.configuredSecrets,
       loadingSecrets: settings.loadingSecrets,
-      versionLabel: buildInfo.formattedVersion,
+      versionLabel: buildInfo.version,
       upstreamLabel: '基于 ${buildInfo.upstreamBase}',
       logSizeLabel: settings.formattedLogSize,
       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
