@@ -153,6 +153,11 @@ class _EvZonePageState extends State<EvZonePage> {
       return;
     }
     if (!identical(result, _lastZone)) {
+      if (_lastZone == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && evFocusAwaitsPage(context)) _focusHeroPlay();
+        });
+      }
       _lastZone = result;
       final leads = _leadRecommendations(result);
       final activeId = _activeHero?.card.id;
@@ -564,27 +569,27 @@ class _EvZonePageState extends State<EvZonePage> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      // Trade the lead shift for real scroll before focus moves on. Otherwise the
-      // next row counts as visible, then slides off screen as the shift unwinds.
+      // Trade the lead shift for real scroll before focus moves on. Until the
+      // next frame both are applied, so the target is found before the trade and
+      // scrolled to after it.
       final compensate = _currentShift;
+      final current = FocusManager.instance.primaryFocus;
+      final scope = current?.enclosingScope;
+      final target = current == null || scope == null
+          ? null
+          : EvSpatialTraversalPolicy.findTarget(current, scope, TraversalDirection.down);
       _snapShiftToZero = true;
       _setLeadFocused(false);
-      if (compensate > 0.5 && _scrollController.hasClients) {
+      if (target != null && compensate > 0.5 && _scrollController.hasClients) {
         _scrollController.jumpTo(
           (_scrollController.offset + compensate).clamp(
             0.0,
             _scrollController.position.maxScrollExtent,
           ),
         );
-        // Until the next frame the scroll and the old shift are both applied, so
-        // positions read now are too high. Move focus once they have settled.
+        target.requestFocus();
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          final focused = FocusManager.instance.primaryFocus?.context;
-          if (!mounted || focused == null) return;
-          Actions.maybeInvoke(
-            focused,
-            const DirectionalFocusIntent(TraversalDirection.down),
-          );
+          if (target.hasPrimaryFocus) EvSpatialTraversalPolicy.reveal(target);
         });
         return KeyEventResult.handled;
       }

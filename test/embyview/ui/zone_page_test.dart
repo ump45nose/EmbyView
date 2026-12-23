@@ -544,6 +544,46 @@ void main() {
     expect(find.descendant(of: hero, matching: find.text('电影最新甲')), findsOneWidget);
   });
 
+  testWidgets('keys pressed while the page still scrolls to the top leave the focused row on screen', (tester) async {
+    tester.view.physicalSize = const Size(1150, 647);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final h = _createHarness(zoneBuilder: (_) async => _buildSixZonesData()['movie']!);
+    addTearDown(h.dispose);
+    await tester.pumpWidget(_wrapInScope(
+      h,
+      size: const Size(1150, 647),
+      EvScaleScope(
+        sizeClass: EvSizeClass.big,
+        child: EvFocusRoot(
+          isHeroContext: (_) => h.stage.mode == EvStageMode.hero,
+          child: const EvZonePage(zoneId: 'movie'),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    tester.widget<EvHero>(find.byKey(const ValueKey('ev_zone_hero_movie'))).playFocusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    const down = LogicalKeyboardKey.arrowDown, up = LogicalKeyboardKey.arrowUp;
+    for (final gap in [0, 50, 150]) {
+      await tester.sendKeyEvent(down);
+      await tester.pumpAndSettle();
+      for (final key in [down, up, up, down, down]) {
+        await tester.sendKeyEvent(key);
+        if (gap > 0) await tester.pump(Duration(milliseconds: gap));
+      }
+      await tester.pumpAndSettle();
+      final focused = FocusManager.instance.primaryFocus!;
+      expect(focused.context!.findAncestorWidgetOfExactType<EvCard>()!.card.id, startsWith('movie_lat'), reason: 'gap $gap');
+      expect(focused.rect.top, greaterThanOrEqualTo(0), reason: 'gap $gap');
+      expect(focused.rect.bottom, lessThanOrEqualTo(647), reason: 'gap $gap');
+      await tester.sendKeyEvent(up);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(up);
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets('playback completion silently refreshes zone data for the current account', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;

@@ -15,6 +15,18 @@ import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 
+/// Whether a remote or keyboard user has no place on the page yet: focus is on
+/// a bare scope, or still on the top bar that outlives page changes.
+bool evFocusAwaitsPage(BuildContext context) {
+  if (EvFocusModality.maybeControllerOf(context, listen: false)?.value != true) {
+    return false;
+  }
+  final primary = FocusManager.instance.primaryFocus;
+  return primary == null ||
+      primary is FocusScopeNode ||
+      primary.context?.findAncestorWidgetOfExactType<EvTopBar>() != null;
+}
+
 /// Top chrome bar hosting the scroll-triggered frosted backdrop, optional back
 /// button / title plate, page-scoped right actions (e.g. detail theme capsule),
 /// and the three top-right entry buttons: Search, Downloads, Avatar.

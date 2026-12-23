@@ -375,6 +375,27 @@ void main() {
       expect(middleRowCtrl.hasFocus, isTrue);
     });
 
+    testWidgets('an ungrouped button can move down into a page whose content is all grouped', (tester) async {
+      final top = FocusNode(), item = FocusNode();
+      addTearDown(top.dispose);
+      addTearDown(item.dispose);
+      Widget box(FocusNode node) => Focus(focusNode: node, child: const SizedBox(width: 80, height: 40));
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: FocusScope(
+          child: Column(children: [
+            box(top),
+            const SizedBox(height: 60),
+            EvFocusGroup(child: box(item)),
+          ]),
+        ),
+      ));
+      expect(
+        EvSpatialTraversalPolicy.findTarget(top, top.enclosingScope!, TraversalDirection.down),
+        same(item),
+      );
+    });
+
     testWidgets('aligns by column on Up/Down within a 3x3 grid and stays in row on Left/Right', (
       tester,
     ) async {

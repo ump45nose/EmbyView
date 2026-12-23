@@ -889,6 +889,59 @@ void main() {
     }
   });
 
+  testWidgets('a remote entering a page starts on its content, not on the lasting top bar', (tester) async {
+    await _setViewport(tester);
+    final prefs = _FakePrefs();
+    final accounts = _FakeAccounts(sessionId: 'sess-entry-focus');
+    final immersion = _FakeImmersion();
+    final services = EmbyViewServices(
+      preferences: prefs, accounts: accounts, sessionId: 'sess-entry-focus',
+      data: _FakeData(prefs), playback: _FakePlayback(), immersion: immersion,
+    );
+    bool focusIn(Type page) {
+      var found = false;
+      FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) => !(found = e.widget.runtimeType == page));
+      return found;
+    }
+    Future<void> focusSearchButton() => _focusWidget(tester, find.byKey(const Key('ev_topbar_search')).last);
+    try {
+      await tester.pumpWidget(_appShell(buildStageFourTestShell(services: services)));
+      await _pumpFrames(tester, 200);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _pumpFrames(tester, 200);
+      final shell = EvScope.of(tester.element(find.byType(EvHomePage))).shell;
+
+      // The rail holds focus while the wall loads, and gives it up afterwards.
+      final rail = tester.widget<EvSideRail>(find.byType(EvSideRail));
+      rail.navLogic.expandRail();
+      await _pumpFrames(tester, 400);
+      rail.onOpenAllZone!(shell.zones.first);
+      await _pumpFrames(tester, 400);
+      rail.navLogic.collapseRail();
+      await _pumpFrames(tester, 400);
+      await _pumpFrames(tester, 100);
+      expect(focusIn(EvWallPage), isTrue);
+      expect(focusIn(EvCard), isTrue);
+
+      shell.onOpenSearch!();
+      await _pumpFrames(tester, 400);
+      await focusSearchButton();
+      shell.onOpenSettings!();
+      await _pumpFrames(tester, 400);
+      await _pumpFrames(tester, 100);
+      expect(focusIn(EvSettingsPage), isTrue);
+
+      await focusSearchButton();
+      expect(focusIn(EvSettingsPage), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _pumpFrames(tester);
+      expect(focusIn(EvSettingsPage), isTrue);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async { await prefs.close(); await accounts.close(); await immersion.close(); });
+    }
+  });
+
   testWidgets('7. Regression: didUpdateWidget clears shell.zones immediately on sessionId change and guards unmounted _pushStageFour', (tester) async {
     await _setViewport(tester);
     final prefs = _FakePrefs();

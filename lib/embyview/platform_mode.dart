@@ -49,3 +49,11 @@ String get evThisDevice => isEmbyViewAndroidTv
         TargetPlatform.windows || TargetPlatform.linux => '这台电脑',
         _ => '这台 Mac ',
       };
+
+bool get _isMacCopy => evThisDevice.contains('Mac');
+
+/// Where secrets are kept, in words this device's user knows.
+String get evKeyStore => _isMacCopy ? '本机钥匙串' : '本机';
+
+/// Anime4K ships with the Mac player only.
+bool get evOffersAnime4k => _isMacCopy;

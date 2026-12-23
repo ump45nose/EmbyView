@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_keys.dart';
+import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';
 
 /// Optional predicate telling [EvSpatialTraversalPolicy] whether the current
@@ -101,6 +102,19 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
     FocusScopeNode scope,
     TraversalDirection dir,
   ) {
+    final target = _findTarget(cur, scope, dir);
+    if (target != null || _enclosingFocusGroup(cur) != null) return target;
+    // A top bar button belongs to no group. When everything below is grouped,
+    // as in settings, it would otherwise have no way out.
+    return _findTarget(cur, scope, dir, enterGroups: true);
+  }
+
+  static FocusNode? _findTarget(
+    FocusNode cur,
+    FocusScopeNode scope,
+    TraversalDirection dir, {
+    bool enterGroups = false,
+  }) {
     final a = cur.rect;
     if (a.isEmpty) return null;
     final ax = a.center.dx;
@@ -157,7 +171,7 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
     for (final n in scope.traversalDescendants) {
       if (n == cur || !n.canRequestFocus || n.skipTraversal) continue;
       final nGroup = _enclosingFocusGroup(n);
-      if (nGroup != null && nGroup != curGroup) continue;
+      if (!enterGroups && nGroup != null && nGroup != curGroup) continue;
       final b = n.rect;
       if (b.isEmpty || b.width <= 0 || b.height <= 0) continue;
       final dy = b.center.dy - ay;
@@ -263,7 +277,7 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
         dir == TraversalDirection.left || dir == TraversalDirection.right;
     if (!horiz && best.context != null && best.context!.mounted) {
       _scrollVerticallyForFocus(
-        best.context!,
+        best,
         best.rect,
         scope.rect,
         dir,
@@ -290,15 +304,19 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
   }
 
   static void _scrollVerticallyForFocus(
-    BuildContext context,
+    FocusNode node,
     Rect targetRect,
     Rect scopeRect,
     TraversalDirection dir, {
     EvHeroContextPredicate? isHeroContext,
   }) {
+    final context = node.context!;
     final vScroll = _findVerticalScrollable(context);
     if (vScroll != null) {
       final pos = vScroll.position;
+      // A scroll still running from the last key press would carry the new
+      // target off screen after it was judged visible.
+      if (pos.isScrollingNotifier.value) pos.jumpTo(pos.pixels);
       final vh = pos.hasViewportDimension && pos.viewportDimension > 0
           ? pos.viewportDimension
           : (scopeRect.height > 0 ? scopeRect.height : 900.0);
@@ -326,18 +344,46 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
       if (scrollPixels < vh * 0.25 &&
           topInViewport >= 0 &&
           topInViewport < vh &&
-          (isHeroPage || bottomInViewport <= vh)) {
+          ((isHeroPage && scrollPixels <= 0.5) || bottomInViewport <= vh)) {
         return;
       }
     }
+    reveal(node);
+  }
+
+  /// Scrolls [node] to the middle of the page, again if another scroll cut in.
+  static void reveal(FocusNode node) {
+    final context = node.context;
+    if (context == null || !context.mounted) return;
+    final vScroll = _findVerticalScrollable(context);
     try {
-      Scrollable.ensureVisible(
-        context,
-        alignment: 0.5,
-        duration: EvDurations.normal,
-        curve: EvCurves.out,
+      unawaited(
+        _reveal(context).then((_) {
+          if (_leftOffScreen(node, vScroll)) return _reveal(node.context!);
+        }),
       );
     } catch (_) {}
+  }
+
+  static Future<void> _reveal(BuildContext context) => Scrollable.ensureVisible(
+    context,
+    alignment: 0.5,
+    duration: EvDurations.normal,
+    curve: EvCurves.out,
+  );
+
+  /// Whether another scroll interrupted the reveal while [node] kept focus.
+  static bool _leftOffScreen(FocusNode node, ScrollableState? vScroll) {
+    final context = node.context;
+    if (vScroll == null || !vScroll.mounted || !node.hasPrimaryFocus) return false;
+    if (context == null || !context.mounted) return false;
+    if (EvFocusModality.maybeControllerOf(context, listen: false)?.value != true) {
+      return false;
+    }
+    final box = vScroll.context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    final view = box.localToGlobal(Offset.zero) & box.size;
+    return node.rect.center.dy < view.top || node.rect.center.dy > view.bottom;
   }
 }
 
