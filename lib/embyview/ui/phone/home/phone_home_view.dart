@@ -50,7 +50,6 @@ class PhoneHomeView extends StatefulWidget {
     this.onOpenCollection,
     this.onPlayTarget,
     this.onZonesLoaded,
-    this.onProfileLoaded,
     this.onOpenSettings,
     this.onOpenUsers,
     this.onOpenDownloads,
@@ -72,7 +71,6 @@ class PhoneHomeView extends StatefulWidget {
   final ValueChanged<String>? onOpenCollection;
   final Future<void> Function(PlayTarget target, {CardArtwork? art})? onPlayTarget;
   final ValueChanged<List<ZoneTile>>? onZonesLoaded;
-  final ValueChanged<String>? onProfileLoaded;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenUsers;
   final VoidCallback? onOpenDownloads;
@@ -87,7 +85,6 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   final _versions = EvVersionPicker();
   late HomeLogic _logic;
   List<ZoneTile> _lastNotifiedZones = const [];
-  String? _lastNotifiedProfileId;
   final Map<String, bool> _favoriteOverrides = {};
   String? _selectedHeroId;
   bool _initialContentNotified = false;
@@ -123,7 +120,6 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     } else {
       _notifyZonesIfChanged(_logic.state.zones);
     }
-    _notifyProfileIfChanged(_logic.state.account.current?.id);
   }
 
   Future<void> _refreshAfterReconnect(int reconnectId) async {
@@ -165,16 +161,6 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     final s = _logic.state;
     final zones = s.zones.isNotEmpty ? s.zones : (s.home?.zones ?? const <ZoneTile>[]);
     _notifyZonesIfChanged(zones);
-    _notifyProfileIfChanged(s.account.current?.id);
-  }
-
-  void _notifyProfileIfChanged(String? profileId) {
-    final id = profileId?.trim() ?? '';
-    if (id.isEmpty || id == _lastNotifiedProfileId) return;
-    _lastNotifiedProfileId = id;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onProfileLoaded?.call(id);
-    });
   }
 
   void _notifyZonesIfChanged(List<ZoneTile> zones) {

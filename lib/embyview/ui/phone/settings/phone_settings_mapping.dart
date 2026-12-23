@@ -176,6 +176,7 @@ PhoneSettingsState mapPhoneSettingsState({
   required String versionLabel,
   required String upstreamLabel,
   required String logSizeLabel,
+  double devicePixelRatio = 3,
   PhoneTabBarMode tabBarMode = PhoneTabBarMode.iconAndText,
   bool exportingLogs = false,
   MediaDirectoryVerification? verification,
@@ -219,6 +220,9 @@ PhoneSettingsState mapPhoneSettingsState({
 
   return PhoneSettingsState(
     profileId: profileId,
+    profileImage: current?.avatar?.imageForWidth(
+      (52 * devicePixelRatio).round(),
+    ),
     profileName: profileName,
     serverName: serverName,
     themeMode: prefs.theme,

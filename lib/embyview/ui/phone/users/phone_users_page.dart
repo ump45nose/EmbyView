@@ -364,24 +364,12 @@ class _PhoneUsersPageState extends State<PhoneUsersPage> {
     PhoneUsersState state,
     PhoneUserProfile p,
   ) {
-    final fallback = PhoneAvatar(
+    final avatarWidget = PhoneAvatar(
       profileId: p.id,
+      image: p.avatar,
       size: 120,
       backgroundColor: _profileColor(theme, p.colorSlot),
     );
-    final Widget avatarWidget = p.avatar == null
-        ? fallback
-        : ClipOval(
-            child: SizedBox(
-              width: 120,
-              height: 120,
-              child: Image(
-                image: p.avatar!,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => fallback,
-              ),
-            ),
-          );
 
     return GestureDetector(
       key: Key('ev_phone_users_profile_${p.id}'),

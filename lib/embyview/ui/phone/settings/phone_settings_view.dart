@@ -568,6 +568,7 @@ class _PhoneSettingsViewState extends State<PhoneSettingsView>
       versionLabel: buildInfo.formattedVersion,
       upstreamLabel: '基于 ${buildInfo.upstreamBase}',
       logSizeLabel: settings.formattedLogSize,
+      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
       tabBarMode: settings.prefs.phoneTabBarMode,
       exportingLogs: settings.exporting,
       verification: settings.verification,

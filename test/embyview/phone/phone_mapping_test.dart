@@ -499,7 +499,7 @@ void main() {
       );
 
       expect(mapped.isMovie, isTrue);
-      expect(mapped.metaLine, '★ 8.8 · 2010 · 动作 / 科幻 · 148 分钟 · 剩 41 分钟');
+      expect(mapped.metaLine, '★ 8.8 · 2010 · 动作 / 科幻 · 2 小时 28 分 · 剩 41 分钟');
       expect(mapped.contentRating, 'PG-13');
       expect(mapped.techTags, ['1080p', '5.1']);
       expect(mapped.primaryProgress, closeTo(107 / 148, 0.01));

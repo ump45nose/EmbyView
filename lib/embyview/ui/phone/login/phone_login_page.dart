@@ -1002,11 +1002,11 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
                     : null,
               ),
               alignment: Alignment.center,
-              child: _PhoneProfileAvatarCircle(
+              child: PhoneAvatar(
                 profileId: user.id,
                 size: 64,
                 backgroundColor: _profileColor(theme, user.colorSlot),
-                avatar: user.avatar,
+                image: user.avatar,
               ),
             ),
             const SizedBox(height: 8),
@@ -1104,41 +1104,6 @@ class _PhoneLoginPageState extends State<PhoneLoginPage> {
           Expanded(child: child),
           if (trailing != null) trailing,
         ],
-      ),
-    );
-  }
-}
-
-class _PhoneProfileAvatarCircle extends StatelessWidget {
-  const _PhoneProfileAvatarCircle({
-    required this.profileId,
-    required this.size,
-    required this.backgroundColor,
-    this.avatar,
-  });
-
-  final String profileId;
-  final double size;
-  final Color backgroundColor;
-  final ImageProvider<Object>? avatar;
-
-  @override
-  Widget build(BuildContext context) {
-    final fallback = PhoneAvatar(
-      profileId: profileId,
-      size: size,
-      backgroundColor: backgroundColor,
-    );
-    if (avatar == null) return fallback;
-    return ClipOval(
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: Image(
-          image: avatar!,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => fallback,
-        ),
       ),
     );
   }

@@ -1699,23 +1699,34 @@ class _SeenBadge extends StatelessWidget {
   }
 }
 
-/// Circular profile avatar with deterministic face doodle.
+/// Runtime of a film, e.g. `1 小时 57 分` or `45 分钟`.
+String formatPhoneRuntime(Duration d) {
+  final total = math.max(1, (d.inSeconds / 60).round());
+  final h = total ~/ 60, m = total % 60;
+  if (h == 0) return '$m 分钟';
+  return m == 0 ? '$h 小时' : '$h 小时 $m 分';
+}
+
+/// Circular profile avatar: [image] when it is available, otherwise (none set,
+/// still loading or failed) a deterministic face doodle.
 class PhoneAvatar extends StatelessWidget {
   const PhoneAvatar({
     super.key,
     required this.profileId,
+    this.image,
     this.size = 34,
     this.backgroundColor,
   });
 
   final String profileId;
+  final ImageProvider<Object>? image;
   final double size;
   final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    return Container(
+    final doodle = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -1729,6 +1740,20 @@ class PhoneAvatar extends StatelessWidget {
         color: const Color(0xFF141413),
         active: false,
         forcePaper: true,
+      ),
+    );
+    final photo = image;
+    if (photo == null) return doodle;
+    return ClipOval(
+      child: Image(
+        image: photo,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        excludeFromSemantics: true,
+        frameBuilder: (_, child, frame, sync) =>
+            sync || frame != null ? child : doodle,
+        errorBuilder: (_, _, _) => doodle,
       ),
     );
   }
