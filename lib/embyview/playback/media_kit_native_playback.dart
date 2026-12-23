@@ -571,8 +571,8 @@ class _MediaKitVideoSurfaceState extends State<_MediaKitVideoSurface> {
           ),
           fit: switch (widget.zoomMode) {
             VideoZoomMode.fit => BoxFit.contain,
-            VideoZoomMode.fill => BoxFit.cover,
             VideoZoomMode.stretch => BoxFit.fill,
+            _ => BoxFit.cover,
           },
           fill: const Color(0xFF000000),
           pauseUponEnteringBackgroundMode: false,

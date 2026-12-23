@@ -33,6 +33,7 @@ class EvPlayerQuickPopover extends StatefulWidget {
     this.onOpenSubtitleSearch,
     this.onOpenSubtitleStyle,
     this.onOpenAudioSync,
+    this.onSetZoomMode,
     this.onOpenVideoPanel,
     this.onToggleStats,
     this.versions = const [],
@@ -61,6 +62,7 @@ class EvPlayerQuickPopover extends StatefulWidget {
   final VoidCallback? onOpenSubtitleSearch;
   final VoidCallback? onOpenSubtitleStyle;
   final VoidCallback? onOpenAudioSync;
+  final ValueChanged<VideoZoomMode>? onSetZoomMode;
   final VoidCallback? onOpenVideoPanel;
   final VoidCallback? onToggleStats;
   final List<MediaVersion> versions;
@@ -701,12 +703,34 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
             ],
           ),
         ),
+        if (widget.onSetZoomMode != null) ...[
+          _sep(s, pal),
+          _header(t, s, pal, '画面比例'),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: s.rem(0.25)),
+            child: Row(
+              children: [
+                for (final (i, mode) in VideoZoomMode.values.indexed) ...[
+                  if (i > 0) SizedBox(width: s.rem(0.2)),
+                  Expanded(
+                    child: _SpeedChip(
+                      key: Key('ev_pop_zoom_${mode.name}'),
+                      label: evZoomModeLabel(mode),
+                      selected: mode == widget.snapshot.zoomMode,
+                      onTap: () => widget.onSetZoomMode!(mode),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
         if (versions.length > 1) ...[
           _sep(s, pal),
           _header(t, s, pal, '版本'),
           ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: math.max(s.rem(6), maxH - s.rem(14)),
+              maxHeight: math.max(s.rem(6), maxH - s.rem(widget.onSetZoomMode != null ? 19 : 14)),
             ),
             child: SingleChildScrollView(
               child: Column(

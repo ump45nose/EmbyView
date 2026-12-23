@@ -503,6 +503,7 @@ class MachinePreferences implements EmbyViewPreferences {
     'preResolve115': p.preResolve115,
     'readAheadBytes': p.readAheadBytes,
     'downloadSpeedDisplay': p.downloadSpeedDisplay.name,
+    'videoZoomMode': p.videoZoomMode.name,
     'autoPlayNext': p.autoPlayNext,
     'autoSkipIntro': p.autoSkipIntro,
     'frameRateMode': p.frameRateMode.name,
@@ -586,6 +587,7 @@ class MachinePreferences implements EmbyViewPreferences {
         p['downloadSpeedDisplay'],
         d.downloadSpeedDisplay,
       ),
+      videoZoomMode: _enum(VideoZoomMode.values, p['videoZoomMode'], d.videoZoomMode),
       autoPlayNext: p['autoPlayNext'] as bool,
       autoSkipIntro: p['autoSkipIntro'] is bool
           ? p['autoSkipIntro'] as bool

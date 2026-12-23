@@ -17,6 +17,7 @@ import 'package:moonfin/embyview/ui/learning/ev_vocab_page.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
+import 'package:moonfin/embyview/ui/player/ev_video_aspect_frame.dart';
 import 'package:moonfin/embyview/ui/player/learning/ev_learning_subtitle_overlay.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_anime4k_compare.dart';
@@ -1249,7 +1250,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _setZoomMode(VideoZoomMode mode) {
-    unawaited(widget.session.setZoomMode(mode));
+    unawaited(_flow.setZoomMode(mode));
     _showToast('画面比例 · ${evZoomModeLabel(mode)}', icon: EvIcons.image);
     _pokeControls();
   }
@@ -2161,7 +2162,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       videoAspectRatio: videoAspectRatio,
       onTapMiniVideo: _dismissCredits,
       child: Stack(fit: StackFit.expand, children: [
-        Positioned.fill(child: widget.session.videoSurface(key: ValueKey('ev_video_${_snap.generation}'))),
+        Positioned.fill(child: EvVideoAspectFrame(
+          ratio: _snap.zoomMode.frameRatio,
+          child: widget.session.videoSurface(key: ValueKey('ev_video_${_snap.generation}')),
+        )),
         Positioned.fill(child: EvPlayerOpeningOverlay(
           snapshot: _snap, art: widget.art, version: _selectedVersion(), specBadges: widget.initialSpecBadges,
           uiFirstFrameLatency: _firstFrame.uiFirstFrameLatency,
@@ -2172,6 +2176,22 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         )),
       ]),
     );
+
+    // Nothing on screen is waiting for a click, so the pointer goes with the
+    // controls. Any movement brings both back.
+    final hideCursor =
+        openingDone &&
+        !showControls &&
+        !creditsActive &&
+        !_panelOpen &&
+        !_statsOpen &&
+        !_compareActive &&
+        !sheetActive &&
+        !popoverActive &&
+        !_barState.hasOpenThing &&
+        !(isLocked && (_lockPillVisible || _lockPillHovered)) &&
+        _personVisit == null &&
+        !_notebookOpen;
 
     final player = Focus(
       focusNode: _focusNode, autofocus: true, onKeyEvent: _handleKeyEvent,
@@ -2353,6 +2373,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               onOpenSubtitleSearch: () => _openPanelTab('subs', lowerTab: 'search'),
               onOpenSubtitleStyle: () => _openPanelTab('subs'),
               onOpenAudioSync: () => _openPanelTab('audio'),
+              onSetZoomMode: (mode) {
+                _setZoomMode(mode);
+                _closePopover();
+              },
               onOpenVideoPanel: () => _openPanelTab('video'),
               onToggleStats: _toggleStats,
               versions: _switchableVersions,
@@ -2436,6 +2460,16 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                     iconColor: showPersistent ? persistent.iconColor : null,
                   );
                 },
+              ),
+            ),
+            // On top so it wins over the click cursors below, and lets every
+            // pointer event through.
+            Positioned.fill(
+              child: MouseRegion(
+                key: const Key('ev_player_cursor'),
+                opaque: false,
+                hitTestBehavior: HitTestBehavior.translucent,
+                cursor: hideCursor ? SystemMouseCursors.none : MouseCursor.defer,
               ),
             ),
           ]),
