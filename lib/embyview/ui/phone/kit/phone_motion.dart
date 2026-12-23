@@ -71,6 +71,68 @@ class PhoneRouteReadyScope extends InheritedWidget {
       routeKey != oldWidget.routeKey || onReady != oldWidget.onReady;
 }
 
+/// Tells a page whether it is the one on screen ([visible]) and whether its
+/// entrance has finished ([settled]). Read it through [PhoneRouteAware].
+class PhoneRouteVisibility extends InheritedWidget {
+  const PhoneRouteVisibility({
+    super.key,
+    required this.visible,
+    required this.settled,
+    required super.child,
+  });
+
+  final bool visible;
+  final bool settled;
+
+  @override
+  bool updateShouldNotify(PhoneRouteVisibility oldWidget) =>
+      visible != oldWidget.visible || settled != oldWidget.settled;
+}
+
+/// For pages kept mounted while another page is shown: pause work in
+/// [onRouteHidden] and catch up in [onRouteShown], which runs only after the
+/// page has finished animating in, so refreshing never competes with it.
+/// Neither is called for the first appearance or outside a
+/// [PhonePageTransition].
+mixin PhoneRouteAware<T extends StatefulWidget> on State<T> {
+  bool _routeHidden = false;
+
+  /// `true` while another page is shown on top or instead of this one.
+  bool get routeHidden => _routeHidden;
+
+  void onRouteHidden();
+  void onRouteShown();
+
+  bool _awaitingShown = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = context
+        .dependOnInheritedWidgetOfExactType<PhoneRouteVisibility>();
+    if (route == null) return;
+    if (!route.visible) {
+      _awaitingShown = false;
+      if (!_routeHidden) {
+        _routeHidden = true;
+        onRouteHidden();
+      }
+      return;
+    }
+    if (_routeHidden) {
+      _routeHidden = false;
+      _awaitingShown = true;
+    }
+    if (_awaitingShown && route.settled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_awaitingShown) return;
+        _awaitingShown = false;
+        onRouteShown();
+      });
+    }
+  }
+}
+
 /// Unified page transition host for [EvPhoneHost] mirroring `.view` in
 /// `proto.css` (lines 172–175):
 /// - Push: outgoing stays fully opaque (`1.0`) underneath while gently scaling
@@ -78,14 +140,19 @@ class PhoneRouteReadyScope extends InheritedWidget {
 ///   `soft`), translateY 12→0 & scale 0.992→1 (`stage`, `out`).
 /// - Pop: incoming stays fully opaque (`1.0`) underneath while settling from
 ///   scale 1.01→1, and outgoing secondary drops down & fades out on top.
-/// - SwitchTab: outgoing stays fully opaque (`1.0`) underneath while incoming
-///   rises & fades in on top (`normal`, `soft`).
+/// - SwitchTab: the incoming page replaces the outgoing one at once and clears
+///   up from under a light veil of the page color (`fast`, `out`). Only one
+///   page is ever drawn: blending two full pages doubled the raster time of
+///   each frame, which showed as stutter right under the finger.
 /// - Keeping the underlying layer opaque at `1.0` guarantees combined coverage
 ///   is always `1.0` on every frame (no dark/canvas bleed-through).
 /// - When [waitForReady] is `true`, keeps the outgoing screen fully visible
 ///   (incoming mounted at opacity `0`) until the incoming page calls
 ///   [PhoneRouteReadyScope.markReady] or [readyTimeout] (default 300ms) elapses.
 /// - When system animations are disabled, swaps immediately without ticking.
+///
+/// Every page (incoming, outgoing or kept) lives in the same widget structure
+/// keyed by its route key, so changing roles never remounts or rebuilds it.
 class PhonePageTransition extends StatefulWidget {
   const PhonePageTransition({
     super.key,
@@ -103,10 +170,9 @@ class PhonePageTransition extends StatefulWidget {
   final bool waitForReady;
   final Duration readyTimeout;
 
-  /// Layers to keep mounted offstage (with [Offstage] + [TickerMode] disabled +
-  /// [ExcludeFocus]) whenever their key is neither the active [routeKey] nor
-  /// the animating outgoing route. Callers should attach a stable [GlobalKey]
-  /// to the preserved view so Flutter reparents its state without remounting.
+  /// Pages to keep mounted offstage (tickers and focus disabled) whenever their
+  /// key is neither the active [routeKey] nor the animating outgoing route.
+  /// Passing the same widget instance keeps a hidden page from rebuilding.
   final Map<Key, Widget> preservedLayers;
 
   /// Computes the `(bottomOpacity, topOpacity)` pair for a given [direction]
@@ -131,12 +197,18 @@ class PhonePageTransition extends StatefulWidget {
                 EvCurves.soft.transform((clampedT / 0.78).clamp(0.0, 1.0)))
             .clamp(0.0, 1.0),
       ),
-      PhoneRouteDirection.switchTab => (
-        bottomOpacity: 1.0,
-        topOpacity: EvCurves.soft.transform(clampedT).clamp(0.0, 1.0),
-      ),
+      // Zero is the hold before the incoming page is ready.
+      PhoneRouteDirection.switchTab =>
+        clampedT > 0
+            ? (bottomOpacity: 0.0, topOpacity: 1.0)
+            : (bottomOpacity: 1.0, topOpacity: 0.0),
     };
   }
+
+  /// How much of the page color covers the incoming page of a tab switch.
+  static double switchVeil(double t) => t <= 0
+      ? 0
+      : 0.45 * (1 - EvCurves.out.transform(t.clamp(0.0, 1.0)));
 
   @override
   State<PhonePageTransition> createState() => _PhonePageTransitionState();
@@ -145,7 +217,6 @@ class PhonePageTransition extends StatefulWidget {
 class _PhonePageTransitionState extends State<PhonePageTransition>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  GlobalKey _incomingGlobalKey = GlobalKey();
   Widget? _outgoing;
   Key? _outgoingKey;
   PhoneRouteDirection _activeDirection = PhoneRouteDirection.push;
@@ -178,8 +249,13 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
     _readyTimer = null;
     if (!_holdingForReady || !mounted) return;
     _holdingForReady = false;
-    _controller.forward(from: 0.0);
+    _play();
   }
+
+  /// A tab switch skips the hold value, so the new page shows on this frame.
+  void _play() => _controller.forward(
+    from: _activeDirection == PhoneRouteDirection.switchTab ? 0.001 : 0.0,
+  );
 
   void _onIncomingReady(Key readyRouteKey) {
     if (!_holdingForReady || readyRouteKey != widget.routeKey) return;
@@ -196,21 +272,16 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
       if (PhoneMotion.isDisabled(context)) {
         _outgoing = null;
         _outgoingKey = null;
-        _incomingGlobalKey = GlobalKey();
         _controller.value = 1.0;
         return;
       }
-      _outgoing = KeyedSubtree(
-        key: _incomingGlobalKey,
-        child: oldWidget.child,
-      );
+      _outgoing = oldWidget.child;
       _outgoingKey = oldWidget.routeKey;
-      _incomingGlobalKey = GlobalKey();
       _activeDirection = widget.direction;
       _controller.duration = switch (_activeDirection) {
         PhoneRouteDirection.push => EvDurations.stage,
         PhoneRouteDirection.pop => EvDurations.medium,
-        PhoneRouteDirection.switchTab => EvDurations.normal,
+        PhoneRouteDirection.switchTab => EvDurations.fast,
       };
       if (widget.waitForReady &&
           _activeDirection != PhoneRouteDirection.pop) {
@@ -218,7 +289,7 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
         _controller.value = 0.0;
         _readyTimer = Timer(widget.readyTimeout, _startPendingTransition);
       } else {
-        _controller.forward(from: 0.0);
+        _play();
       }
     }
   }
@@ -245,143 +316,161 @@ class _PhonePageTransitionState extends State<PhonePageTransition>
     super.dispose();
   }
 
-  Widget _buildIncoming(Widget child, double t) {
-    if (_outgoing == null || t >= 1.0) return child;
-    final opacities = PhonePageTransition.layerOpacities(_activeDirection, t);
-    switch (_activeDirection) {
-      case PhoneRouteDirection.push:
-        // Incoming sits on top: opacity 0→1 (~574ms), translateY 12→0, scale 0.992→1.
-        final moveT = EvCurves.out.transform(t);
-        final dy = 12.0 * (1.0 - moveT);
-        final scale = 0.992 + 0.008 * moveT;
-        return Opacity(
-          key: const Key('ev_phone_transition_top_opacity'),
-          opacity: opacities.topOpacity,
-          child: Transform.translate(
-            offset: Offset(0, dy),
-            child: Transform.scale(scale: scale, child: child),
-          ),
-        );
-      case PhoneRouteDirection.pop:
-        // Incoming sits underneath: stays 100% opaque while settling 1.01→1.0.
-        final settleT = EvCurves.out.transform(t);
-        final scale = 1.01 - 0.01 * settleT;
-        return Transform.scale(scale: scale, child: child);
-      case PhoneRouteDirection.switchTab:
-        // Incoming sits on top: opacity 0→1 with subtle 6px rise.
-        final dy = 6.0 * (1.0 - EvCurves.out.transform(t));
-        return Opacity(
-          key: const Key('ev_phone_transition_top_opacity'),
-          opacity: opacities.topOpacity,
-          child: Transform.translate(offset: Offset(0, dy), child: child),
-        );
-    }
-  }
+  Widget _buildLayer(Key key, _PhoneRouteRole role, Widget child) =>
+      _PhoneRouteLayer(
+        key: key,
+        role: role,
+        direction: _activeDirection,
+        animation: _controller,
+        transitioning: _outgoing != null,
+        child: PhoneRouteReadyScope(
+          routeKey: key,
+          onReady: _onIncomingReady,
+          child: child,
+        ),
+      );
 
-  Widget _buildOutgoing(Widget child, double t) {
-    final opacities = PhonePageTransition.layerOpacities(_activeDirection, t);
-    switch (_activeDirection) {
-      case PhoneRouteDirection.push:
-        // Outgoing sits underneath: stays 100% opaque while gently scaling 1→1.01.
-        final outT = EvCurves.soft.transform((t / 0.5).clamp(0.0, 1.0));
-        final scale = 1.0 + 0.01 * outT;
-        return Transform.scale(scale: scale, child: child);
-      case PhoneRouteDirection.pop:
-        // Outgoing sits on top: fades 1→0 while dropping 0→12 and scaling 1→0.992.
-        final outT = EvCurves.soft.transform((t / 0.78).clamp(0.0, 1.0));
-        final dy = 12.0 * outT;
-        final scale = 1.0 - 0.008 * outT;
-        return Opacity(
-          key: const Key('ev_phone_transition_top_opacity'),
-          opacity: opacities.topOpacity,
-          child: Transform.translate(
-            offset: Offset(0, dy),
-            child: Transform.scale(scale: scale, child: child),
+  @override
+  Widget build(BuildContext context) {
+    final incoming = _buildLayer(
+      widget.routeKey,
+      _PhoneRouteRole.incoming,
+      widget.child,
+    );
+    final outgoing = _outgoing == null
+        ? null
+        : _buildLayer(_outgoingKey!, _PhoneRouteRole.outgoing, _outgoing!);
+    // On pop, keep the exiting secondary route visually above the revealed
+    // parent screen; on push/tab switch, incoming sits above outgoing.
+    final outgoingOnTop = _activeDirection == PhoneRouteDirection.pop;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final entry in widget.preservedLayers.entries)
+          if (entry.key != widget.routeKey && entry.key != _outgoingKey)
+            _buildLayer(entry.key, _PhoneRouteRole.hidden, entry.value),
+        if (!outgoingOnTop) ?outgoing,
+        incoming,
+        if (outgoingOnTop) ?outgoing,
+        if (_outgoing != null &&
+            _activeDirection == PhoneRouteDirection.switchTab)
+          IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) => ColoredBox(
+                color: EvTheme.of(context).bg.withValues(
+                  alpha: PhonePageTransition.switchVeil(_controller.value),
+                ),
+              ),
+            ),
           ),
-        );
+      ],
+    );
+  }
+}
+
+enum _PhoneRouteRole { incoming, outgoing, hidden }
+
+/// One page inside [PhonePageTransition]. The widget structure is identical for
+/// every role; only its parameters change.
+class _PhoneRouteLayer extends StatelessWidget {
+  const _PhoneRouteLayer({
+    super.key,
+    required this.role,
+    required this.direction,
+    required this.animation,
+    required this.transitioning,
+    required this.child,
+  });
+
+  final _PhoneRouteRole role;
+  final PhoneRouteDirection direction;
+  final Animation<double> animation;
+  final bool transitioning;
+  final Widget child;
+
+  ({double opacity, double dy, double scale}) _motion(double t) {
+    const still = (opacity: 1.0, dy: 0.0, scale: 1.0);
+    if (role == _PhoneRouteRole.hidden || !transitioning) return still;
+    final fade = PhonePageTransition.layerOpacities(direction, t);
+    final top = fade.topOpacity;
+    final incoming = role == _PhoneRouteRole.incoming;
+    switch (direction) {
+      case PhoneRouteDirection.push:
+        if (incoming) {
+          // On top: opacity 0→1 (~574ms), translateY 12→0, scale 0.992→1.
+          final moveT = EvCurves.out.transform(t);
+          return (
+            opacity: top,
+            dy: 12.0 * (1.0 - moveT),
+            scale: 0.992 + 0.008 * moveT,
+          );
+        }
+        // Underneath: stays 100% opaque while gently scaling 1→1.01.
+        final outT = EvCurves.soft.transform((t / 0.5).clamp(0.0, 1.0));
+        return (opacity: 1.0, dy: 0.0, scale: 1.0 + 0.01 * outT);
+      case PhoneRouteDirection.pop:
+        if (incoming) {
+          // Underneath: stays 100% opaque while settling 1.01→1.0.
+          final settleT = EvCurves.out.transform(t);
+          return (opacity: 1.0, dy: 0.0, scale: 1.01 - 0.01 * settleT);
+        }
+        // On top: fades 1→0 while dropping 0→12 and scaling 1→0.992.
+        final outT = EvCurves.soft.transform((t / 0.78).clamp(0.0, 1.0));
+        return (opacity: top, dy: 12.0 * outT, scale: 1.0 - 0.008 * outT);
       case PhoneRouteDirection.switchTab:
-        // Outgoing sits underneath: stays 100% opaque until covered by incoming.
-        return child;
+        return (
+          opacity: incoming ? top : fade.bottomOpacity,
+          dy: 0.0,
+          scale: 1.0,
+        );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bg = EvTheme.of(context).bg;
-    final incoming = KeyedSubtree(
-      key: widget.routeKey,
-      child: PhoneRouteReadyScope(
-        routeKey: widget.routeKey,
-        onReady: _onIncomingReady,
-        child: ColoredBox(
-          color: bg,
-          child: KeyedSubtree(
-            key: _incomingGlobalKey,
-            child: widget.child,
-          ),
-        ),
-      ),
-    );
-
-    final outgoingLayer = _outgoing == null
-        ? null
-        : KeyedSubtree(
-            key: _outgoingKey,
-            child: ColoredBox(
-              color: bg,
-              child: TickerMode(
-                enabled: false,
-                child: IgnorePointer(child: _outgoing!),
-              ),
-            ),
-          );
-
-    final offstagePreserved = <Widget>[
-      for (final entry in widget.preservedLayers.entries)
-        if (entry.key != widget.routeKey && entry.key != _outgoingKey)
-          KeyedSubtree(
-            key: ValueKey(('phone_preserved', entry.key)),
-            child: Offstage(
-              offstage: true,
-              child: TickerMode(
-                enabled: false,
-                child: ExcludeFocus(
-                  excluding: true,
-                  child: entry.value,
+    final hidden = role == _PhoneRouteRole.hidden;
+    final incoming = role == _PhoneRouteRole.incoming;
+    return Offstage(
+      offstage: hidden,
+      child: TickerMode(
+        enabled: incoming,
+        child: ExcludeFocus(
+          excluding: hidden,
+          child: IgnorePointer(
+            // Block taps on the incoming route while it waits for readiness or
+            // animates in, so an invisible page cannot receive stray clicks.
+            ignoring: !incoming || transitioning,
+            child: AnimatedBuilder(
+              animation: animation,
+              builder: (context, child) {
+                final m = _motion(animation.value);
+                return Opacity(
+                  opacity: m.opacity,
+                  child: Transform(
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()
+                      ..translateByDouble(0.0, m.dy, 0.0, 1.0)
+                      ..scaleByDouble(m.scale, m.scale, 1.0, 1.0),
+                    child: child,
+                  ),
+                );
+              },
+              // Fading or moving a page must not repaint its contents.
+              child: RepaintBoundary(
+                child: PhoneRouteVisibility(
+                  visible: incoming,
+                  settled: !transitioning,
+                  child: ColoredBox(
+                    color: EvTheme.of(context).bg,
+                    child: child,
+                  ),
                 ),
               ),
             ),
           ),
-    ];
-
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        if (outgoingLayer == null) {
-          // Keep the same Stack parent so incoming never unmounts/remounts
-          // when the transition completes and clears _outgoing.
-          return Stack(
-            fit: StackFit.expand,
-            children: [...offstagePreserved, incoming],
-          );
-        }
-        final t = _controller.value;
-        // Block taps on the incoming route while waiting for readiness or
-        // animating in so an invisible (opacity 0) incoming page cannot receive
-        // accidental clicks; outgoingLayer is already wrapped in IgnorePointer.
-        final incomingAnim = IgnorePointer(
-          child: _buildIncoming(incoming, t),
-        );
-        final outgoingAnim = _buildOutgoing(outgoingLayer, t);
-        // On pop, keep the exiting secondary route visually above the revealed
-        // parent screen; on push/tab switch, incoming sits above outgoing.
-        return Stack(
-          fit: StackFit.expand,
-          children: _activeDirection == PhoneRouteDirection.pop
-              ? [...offstagePreserved, incomingAnim, outgoingAnim]
-              : [...offstagePreserved, outgoingAnim, incomingAnim],
-        );
-      },
+        ),
+      ),
     );
   }
 }

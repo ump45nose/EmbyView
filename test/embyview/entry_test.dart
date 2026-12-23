@@ -495,15 +495,25 @@ void main() {
     expect(entry.services.accounts, isA<MoonfinEmbyViewAccounts>());
     expect(entry.services.accounts.snapshot.phase, ev.AccountPhase.signedIn);
 
-    // W4.2 Mac composition wires idle entry to immersion.stop().
+    // The desktop size never shows a screensaver.
     final idle = entry.services.idle!;
     idle.activity();
     final stopsBeforeIdle = theme.stops;
-    final idleReached = idle.changes.firstWhere((s) => s.isIdle);
     await entry.services.preferences.update(
       entry.services.preferences.current.copyWith(
         screensaverEnabled: true,
         screensaverDelay: const Duration(milliseconds: 30),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+    expect(idle.snapshot.isIdle, isFalse);
+    expect(theme.stops, stopsBeforeIdle);
+
+    // W4.2 In the big size, idle entry is wired to immersion.stop().
+    final idleReached = idle.changes.firstWhere((s) => s.isIdle);
+    await entry.services.preferences.update(
+      entry.services.preferences.current.copyWith(
+        uiSize: ev.UiSizePreference.big,
       ),
     );
     await idleReached;

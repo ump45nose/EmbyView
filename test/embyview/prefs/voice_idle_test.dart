@@ -277,6 +277,51 @@ void main() {
       time.flushMicrotasks();
     });
   });
+  test('屏保只在大屏可用：桌面尺寸不计时，切到大屏马上开始，切回即停', () {
+    fakeAsync((time) {
+      final prefs = _Prefs(
+        const LocalPreferences(screensaverDelay: Duration(seconds: 5)),
+      );
+      final host = StreamController<Object?>.broadcast();
+      final theme = _Theme();
+      var launcher = false;
+      final idle = AccountIdleService(
+        preferences: prefs,
+        onIdle: theme.stop,
+        available: (p) => launcher || p.uiSize == UiSizePreference.big,
+        availabilityChanges: host.stream,
+      );
+      expect(idle.enabled, isFalse);
+      time.elapse(const Duration(minutes: 30));
+      expect(idle.snapshot.isIdle, isFalse);
+      expect(theme.stops, 0);
+
+      unawaited(
+        prefs.update(prefs.current.copyWith(uiSize: UiSizePreference.big)),
+      );
+      time.flushMicrotasks();
+      expect(idle.enabled, isTrue);
+      time.elapse(const Duration(seconds: 4));
+      expect(idle.snapshot.isIdle, isFalse, reason: '从切到大屏那刻重新计时');
+      time.elapse(const Duration(seconds: 1));
+      expect(idle.snapshot.isIdle, isTrue);
+
+      unawaited(
+        prefs.update(prefs.current.copyWith(uiSize: UiSizePreference.desk)),
+      );
+      time.flushMicrotasks();
+      expect(idle.snapshot.isIdle, isFalse);
+
+      launcher = true;
+      host.add(null);
+      time.flushMicrotasks();
+      expect(idle.enabled, isTrue, reason: '从桌面启动器进入时变成大屏');
+      unawaited(idle.close());
+      unawaited(host.close());
+      unawaited(prefs.events.close());
+      time.flushMicrotasks();
+    });
+  });
   test('C1.25 preference changes recalculate elapsed, disable immediately, restart on enable', () {
     fakeAsync((time) {
       final prefs = _Prefs(const LocalPreferences());

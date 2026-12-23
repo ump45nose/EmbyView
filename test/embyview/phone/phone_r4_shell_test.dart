@@ -222,6 +222,25 @@ EmbyViewServices _makeServices(
   );
 }
 
+/// The fade applied to the page on top while [PhonePageTransition] animates.
+Finder _topLayerOpacity() => find
+    .descendant(
+      of: find.byElementPredicate((e) {
+        var isTop = false;
+        e.visitAncestorElements((parent) {
+          final stack = parent.widget;
+          isTop =
+              stack is Stack &&
+              stack.children.length == 2 &&
+              identical(stack.children.last, e.widget);
+          return false;
+        });
+        return isTop;
+      }),
+      matching: find.byType(Opacity),
+    )
+    .first;
+
 void main() {
   group('R4 W4.1 Item 1: PhonePageTransition never bleeds background', () {
     test('combined opacity is >= 1.0 on every sampled frame for push, pop, switchTab', () {
@@ -232,11 +251,16 @@ void main() {
               PhonePageTransition.layerOpacities(dir, t);
           final combined =
               bottomOpacity + topOpacity - bottomOpacity * topOpacity;
-          expect(
-            bottomOpacity,
-            1.0,
-            reason: '$dir at t=$t bottom layer must remain fully opaque',
-          );
+          if (dir == PhoneRouteDirection.switchTab) {
+            // One page at a time, so nothing has to be blended.
+            expect(bottomOpacity + topOpacity, 1.0);
+          } else {
+            expect(
+              bottomOpacity,
+              1.0,
+              reason: '$dir at t=$t bottom layer must remain fully opaque',
+            );
+          }
           expect(
             combined,
             greaterThanOrEqualTo(1.0),
@@ -308,8 +332,9 @@ void main() {
 
       Future<void> verifyNoBleedDuringTransition(
         Key triggerKey,
-        int totalMs,
-      ) async {
+        int totalMs, {
+        bool swaps = false,
+      }) async {
         await tester.tap(find.byKey(triggerKey));
         await tester.pump();
         for (var elapsed = 50; elapsed < totalMs; elapsed += 50) {
@@ -320,9 +345,26 @@ void main() {
               matching: find.byType(Stack),
             ),
           );
-          expect(stack.children.length, 2);
-          // Bottom child (children.first) must NOT be wrapped in an Opacity < 1.
-          expect(stack.children.first, isNot(isA<Opacity>()));
+          double opacityOf(int index) => tester
+              .widget<Opacity>(
+                find
+                    .descendant(
+                      of: find.byWidget(stack.children[index]),
+                      matching: find.byType(Opacity),
+                    )
+                    .first,
+              )
+              .opacity;
+          if (swaps) {
+            // A tab switch shows the new page at once, under a clearing veil.
+            expect(stack.children.length, 3);
+            expect(opacityOf(0), 0.0);
+            expect(opacityOf(1), 1.0);
+          } else {
+            expect(stack.children.length, 2);
+            // The bottom page must stay fully opaque.
+            expect(opacityOf(0), 1.0);
+          }
         }
         await tester.pumpAndSettle();
       }
@@ -331,7 +373,11 @@ void main() {
       expect(detailInitCount, 1, reason: 'incoming page must not remount when transition ends');
 
       await verifyNoBleedDuringTransition(const Key('go_back'), 400);
-      await verifyNoBleedDuringTransition(const Key('go_tab'), 300);
+      await verifyNoBleedDuringTransition(
+        const Key('go_tab'),
+        200,
+        swaps: true,
+      );
     });
   });
 
@@ -738,7 +784,7 @@ void main() {
       // After 150ms without markReady, incoming must STILL be held at opacity 0.
       await tester.pump(const Duration(milliseconds: 150));
       final heldOpacity = tester.widget<Opacity>(
-        find.byKey(const Key('ev_phone_transition_top_opacity')),
+        _topLayerOpacity(),
       );
       expect(heldOpacity.opacity, 0.0);
 
@@ -747,7 +793,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 180));
       final activeOpacity = tester.widget<Opacity>(
-        find.byKey(const Key('ev_phone_transition_top_opacity')),
+        _topLayerOpacity(),
       );
       expect(activeOpacity.opacity, greaterThan(0.0));
 
@@ -799,7 +845,7 @@ void main() {
       expect(
         tester
             .widget<Opacity>(
-              find.byKey(const Key('ev_phone_transition_top_opacity')),
+              _topLayerOpacity(),
             )
             .opacity,
         0.0,
@@ -812,7 +858,7 @@ void main() {
       expect(
         tester
             .widget<Opacity>(
-              find.byKey(const Key('ev_phone_transition_top_opacity')),
+              _topLayerOpacity(),
             )
             .opacity,
         greaterThan(0.0),

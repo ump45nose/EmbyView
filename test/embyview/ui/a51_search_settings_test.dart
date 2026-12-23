@@ -560,7 +560,8 @@ void main() {
         await accounts.close();
       });
 
-      tester.view.physicalSize = const Size(1440, 900);
+      // 屏保两行只在大屏出现。
+      tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
@@ -568,11 +569,11 @@ void main() {
         Directionality(
           textDirection: TextDirection.ltr,
           child: MediaQuery(
-            data: const MediaQueryData(size: Size(1440, 900)),
+            data: const MediaQueryData(size: Size(1920, 1080)),
             child: EvThemeScope(
               themeMode: ThemeMode.cinema,
               child: EvScaleScope(
-                sizeClass: EvSizeClass.desk,
+                sizeClass: EvSizeClass.big,
                 child: EvFocusRoot(
                   child: EvScope(
                     services: services,
@@ -670,6 +671,8 @@ void main() {
       expect(find.text('移动网络播放'), findsNothing);
 
       // 切到关于页：有版本号、基于 Moonfin 3.1.1 与规格标志署名
+      await tester.ensureVisible(find.byKey(const Key('ev_settings_nav_about')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ev_settings_nav_about')));
       await tester.pumpAndSettle();
       expect(find.textContaining('基于 Moonfin 3.1.1'), findsOneWidget);

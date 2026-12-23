@@ -730,6 +730,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   // Credits countdown state
   Timer? _creditsTimer;
+
+  static const _loadingCardDelay = Duration(milliseconds: 500);
+  Timer? _loadingCardTimer;
+  bool _loadingCardShown = false;
   int? _activeCreditsRun;
   Duration _creditsElapsed = Duration.zero;
 
@@ -747,6 +751,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _launchItemId = _snapshotItemId(_snap);
     _lastItemId = _launchItemId;
     _hasFirstFrame = _isFrameReady(_snap);
+    _syncLoadingCard();
     _controlsVisible = widget.initialControlsVisible;
     _osdTarget = _controlsVisible && _hasFirstFrame;
     _osdCtrl = AnimationController(
@@ -856,6 +861,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       _lastGeneration = _snap.generation;
       _lastItemId = _snapshotItemId(_snap);
       _hasFirstFrame = _isFrameReady(_snap);
+      _syncLoadingCard();
       _snapSub = widget.session.changes.listen(_onSnapshot);
     }
   }
@@ -924,6 +930,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _bgPausedIdleTimer?.cancel();
     _bgPausedIdleDeadline = null;
     _creditsTimer?.cancel();
+    _loadingCardTimer?.cancel();
     _collectFadeTimer?.cancel();
     _collectCloseTimer?.cancel();
     _collectCapsuleTimer?.cancel();
@@ -1114,7 +1121,31 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   bool get _effectiveIsPlaying =>
       _nativeNetworkWaiting ||
       _snap.phase == PlaybackPhase.playing ||
-      _snap.phase == PlaybackPhase.buffering;
+      _snap.phase == PlaybackPhase.buffering ||
+      _pictureUpWhileOpening;
+
+  /// The first picture shows a moment before the player reports that it plays.
+  bool get _pictureUpWhileOpening =>
+      _snap.phase == PlaybackPhase.opening && _snap.firstFrameLatency != null;
+
+  /// Loading over a visible picture is announced only once it has lasted a
+  /// moment; a card that flashes up and vanishes reads as a stutter.
+  void _syncLoadingCard() {
+    final loading = _hasFirstFrame &&
+        (_snap.phase == PlaybackPhase.preparing ||
+            _snap.phase == PlaybackPhase.opening ||
+            _snap.phase == PlaybackPhase.buffering);
+    if (!loading) return _resetLoadingCard();
+    _loadingCardTimer ??= Timer(_loadingCardDelay, () {
+      if (mounted) setState(() => _loadingCardShown = true);
+    });
+  }
+
+  void _resetLoadingCard() {
+    _loadingCardTimer?.cancel();
+    _loadingCardTimer = null;
+    _loadingCardShown = false;
+  }
 
   void _togglePlaybackIntent() {
     if (_sessionClosedForWifiAsk || _networkWaitingReadPending) return;
@@ -1638,6 +1669,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       } else if (becameReady) {
         _hasFirstFrame = true;
       }
+      if (genChanged || itemChanged) _resetLoadingCard();
+      _syncLoadingCard();
       if (genChanged || itemChanged || lostDuration ||
           next.phase == PlaybackPhase.failed) {
         _cancelScrub(notify: false);
@@ -2703,18 +2736,31 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     return item.year != null ? '${item.year}' : null;
   }
 
+  /// How much the player must hold before it starts, and before it resumes
+  /// after a stall (Media3's defaults, which the native side keeps).
+  static const int _startBufferMs = 1000;
+  static const int _resumeBufferMs = 2000;
+
+  /// Share of the needed buffer that has arrived; 100 means the data is there
+  /// and only the decoder is still starting.
   int? _bufferPercent() {
     final dur = _snap.duration;
-    if (dur == null || dur.inMilliseconds <= 0) return null;
-    if (!_hasFirstFrame) {
-      final frac = (_snap.bufferedUntil.inMilliseconds /
-              math.min(dur.inMilliseconds, 15000))
-          .clamp(0.0, 0.99);
-      return (frac * 100).round();
+    // While the next title is looked up, the numbers are still the last one's.
+    if (dur == null ||
+        dur.inMilliseconds <= 0 ||
+        _snap.phase == PlaybackPhase.preparing) {
+      return null;
     }
-    final ahead = _snap.bufferedUntil - _snap.position;
-    if (ahead <= Duration.zero) return 0;
-    return ((ahead.inMilliseconds / 5000).clamp(0.0, 0.99) * 100).round();
+    // Opening mid-film, the position stays at zero until the first seek lands.
+    final from = _hasFirstFrame || _snap.position > Duration.zero
+        ? _snap.position
+        : (_snap.target.startAt ?? Duration.zero);
+    final ahead = (_snap.bufferedUntil - from).inMilliseconds;
+    final needed = math.min(
+      _hasFirstFrame ? _resumeBufferMs : _startBufferMs,
+      math.max(1, (dur - from).inMilliseconds),
+    );
+    return (ahead / needed * 100).clamp(0, 100).round();
   }
 
   String _subtitleSourceMeta(PlayerTrackRow row) {
@@ -3266,7 +3312,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   ),
 
                 // 6. Buffering / loading overlay
-                if (isBuffering && !isFailed && !_scrubbing)
+                if (isBuffering &&
+                    (!_hasFirstFrame || _loadingCardShown) &&
+                    !isFailed &&
+                    !_scrubbing)
                   Positioned.fill(
                     child: PhonePlayerLoadingOverlay(
                       title: title,
@@ -3344,6 +3393,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                                       !panelOpen &&
                                       !showCreditsNext &&
                                       !_locked,
+                                  loading: _loadingCardShown,
                                   chapters: flowState.chapters,
                                   introRange: _snap.introRange,
                                   showSkipIntro: showSkipIntro,
