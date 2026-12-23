@@ -197,6 +197,9 @@ void main() {
       for (final icon in standaloneIcons) {
         expect(icon.color, expectedTheme.ink);
         expect(expectedTheme.zoneColors, isNot(contains(icon.color)));
+        // 纸面主题和底部标签一样用手绘线条，不填橙色
+        expect(icon.forcePaper, isNull);
+        expect(icon.fillOpacity, mode == ThemeMode.paper ? 0.0 : isNull);
       }
     }
   });

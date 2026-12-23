@@ -915,7 +915,7 @@ class _DrawerRow extends StatelessWidget {
                         size: 22,
                         color: fg,
                         active: selected,
-                        forcePaper: theme.isPaper ? false : null,
+                        fillOpacity: theme.isPaper ? 0.0 : null,
                       ),
                 const SizedBox(width: 14),
                 Expanded(

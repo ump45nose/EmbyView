@@ -794,8 +794,8 @@ EvIconData resolvePhoneIcon(EvIconData icon, {required bool isPaper}) {
   };
 }
 
-/// Monochrome zone icon (anime / movie / tv / doc / box) using cinema's crisp
-/// line geometry in both themes and always matching the text color.
+/// Monochrome zone icon (anime / movie / tv / doc / box) in the text color:
+/// crisp lines in cinema, the same hand-drawn strokes as the bottom tabs in paper.
 class PhoneZoneIcon extends StatelessWidget {
   const PhoneZoneIcon(
     this.icon, {
@@ -818,7 +818,7 @@ class PhoneZoneIcon extends StatelessWidget {
       size: size,
       color: color ?? theme.ink,
       active: active,
-      forcePaper: false,
+      fillOpacity: theme.isPaper ? 0.0 : null,
     );
   }
 }
