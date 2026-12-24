@@ -13,6 +13,7 @@ import 'package:moonfin/embyview/ui/focus/ev_focus_modality.dart';
 import 'package:moonfin/embyview/ui/focus/ev_focus_root.dart';
 import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
+import 'package:moonfin/embyview/ui/shell/ev_switch_layers.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_notice_capsule.dart';
@@ -877,10 +878,7 @@ class _EvShellState extends State<EvShell> {
                                   child: AnimatedSwitcher(
                                     duration: const Duration(milliseconds: 550), reverseDuration: EvDurations.normal,
                                     switchInCurve: EvCurves.out, switchOutCurve: EvCurves.soft,
-                                    layoutBuilder: (cur, prevs) => Stack(fit: StackFit.expand, children: [
-                                      for (final p in prevs) IgnorePointer(child: p),
-                                      ?cur,
-                                    ]),
+                                    layoutBuilder: evSwitchLayers,
                                     transitionBuilder: (child, anim) {
                                       final enter = child.key == ValueKey<String>(dest.viewKey);
                                       return FadeTransition(

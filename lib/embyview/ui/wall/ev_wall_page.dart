@@ -126,6 +126,8 @@ class _EvWallPageState extends State<EvWallPage> {
   double _lastScrollOffset = 0.0;
   bool _scrollingUp = false;
   bool _stageSeeded = false;
+  bool _hadCards = false;
+  bool _enteredCards = false;
   bool _initialStaggerConsumed = false;
   final Set<String> _animatedCardIds = <String>{};
 
@@ -213,6 +215,13 @@ class _EvWallPageState extends State<EvWallPage> {
         }
       });
     }
+    // The page after it is requested alongside and may well arrive first.
+    if (!_hadCards && (state.pages[0]?.isNotEmpty ?? false)) {
+      _hadCards = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && evFocusAwaitsPage(context)) _focusFirstCard();
+      });
+    }
     if (!_stageSeeded && state.pages.isNotEmpty) {
       for (final page in state.pages.values) {
         for (final item in page) {
@@ -229,6 +238,23 @@ class _EvWallPageState extends State<EvWallPage> {
     }
   }
 
+  /// The page's starting point for a remote. Later presses of ↓ in the top bar
+  /// go to the nearest card instead.
+  bool _focusFirstCard() {
+    if (!mounted || _enteredCards) return false;
+    for (final node in FocusScope.of(context).traversalDescendants) {
+      if (!node.canRequestFocus || node.skipTraversal) continue;
+      final card = node.context;
+      if (card?.findAncestorWidgetOfExactType<EvCard>() == null) continue;
+      if (card!.findAncestorStateOfType<_EvWallPageState>() != this) continue;
+      if (node.rect.top < 0) continue;
+      _enteredCards = true;
+      node.requestFocus();
+      return true;
+    }
+    return false;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -238,9 +264,11 @@ class _EvWallPageState extends State<EvWallPage> {
     final servicesChanged = !identical(_boundServices, scope.services);
     if (shellChanged) {
       _scope!.shell.unregisterWallScrollHooks(this);
+      _scope!.shell.unregisterPrimaryActionFocus(this);
     }
     _scope = scope;
     if (first || shellChanged) {
+      scope.shell.registerPrimaryActionFocus(this, _focusFirstCard);
       scope.shell.registerWallScrollHooks(
         this,
         isAtTop: _isWallAtTop,
@@ -352,6 +380,7 @@ class _EvWallPageState extends State<EvWallPage> {
   @override
   void dispose() {
     _scope?.shell.unregisterWallScrollHooks(this);
+    _scope?.shell.unregisterPrimaryActionFocus(this);
     _sortFocusNode.dispose();
     _filterFocusNode.dispose();
     _errorRetryFocusNode.dispose();

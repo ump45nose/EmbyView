@@ -14,6 +14,7 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
+import 'package:moonfin/util/tv_ui_scale.dart';
 
 void main() {
   group('B2-1 Android TV shared player wiring', () {
@@ -190,6 +191,97 @@ void main() {
         expect(find.text('home-base'), findsOneWidget);
       },
     );
+
+    testWidgets('a failed player puts the remote on a button and one Back leaves', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final session = _FakePlaybackSession(_playingSnapshot());
+      addTearDown(session.dispose);
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(navigatorKey: navKey, home: const Text('detail')));
+      unawaited(
+        navKey.currentState!.push<PlayTarget>(
+          PageRouteBuilder<PlayTarget>(
+            pageBuilder: (_, _, _) => EvThemeScope(
+              themeMode: ThemeMode.cinema,
+              sizeClass: EvSizeClass.big,
+              isAndroidTv: true,
+              child: EvPlayerPage(session: session, transparentVideoSurface: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
+
+      // Fail with the control bar up: it is hidden by the error page.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      session._emit(session._copy(phase: PlaybackPhase.failed));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+
+      bool focusIn(String key) {
+        var found = false;
+        FocusManager.instance.primaryFocus!.context!.visitAncestorElements((e) {
+          found = e.widget.key == Key(key);
+          return !found;
+        });
+        return found;
+      }
+
+      expect(focusIn('ev_player_opening_retry'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(focusIn('ev_player_opening_back'), isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.goBack, physicalKey: PhysicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(EvPlayerPage), findsNothing);
+      expect(find.text('detail'), findsOneWidget);
+    });
+
+    testWidgets('subtitle insets are in screen units, not the magnified TV canvas', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final session = _FakePlaybackSession(_playingSnapshot());
+      addTearDown(session.dispose);
+      final guard = AndroidTvPlayerBackGuard();
+      addTearDown(guard.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (_, child) => TvUiScale(child: child!),
+          home: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            sizeClass: EvSizeClass.big,
+            isAndroidTv: true,
+            child: Builder(
+              builder: (context) => buildStageFivePlayerPage(
+                context,
+                session,
+                isAndroidTvOverride: true,
+                backGuard: guard,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 10.5rem of the 1920-wide design, on a screen 960 points across.
+      expect(session.subtitleSafeInsetsHistory.last.bottom, closeTo(10.5 * 0.01795 * 960, 0.5));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 3));
+    });
 
     testWidgets(
       'big-screen Android TV shared player subtree renders zero BackdropFilter and zero ImageFiltered',

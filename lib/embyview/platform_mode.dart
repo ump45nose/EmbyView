@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart' show appFlavor;
 
 import '../util/platform_detection.dart';
@@ -39,3 +40,20 @@ bool get isEmbyViewAndroidTv => isEmbyViewAndroidTvDevice(
   isTV: PlatformDetection.isTV && !PlatformDetection.canUsePhoneLayout,
   flavor: appFlavor,
 );
+
+/// "This device" in copy shared by Mac, Windows and TV. The Mac form ends with
+/// the space that separates a Latin word from the Chinese after it.
+String get evThisDevice => isEmbyViewAndroidTv
+    ? '这台电视'
+    : switch (defaultTargetPlatform) {
+        TargetPlatform.windows || TargetPlatform.linux => '这台电脑',
+        _ => '这台 Mac ',
+      };
+
+bool get _isMacCopy => evThisDevice.contains('Mac');
+
+/// Where secrets are kept, in words this device's user knows.
+String get evKeyStore => _isMacCopy ? '本机钥匙串' : '本机';
+
+/// Anime4K ships with the Mac player only.
+bool get evOffersAnime4k => _isMacCopy;

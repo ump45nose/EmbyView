@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/logic/users/users_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
@@ -233,7 +234,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
                   child: Center(
                     child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
                       Text(
-                        manageMode ? '管理这台 Mac 上的账号' : '谁在看？',
+                        manageMode ? '管理$evThisDevice上的账号' : '谁在看？',
                         key: const Key('ev_users_title'),
                         textAlign: TextAlign.center,
                         style: theme.displayStyle(scale.font(2.75)),
@@ -377,7 +378,7 @@ class _EvUsersPageState extends State<EvUsersPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              '只删这台 Mac 上保存的登录，服务器上的账号不受影响。',
+              '只删$evThisDevice上保存的登录，服务器上的账号不受影响。',
               textAlign: TextAlign.center,
               style: theme.bodyStyle(scale.font(0.875), color: theme.ink2, height: 1.5),
             ),

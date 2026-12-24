@@ -20,6 +20,7 @@ import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.text.subrip.SubripParser
 import androidx.media3.extractor.text.tx3g.Tx3gParser
 import androidx.media3.extractor.text.webvtt.WebvttParser
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -260,6 +261,16 @@ class SecondarySubtitleRenderingTest {
         val (primary, secondary) = f.bounds()
         assertTrue("The primary must wrap onto multiple lines", primary.height() > 70)
         assertTrue("The secondary must stay above the wrapped primary", secondary.bottom < primary.top)
+    }
+
+    @Test
+    fun tallSecondaryClearsThePrimaryBeforeAnyStyleIsSent() {
+        val f = Scene()
+        f.show(listOf(cue("我衷心地表示感谢 那么 就有请")),
+            "其体积非常大 快如箭 伴随雷鸣般的声响\n让天地为之震动 随后与火光一同消失\n此时天空晴朗 万里无云")
+
+        val (primary, secondary) = f.bounds()
+        assertTrue("$secondary must stay above $primary", secondary.bottom + 8 <= primary.top)
     }
 
     @Test
@@ -510,4 +521,19 @@ class SecondarySubtitleRenderingTest {
         }
     }
 
+    @Test
+    fun textScaleSizesTheSecondaryLikeAScaledPrimary() {
+        val f = Scene().configurePrimary(textSize = 0.06f * 2f)
+        // The default style draws a box behind the text, which would be measured too.
+        f.primary.setStyle(CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_NONE, Color.TRANSPARENT, null))
+        f.overlay.setTextScale(2f)
+        f.show(listOf(cue("Primary")), "Primary")
+
+        val (primary, secondary) = f.bounds()
+        assertTrue("Both lines must scale together ($primary / $secondary)",
+            kotlin.math.abs(primary.height() - secondary.height()) <= 2)
+        assertTrue("Scaled lines must not overlap ($primary / $secondary)",
+            primary.bottom <= secondary.top || secondary.bottom <= primary.top)
+    }
 }

@@ -541,6 +541,7 @@ Widget buildStageFivePlayerPage(
       ? session.native
       : (playback is MoonfinPlaybackAdapter ? playback.native : null);
   final androidTv = isAndroidTvOverride ?? isEmbyViewAndroidTv;
+  final canvasScale = androidTv ? androidTvCanvasScaleOf(context) : 1.0;
   final page = EvPlayerPage(
     session: session,
     origin: origin,
@@ -550,7 +551,7 @@ Widget buildStageFivePlayerPage(
     onChromeLayoutChanged: (layout) => unawaited(
       session.setSubtitleSafeInsets(
         androidTv
-            ? resolveAndroidTvSubtitleSafeInsets(layout)
+            ? resolveAndroidTvSubtitleSafeInsets(layout, canvasScale: canvasScale)
             : resolveDesktopSubtitleSafeInsets(layout),
       ),
     ),
@@ -1399,12 +1400,23 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     return false;
   }
 
-  void _restoreActiveContentFocus() {
+  /// The top bar outlives page changes, so a new page would otherwise inherit
+  /// focus on its search button.
+  bool _focusPageEntry(FocusScopeNode scope) {
+    final context = scope.context;
+    if (context == null || !context.mounted) return false;
+    final hasPlace = scope.hasFocus && !evFocusAwaitsPage(context);
+    if (hasPlace || EvFocusModality.maybeControllerOf(context)?.value != true) return false;
+    return _shell.onFocusPrimaryAction?.call() ?? false;
+  }
+
+  void _restoreActiveContentFocus({bool entering = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_nav?.state.railMode == NavRailMode.expanded) return;
       if (_fences.hasActiveFence) return;
       final targetScope = _s4Stack.isNotEmpty ? _s4Scope : _shellScope;
+      if (entering && _focusPageEntry(targetScope)) return;
       if (!targetScope.hasFocus && targetScope.canRequestFocus) {
         targetScope.requestFocus();
       }
@@ -1621,7 +1633,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
   }
 
   void _resetHeroStage() => _runtime.stage..setMode(EvStageMode.hero)..setScrollProgress(0.0)..setVeilLifted(false)..clearPreviewBackdrop()..setAmbientColor(null);
-  void _focusStageFourLater() => WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _s4Stack.isNotEmpty && !_s4Scope.hasFocus) _s4Scope.requestFocus(); });
+  void _focusStageFourLater() => WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && _s4Stack.isNotEmpty && !_focusPageEntry(_s4Scope) && !_s4Scope.hasFocus) _s4Scope.requestFocus(); });
 
   static bool _isAliveFocusable(FocusNode? target) {
     if (target == null || !target.canRequestFocus) return false;
@@ -2077,7 +2089,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
                         onOpenGenre: _handleRailOpenGenre,
                         onShuffleZone: (z) => unawaited(_handleRailShuffleZone(z)),
                         onOpenAvatarMenu: _openAvatarMenuFromRail,
-                        onRailCollapsed: _restoreActiveContentFocus,
+                        onRailCollapsed: () => _restoreActiveContentFocus(entering: true),
                       ),
                     ),
                     Positioned.fill(

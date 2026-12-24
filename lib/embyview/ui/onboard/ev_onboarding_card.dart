@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/logic/settings/media_folder_display.dart';
 import 'package:moonfin/embyview/subtitles/ai/local_subtitle_asr.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
@@ -469,7 +470,7 @@ class _EvOnboardingCardState extends State<EvOnboardingCard> {
                     color: t.ink,
                   ),
                 ),
-                subtitle: '日语、英语对白在这台 Mac 上转成文字，音频不上传。约 574 MB，后台下载。',
+                subtitle: '日语、英语对白在$evThisDevice上转成文字，音频不上传。约 574 MB，后台下载。',
                 trailing: _buildModelTrailing(t, s),
               ),
               SizedBox(height: 1, child: ColoredBox(color: t.line)),

@@ -88,6 +88,9 @@ internal class SecondarySubtitleOverlay(
 ) {
     companion object {
         private const val MIN_GAP_DP = 8f
+        // Until the host sends a style, the primary view keeps Media3's own size
+        // and margin. Placement has to assume the same ones.
+        private const val DEFAULT_FONT_SIZE = SubtitleView.DEFAULT_TEXT_SIZE_FRACTION / 0.06f * 24f
     }
 
     private var disposed = false
@@ -96,7 +99,8 @@ internal class SecondarySubtitleOverlay(
     private var baseTextColor = Color.WHITE
     private var baseBackgroundColor = Color.TRANSPARENT
     private var baseStrokeColor = Color.TRANSPARENT
-    private var baseFontSize = 20f
+    private var baseFontSize = DEFAULT_FONT_SIZE
+    private var textScale = 1f
     private var baseFontWeight = 400
     private var baseTypeface: Typeface? = null
     private var edgeSpan: SubtitleEdgeSpan? = null
@@ -108,7 +112,7 @@ internal class SecondarySubtitleOverlay(
     private var fontSizeOverride: Float? = null
     private var textColorOverride: Int? = null
     private var offsetDelta = 0f
-    private var primaryBottomPaddingFraction = 0.04f
+    private var primaryBottomPaddingFraction = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
     private var unmodifiedPrimaryCues: List<Cue> = emptyList()
     private var lastPrimaryCue: Cue? = null
     // Preserve the whole primary group so a later dialogue gap can resolve
@@ -202,6 +206,17 @@ internal class SecondarySubtitleOverlay(
     }
 
     /**
+     * Text is sized as a share of the view, so a view shortened to clear the
+     * controls needs a larger share to keep the same size on screen.
+     */
+    fun setTextScale(scale: Float) {
+        if (scale == textScale) return
+        textScale = scale
+        applyStyle()
+        renderCues()
+    }
+
+    /**
      * A seek or new primary track must not reuse the previous primary cue's
      * placement. Clearing secondary cues on seek keeps the track selected.
      */
@@ -284,7 +299,7 @@ internal class SecondarySubtitleOverlay(
 
     /** Move a centered primary only if it won't cover another primary cue. */
     private fun resolvePrimaryCues(cues: List<Cue>, width: Int, height: Int, fontPx: Float): List<Cue> {
-        val lineHeight = (baseFontSize / 24f) * 0.06f * 1.25f
+        val lineHeight = textFraction(baseFontSize) * 1.25f
         val originals = cues.map { offsetPrimaryCue(it, primaryBottomPaddingFraction, lineHeight) }
         if (secondaryCues == null || width <= 0 || height <= 0) return originals
 
@@ -329,7 +344,7 @@ internal class SecondarySubtitleOverlay(
         val width = view.width
         val height = view.height
         val gapPx = MIN_GAP_DP * view.resources.displayMetrics.density
-        val primaryFontPx = (baseFontSize / 24f) * 0.06f * height
+        val primaryFontPx = textFraction(baseFontSize) * height
         val primaryCues = resolvePrimaryCues(unmodifiedPrimaryCues, width, height, primaryFontPx)
         unmodifiedPrimaryCues.firstOrNull { it.text != null }?.let {
             // Keep the whole authored group so future placements use the same
@@ -354,7 +369,7 @@ internal class SecondarySubtitleOverlay(
             view.setCues(active.map(::buildCue))
             return
         }
-        val secondaryFontPx = ((fontSizeOverride ?: baseFontSize) / 24f) * 0.06f * height
+        val secondaryFontPx = textFraction(fontSizeOverride ?: baseFontSize) * height
         if (primaryUsesTopFallback) {
             val text = joinKeepingSpans(active.map { requireNotNull(it.text) })
             val fallback = Cue.Builder()
@@ -498,7 +513,7 @@ internal class SecondarySubtitleOverlay(
         val measured = measureTextHeights(alignedCue, width, height, fontPx)
         val textHeight = measured.drawn
         val refBox = reference?.let {
-            estimatePrimaryBox(it, width, height, (baseFontSize / 24f) * 0.06f * height)
+            estimatePrimaryBox(it, width, height, textFraction(baseFontSize) * height)
         }
         val primaryBottom = height * (1f - primaryBottomPaddingFraction)
         val centred = lastPrimaryCue?.let(::isCentredCue) == true
@@ -713,6 +728,8 @@ internal class SecondarySubtitleOverlay(
         if (baseFontWeight >= 600) Typeface.BOLD else Typeface.NORMAL,
     )
 
+    private fun textFraction(size: Float): Float = (size / 24f) * 0.06f * textScale
+
     private fun applyStyle() {
         val edgeType = if (baseStrokeColor == Color.TRANSPARENT) {
             CaptionStyleCompat.EDGE_TYPE_NONE
@@ -730,7 +747,7 @@ internal class SecondarySubtitleOverlay(
             ),
         )
         val size = fontSizeOverride ?: baseFontSize
-        view.setFractionalTextSize(((size / 24f) * 0.06f).coerceAtLeast(0.01f))
+        view.setFractionalTextSize(textFraction(size).coerceAtLeast(0.01f))
         view.setBottomPaddingFraction(0f)
     }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show isSubtitleTranslationMetered;
 import 'package:moonfin/embyview/ui/kit.dart';
@@ -671,11 +672,11 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
           (v) => widget.onUpdatePrefs(prefs.copyWith(autoSwitchServerAddress: v)),
         ),
       ]),
-      EvSettingsGroup(title: '这台 Mac 上保存的账号', children: [
+      EvSettingsGroup(title: '${evThisDevice}上保存的账号', children: [
         for (var i = 0; i < profiles.length; i++) () {
           final p = profiles[i];
           final isCurrent = cur?.id == p.id;
-          final keyDesc = p.hasPassword == false ? '不用密码' : '密码存在钥匙串';
+          final keyDesc = p.hasPassword == false ? '不用密码' : '密码存在$evKeyStore';
           final lastUsed = _formatLastUsed(p);
           final sub = isCurrent
               ? '当前 · 可见 ${p.visibleLibraryCount ?? widget.visibleZoneCount} 个片库 · $keyDesc'
@@ -719,7 +720,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
                     spacing: s.rem(0.5),
                     runSpacing: s.rem(0.375),
                     children: [
-                      Text('只删这台 Mac 上的登录', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
+                      Text('只删$evThisDevice上的登录', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
                       _dangerBtn(
                         t, s,
                         key: Key('ev_settings_remove_ok_${p.id}'),
@@ -760,7 +761,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
         _toggleRow(
           'ev_toggle_choose_user',
           '打开时询问“谁在看”',
-          '多人共用这台 Mac 时开启；关着就直接进上次的账号',
+          '多人共用$evThisDevice时开启；关着就直接进上次的账号',
           prefs.chooseUserOnStartup,
           (v) => widget.onUpdatePrefs(prefs.copyWith(chooseUserOnStartup: v)),
         ),
@@ -785,7 +786,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
                   spacing: s.rem(0.5),
                   runSpacing: s.rem(0.375),
                   children: [
-                    Text('只删这台 Mac 上的记录', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
+                    Text('只删$evThisDevice上的记录', style: t.bodyStyle(s.font(0.875), color: t.ink2)),
                     _dangerBtn(
                       t, s,
                       key: const Key('ev_settings_remove_server_ok'),
@@ -1895,7 +1896,7 @@ class _EvAiSettingsPaneState extends State<EvAiSettingsPane> {
         final addressChanged = _address.text.trim() != prefs.translationBaseUrl;
         final origin = parseTranslationBaseUrl(prefs.translationBaseUrl)?.origin;
         final savedColor = t.isPaper ? const Color(0xFF4A7C59) : const Color(0xFF5FD3A6);
-        return _SecretGroup(title: '翻译服务', items: const [_translationKey], origin: origin,
+        return _SecretGroup(title: '翻译服务', items: [_translationKey], origin: origin,
           keyNotice: widget.savingAddress ? '正在保存地址' : addressChanged || origin == null ? '请先保存地址' : null,
           configuredSecrets: widget.configuredSecrets, loadingSecrets: widget.loadingSecrets, onSaveSecret: widget.onSaveSecret,
           suffix: [_buildTranslationTestRow(t, s, prefs)],
@@ -2111,13 +2112,13 @@ class EvKeysSettingsPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     evPaneTitle(EvTheme.of(context), EvScale.of(context), '密钥'),
-    _SecretGroup(title: '存在本机钥匙串', origin: origin, keyNotice: savingAddress ? '正在保存地址' : origin == null ? '请先保存地址' : null,
+    _SecretGroup(title: '存在$evKeyStore', origin: origin, keyNotice: savingAddress ? '正在保存地址' : origin == null ? '请先保存地址' : null,
       configuredSecrets: configuredSecrets, loadingSecrets: loadingSecrets, onSaveSecret: onSaveSecret,
-      items: const [_translationKey, (SecretKind.assrt, '射手网 assrt', '字幕检索'), (SecretKind.openSubtitles, 'OpenSubtitles', '字幕检索')]),
+      items: [_translationKey, const (SecretKind.assrt, '射手网 assrt', '字幕检索'), const (SecretKind.openSubtitles, 'OpenSubtitles', '字幕检索')]),
   ]);
 }
 
-const _translationKey = (SecretKind.openAi, '翻译密钥', '仅存本机钥匙串');
+(SecretKind, String, String) get _translationKey => (SecretKind.openAi, '翻译密钥', '仅存$evKeyStore');
 
 class _SecretGroup extends StatefulWidget {
   const _SecretGroup({required this.title, this.prefix = const [], this.suffix = const [], required this.items, required this.origin, this.keyNotice,
@@ -2190,7 +2191,7 @@ class _SecretGroupState extends State<_SecretGroup> {
             key: Key('ev_secret_row_${kind.name}'), title: title, subtitle: error ?? sub, subtitleColor: error == null ? null : evDangerColor,
             bottom: _editing == kind ? Padding(padding: EdgeInsets.only(top: s.rem(0.625)), child: Row(children: [
               Expanded(child: EvSettingsTextField(key: Key('ev_secret_input_${kind.name}'), controller: _ctrl, obscureText: true,
-                placeholder: '输入密钥（仅存本机钥匙串）', onSubmitted: (_) => _commit(kind, _ctrl.text.trim()))),
+                placeholder: '输入密钥（仅存$evKeyStore）', onSubmitted: (_) => _commit(kind, _ctrl.text.trim()))),
               SizedBox(width: s.rem(0.5)),
               EvButton.primary(key: Key('ev_secret_save_${kind.name}'), small: true, label: '保存', onPressed: _saving ? null : () => _commit(kind, _ctrl.text.trim())),
               if (ok) ...[

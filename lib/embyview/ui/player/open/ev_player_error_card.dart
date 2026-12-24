@@ -51,6 +51,7 @@ class _EvPlayerErrorCardState extends State<EvPlayerErrorCard>
     with TickerProviderStateMixin {
   late final AnimationController _enter;
   late final CurvedAnimation _enterCurve;
+  final FocusNode _firstActionFocus = FocusNode(debugLabel: 'ev_player_error_action');
   Timer? _tickTimer;
   late int _remaining;
 
@@ -68,6 +69,10 @@ class _EvPlayerErrorCardState extends State<EvPlayerErrorCard>
     _enterCurve = CurvedAnimation(parent: _enter, curve: EvCurves.out);
     if (widget.autoTick) _enter.forward();
     _resetCountdown();
+    // The player keeps focus for its shortcuts; a remote needs it on a button.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _firstActionFocus.canRequestFocus) _firstActionFocus.requestFocus();
+    });
   }
 
   @override
@@ -121,6 +126,7 @@ class _EvPlayerErrorCardState extends State<EvPlayerErrorCard>
   @override
   void dispose() {
     _tickTimer?.cancel();
+    _firstActionFocus.dispose();
     _enterCurve.dispose();
     _enter.dispose();
     super.dispose();
@@ -261,6 +267,7 @@ class _EvPlayerErrorCardState extends State<EvPlayerErrorCard>
                     if (widget.onRetry != null)
                       EvButton.primary(
                         key: const Key('ev_player_opening_retry'),
+                        focusNode: _firstActionFocus,
                         small: true,
                         icon: EvIcons.refresh,
                         label: '立即重试',
@@ -269,6 +276,7 @@ class _EvPlayerErrorCardState extends State<EvPlayerErrorCard>
                     if (widget.onBack != null)
                       EvButton.ghost(
                         key: const Key('ev_player_opening_back'),
+                        focusNode: widget.onRetry == null ? _firstActionFocus : null,
                         small: true,
                         label: '返回详情',
                         onPressed: widget.onBack,

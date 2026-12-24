@@ -5,8 +5,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/playback/browse_bgm.dart';
 import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show AsrModelState, LocalSubtitleAsr;
+import 'package:moonfin/embyview/ui/shell/ev_switch_layers.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 import 'package:moonfin/embyview/ui/settings/ev_zone_editor.dart';
@@ -68,6 +70,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
   int _navMeasureRetries = 0;
 
   bool _zoneEditorOpen = false, _didHandleMountEditor = false;
+  EvShellController? _shell;
   ZonePreference? _editingZone;
 
   @override
@@ -142,6 +145,10 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = EvScope.of(context);
+    if (!identical(_shell, scope.shell)) {
+      _shell?.unregisterPrimaryActionFocus(this);
+      _shell = scope.shell..registerPrimaryActionFocus(this, _focusEntry);
+    }
     if (!identical(_boundServices, scope.services)) _bindServices(scope);
   }
 
@@ -181,15 +188,25 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
 
   @override
   void dispose() {
+    _shell?.unregisterPrimaryActionFocus(this);
     if (_ownsLogic) _logic?.dispose();
     _navIndCurve.dispose();
     _navIndCtrl.dispose();
     super.dispose();
   }
 
-  void _focusSelectedNav() {
+  /// The page's starting point for a remote; the zone editor takes its own focus.
+  bool _focusEntry() {
+    final opensEditor = widget.openZoneEditorOnMount || widget.editZoneId != null;
+    if (!mounted || _zoneEditorOpen || (opensEditor && !_didHandleMountEditor)) {
+      return false;
+    }
+    return _focusSelectedNav();
+  }
+
+  bool _focusSelectedNav() {
     final ctx = _navItemKeys[_section]?.currentContext;
-    if (ctx == null || !ctx.mounted) return;
+    if (ctx == null || !ctx.mounted) return false;
     FocusNode? target;
     void visit(Element el) {
       if (target != null) return;
@@ -204,6 +221,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
     }
     (ctx as Element).visitChildren(visit);
     target?.requestFocus();
+    return target != null;
   }
 
   @override
@@ -267,14 +285,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
                           reverseDuration: disableAnimations ? Duration.zero : const Duration(milliseconds: 140),
                           switchInCurve: EvCurves.out,
                           switchOutCurve: EvCurves.soft,
-                          layoutBuilder: (cur, prevs) => Stack(
-                            alignment: Alignment.topLeft,
-                            fit: StackFit.expand,
-                            children: [
-                              for (final p in prevs) IgnorePointer(child: p),
-                              ?cur,
-                            ],
-                          ),
+                          layoutBuilder: evSwitchLayers,
                           transitionBuilder: (child, anim) {
                             if (disableAnimations) return child;
                             final entering = child.key == paneKey;
@@ -328,7 +339,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
       (EvSettingsSection.immerse, '沉浸', EvIcons.film),
       (EvSettingsSection.subs, '字幕', EvIcons.cc),
       (EvSettingsSection.ai, 'AI 字幕', EvIcons.spark),
-      (EvSettingsSection.video, '画面增强', EvIcons.a4k),
+      if (evOffersAnime4k) (EvSettingsSection.video, '画面增强', EvIcons.a4k),
       (EvSettingsSection.keys, '密钥', EvIcons.key),
       (EvSettingsSection.shortcuts, '快捷键', EvIcons.keyboard),
       (EvSettingsSection.about, '关于', EvIcons.info),

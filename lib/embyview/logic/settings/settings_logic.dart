@@ -496,7 +496,7 @@ final class SettingsLogic extends ChangeNotifier {
         }
         await refreshSecrets();
       },
-      notice: clean == null ? '已从本机钥匙串清除密钥' : '已保存密钥到本机钥匙串',
+      notice: clean == null ? '已清除密钥' : '已保存密钥',
       fallback: '密钥保存失败。请重试。',
     );
   }

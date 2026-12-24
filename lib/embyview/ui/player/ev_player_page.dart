@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart' show Theme, Tooltip;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
@@ -441,7 +442,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         subtitlePanel: _tracksLogic?.panel,
         clipCapturer: widget.clipCapturer,
         shortcutLabels: {
-          for (final a in ShortcutAction.values) a: ?sc.shortLabelFor(a),
+          if (!isEmbyViewAndroidTv)
+            for (final a in ShortcutAction.values) a: ?sc.shortLabelFor(a),
         },
         initialEnabled: !_logicBound && widget.initialLearningEnabled,
       );
@@ -1109,6 +1111,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       if (next.anime4k.state != Anime4kState.active && _compareActive && widget.initialCompareSplit == null) _compareActive = false;
     });
     _syncBarButtons();
+    if (prev.phase == PlaybackPhase.failed && next.phase != PlaybackPhase.failed) {
+      _reclaimPlayerFocus();
+    }
     if (!wasCredits && nowCredits) {
       if (_barLogic?.state.overlay != PlayerBarOverlay.nextEpisode) {
         _barLogic?.openOverlay(PlayerBarOverlay.nextEpisode);
@@ -1599,8 +1604,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     }
   }
 
+  // The error page covers every layer, so none of them may swallow a Back press.
   bool get _hasBackLayer =>
-      _barState.visible ||
+      !_failed &&
+      (_barState.visible ||
       _barState.hasOpenThing ||
       _panelOpen ||
       _sheetOpen ||
@@ -1608,7 +1615,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _infoOverlayOpen ||
       _statsOpen ||
       _compareActive ||
-      (_screenLocked && _boundSizeClass != EvSizeClass.big);
+      (_screenLocked && _boundSizeClass != EvSizeClass.big));
 
   void _handleClose() {
     final bypassPopScope = _notebookOpen || _personVisit != null || _hasBackLayer;
@@ -1676,6 +1683,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     }
     if (_notebookOpen) {
       unawaited(_finishNotebook());
+      return;
+    }
+    if (_failed) {
+      _handleClose();
       return;
     }
     if (_isTextInputFocused()) {
