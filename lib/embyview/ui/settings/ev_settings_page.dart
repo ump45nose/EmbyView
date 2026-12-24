@@ -8,6 +8,7 @@ import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/playback/browse_bgm.dart';
 import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show AsrModelState, LocalSubtitleAsr;
+import 'package:moonfin/embyview/ui/shell/ev_switch_layers.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_sections.dart';
 import 'package:moonfin/embyview/ui/settings/ev_zone_editor.dart';
@@ -284,14 +285,7 @@ class _EvSettingsPageState extends State<EvSettingsPage> with SingleTickerProvid
                           reverseDuration: disableAnimations ? Duration.zero : const Duration(milliseconds: 140),
                           switchInCurve: EvCurves.out,
                           switchOutCurve: EvCurves.soft,
-                          layoutBuilder: (cur, prevs) => Stack(
-                            alignment: Alignment.topLeft,
-                            fit: StackFit.expand,
-                            children: [
-                              for (final p in prevs) IgnorePointer(child: p),
-                              ?cur,
-                            ],
-                          ),
+                          layoutBuilder: evSwitchLayers,
                           transitionBuilder: (child, anim) {
                             if (disableAnimations) return child;
                             final entering = child.key == paneKey;

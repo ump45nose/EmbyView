@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
@@ -1229,6 +1230,8 @@ class _EvVocabPageState extends State<EvVocabPage> {
           Text(
             hasFilter
                 ? '试试清空搜索关键词或切换筛选标签。'
+                : isEmbyViewAndroidTv
+                ? '播放影片时在控制栏打开学习模式，选中字幕里的单词就能查词，并收藏到这里。'
                 : '播放影片时点击右下角书本图标或按 L 进入学习模式，点击字幕中的单词即可查词并收藏到这里。',
             textAlign: TextAlign.center,
             style: t.bodyStyle(s.font(0.9375), color: t.ink3, height: 1.5),

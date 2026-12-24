@@ -547,6 +547,79 @@ void main() {
     expect(logic.state.activeCue?.foreignText, cue.foreignText);
     expect(logic.state.activeCue?.translation, cue.translation);
   });
+  group('two tracks, only one with a full document', () {
+    PlaybackTrack track(String id, String lang, PlaybackTrackSource source) =>
+        PlaybackTrack(id: id, name: id, language: lang, source: source);
+    void play({
+      required PlaybackTrack primary,
+      required PlaybackTrack secondary,
+      required String? primaryText,
+      required String? secondaryText,
+    }) {
+      session.snapshot = PlaybackSnapshot(
+        generation: 2,
+        target: const PlayTarget(itemId: 'new'),
+        phase: PlaybackPhase.playing,
+        position: const Duration(seconds: 11),
+        subtitleTracks: [primary, secondary],
+        selectedSubtitleId: primary.id,
+        secondarySubtitleId: secondary.id,
+        liveNativeSubtitle: LiveNativeSubtitleCue(
+          id: 'n',
+          start: const Duration(seconds: 10),
+          end: const Duration(seconds: 14),
+          primaryText: primaryText,
+          secondaryText: secondaryText,
+        ),
+      );
+      session.events.add(session.snapshot);
+    }
+
+    test('an embedded primary stays visible beside an external second track', () {
+      panel.snapshot = const SubtitleSnapshot(
+        generation: 2,
+        secondaryCues: [
+          SubtitleCue(id: 's1', start: Duration(seconds: 10), end: Duration(seconds: 14), text: '副字幕'),
+        ],
+      );
+      play(
+        primary: track('a', 'chi', PlaybackTrackSource.embedded),
+        secondary: track('b', 'zh', PlaybackTrackSource.embyExternal),
+        primaryText: '主字幕',
+        secondaryText: '副字幕',
+      );
+      expect(logic.state.activeCue?.foreignText, '主字幕');
+      expect(logic.state.activeCue?.translation, '副字幕');
+
+      play(
+        primary: track('a', 'chi', PlaybackTrackSource.embedded),
+        secondary: track('b', 'zh', PlaybackTrackSource.embyExternal),
+        primaryText: '只有主字幕',
+        secondaryText: null,
+      );
+      expect(logic.state.activeCue?.foreignText, '只有主字幕');
+    });
+
+    test('a foreign document keeps its sentence list and takes the embedded Chinese line', () {
+      panel.snapshot = const SubtitleSnapshot(
+        generation: 2,
+        cues: [
+          SubtitleCue(id: 'e1', start: Duration(seconds: 10), end: Duration(seconds: 14), text: 'Cross that ridge.'),
+          SubtitleCue(id: 'e2', start: Duration(seconds: 20), end: Duration(seconds: 24), text: 'Go.'),
+        ],
+      );
+      play(
+        primary: track('a', 'en', PlaybackTrackSource.embyExternal),
+        secondary: track('b', 'zh', PlaybackTrackSource.embedded),
+        primaryText: 'Cross that ridge.',
+        secondaryText: '翻过山脊',
+      );
+      expect(logic.state.cues, hasLength(2));
+      expect(logic.state.activeCue?.foreignText, 'Cross that ridge.');
+      expect(logic.state.activeCue?.translation, '翻过山脊');
+    });
+  });
+
   test('mislabeled native track does not duplicate display cue or saved translation', () async {
     panel.snapshot = const SubtitleSnapshot(generation: 2);
     session.snapshot = const PlaybackSnapshot(

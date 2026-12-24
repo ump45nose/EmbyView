@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
@@ -217,9 +218,11 @@ class _EvLearningTabState extends State<EvLearningTab> {
             child: Text(
               active
                   ? () {
-                      final key = widget.shortcuts.shortLabelFor(
-                        ShortcutAction.toggleLearningMode,
-                      );
+                      final key = isEmbyViewAndroidTv
+                          ? null
+                          : widget.shortcuts.shortLabelFor(
+                              ShortcutAction.toggleLearningMode,
+                            );
                       return key == null ? '学习模式已开启' : '学习模式已开启（快捷键 $key）';
                     }()
                   : '开启学习模式，在画面点词与盲听',

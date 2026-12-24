@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart' show Theme, Tooltip;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
@@ -441,7 +442,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         subtitlePanel: _tracksLogic?.panel,
         clipCapturer: widget.clipCapturer,
         shortcutLabels: {
-          for (final a in ShortcutAction.values) a: ?sc.shortLabelFor(a),
+          if (!isEmbyViewAndroidTv)
+            for (final a in ShortcutAction.values) a: ?sc.shortLabelFor(a),
         },
         initialEnabled: !_logicBound && widget.initialLearningEnabled,
       );

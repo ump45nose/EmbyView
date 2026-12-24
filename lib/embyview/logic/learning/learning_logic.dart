@@ -469,6 +469,7 @@ final class LearningLogic extends ChangeNotifier {
   String? _lastSecondaryLang;
   String? _lastSelectedTrackId, _lastSecondaryTrackId;
   List<SubtitleCue>? _lastPairedZhCues;
+  bool _lastFollowPlayer = false;
   LiveNativeSubtitleCue? _lastNativeCue;
   String? _autoPairedTrackKey;
 
@@ -794,17 +795,33 @@ final class LearningLogic extends ChangeNotifier {
               isChineseLanguageCode(primaryLang)
         ? primaryCues
         : null;
+    // Only one of two chosen tracks has a full document; the player supplies
+    // the other line by line. A foreign document keeps its sentence list and
+    // takes the Chinese line as its translation. In any other pairing the
+    // document alone would hide the second track, so follow the player.
+    final halfDocumented =
+        primaryTrack != null &&
+        secondaryTrack != null &&
+        (primaryCues == null) != (secondaryCues == null);
+    final documentIsForeign = primaryCues != null
+        ? !isChineseLanguageCode(primaryLang) &&
+              isChineseLanguageCode(secondaryLang)
+        : !isChineseLanguageCode(secondaryLang) &&
+              isChineseLanguageCode(primaryLang);
+    final followPlayer = halfDocumented && !documentIsForeign;
     final pairedChanged = !identical(pairedZhCues, _lastPairedZhCues);
     _lastPairedZhCues = pairedZhCues;
     if (!identical(primaryCues, _lastPrimaryCues) ||
         !identical(secondaryCues, _lastSecondaryCues) ||
         primaryLang != _lastPrimaryLang ||
-        secondaryLang != _lastSecondaryLang) {
+        secondaryLang != _lastSecondaryLang ||
+        followPlayer != _lastFollowPlayer) {
+      _lastFollowPlayer = followPlayer;
       _lastPrimaryCues = primaryCues;
       _lastSecondaryCues = secondaryCues;
       _lastPrimaryLang = primaryLang;
       _lastSecondaryLang = secondaryLang;
-      _documentCues = pairedZhCues != null
+      _documentCues = pairedZhCues != null || followPlayer
           ? const []
           : buildBilingualCues(
               primaryCues: primaryCues,
@@ -849,6 +866,10 @@ final class LearningLogic extends ChangeNotifier {
           pairedZhCues: pairedZhCues,
         );
         _currentLiveCue = built;
+        final pairedLine = built?.translation?.trim() ?? '';
+        if (halfDocumented && documentIsForeign && pairedLine.isNotEmpty) {
+          _liveTranslations[built!.foreignText.trim()] = pairedLine;
+        }
         if (built != null) {
           final existing = _liveCues.indexWhere(
             (c) =>
@@ -1074,7 +1095,7 @@ final class LearningLogic extends ChangeNotifier {
       if (!_current(epoch)) return;
       _translatingKeys.remove(key);
       if (translated.trim().isNotEmpty) {
-        _liveTranslations[key] = translated.trim();
+        _liveTranslations.putIfAbsent(key, translated.trim);
       }
       _notify();
     } catch (err) {

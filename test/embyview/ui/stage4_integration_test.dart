@@ -605,7 +605,10 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_rail_row_zone_movie')));
       await _pumpFrames(tester, 250);
       expect(find.byType(EvZonePage), findsOneWidget);
-      final zoneCard = find.byWidgetPredicate((w) => w is EvCard && w.card.id == 'm1').first;
+      final zoneCard = find.descendant(
+        of: find.byType(EvZonePage),
+        matching: find.byWidgetPredicate((w) => w is EvCard && w.card.id == 'm1'),
+      ).first;
       await tester.ensureVisible(zoneCard);
       await _focusWidget(tester, zoneCard);
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -936,6 +939,51 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await _pumpFrames(tester);
       expect(focusIn(EvSettingsPage), isTrue);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async { await prefs.close(); await accounts.close(); await immersion.close(); });
+    }
+  });
+
+  testWidgets('a page that is fading out keeps its state and hands focus to the new page', (tester) async {
+    await _setViewport(tester);
+    final prefs = _FakePrefs();
+    final accounts = _FakeAccounts(sessionId: 'sess-leaving-page');
+    final immersion = _FakeImmersion();
+    final services = EmbyViewServices(
+      preferences: prefs, accounts: accounts, sessionId: 'sess-leaving-page',
+      data: _FakeData(prefs), playback: _FakePlayback(), immersion: immersion,
+    );
+    bool focusIn(Type page) {
+      var found = false;
+      FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) => !(found = e.widget.runtimeType == page));
+      return found;
+    }
+    try {
+      await tester.pumpWidget(_appShell(buildStageFourTestShell(services: services)));
+      await _pumpFrames(tester, 200);
+      final shell = EvScope.of(tester.element(find.byType(EvHomePage))).shell;
+      shell.openZone(shell.zones.first.id);
+      await _pumpFrames(tester, 700);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _pumpFrames(tester, 400);
+      expect(focusIn(EvZonePage), isTrue);
+      final leaving = tester.state(find.byType(EvZonePage));
+
+      shell.openWall((
+        scope: WallScope.zone(shell.zones.first.id), sort: WallSort.title, sortOrder: null, watched: WatchFilter.all,
+        genreId: null, years: null, technology: null,
+      ), title: '全部');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(EvWallPage), findsOneWidget);
+      expect(tester.state(find.byType(EvZonePage)), same(leaving));
+      expect(focusIn(EvZonePage), isFalse);
+
+      await _pumpFrames(tester, 700);
+      expect(find.byType(EvZonePage), findsNothing);
+      expect(focusIn(EvWallPage), isTrue);
+      expect(focusIn(EvCard), isTrue);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() async { await prefs.close(); await accounts.close(); await immersion.close(); });
