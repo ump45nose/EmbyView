@@ -883,7 +883,7 @@ class EvLookSettingsPane extends StatelessWidget {
               EvSegmentOption(key: Key('ev_shelf_sort_title'), value: ShelfSort.title, label: '按标题'),
             ])),
       ]),
-      EvSettingsGroup(title: '屏保', children: [
+      if (s.isBig) EvSettingsGroup(title: '屏保', children: [
         _toggleRow('ev_toggle_screensaver', '启用片库屏保', '无操作一段时间后轮播片库剧照和时间',
           prefs.screensaverEnabled, (v) => onUpdatePrefs(prefs.copyWith(screensaverEnabled: v))),
         EvSettingsRow(title: '屏保等待时间', subtitle: '修改后立即生效',

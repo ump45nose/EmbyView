@@ -242,6 +242,7 @@ class _TestService implements PlayerService {
   final List<String> events = <String>[];
   final List<_ProgressRequest> progressRequests = <_ProgressRequest>[];
   final reportedVolumes = <(int?, bool?)>[];
+  final List<Duration> stopPositions = <Duration>[];
   final List<StreamResolutionResult> stoppedResolutions =
       <StreamResolutionResult>[];
   final List<StreamResolutionResult> transcodingStops =
@@ -292,6 +293,7 @@ class _TestService implements PlayerService {
   }) async {
     events.add('stop:${resolution.playSessionId}');
     stoppedResolutions.add(resolution);
+    stopPositions.add(position);
   }
 
   @override
@@ -356,6 +358,39 @@ void main() {
         }
       },
     );
+  }
+
+  for (final stage in ['resolving', 'opening']) {
+    test('leaving while $stage keeps the resume position', () async {
+      final backend = _TestBackend();
+      final resolver = _TestResolver();
+      final service = _TestService();
+      final manager = _manager(backend, resolver, service);
+      final gate = Completer<void>();
+      if (stage == 'resolving') {
+        resolver.resolveGate = gate;
+      } else {
+        backend.playGate = gate;
+      }
+      const resumeAt = Duration(minutes: 3);
+      try {
+        final playing = manager.playItems(
+          <dynamic>[
+            <String, dynamic>{'Id': 'movie', 'Type': 'Movie'},
+          ],
+          startPosition: resumeAt,
+        );
+        await pumpEventQueue();
+        await manager.stop();
+        gate.complete();
+        await playing;
+        await pumpEventQueue();
+        expect(service.stopPositions, isNotEmpty);
+        expect(service.stopPositions, everyElement(resumeAt));
+      } finally {
+        manager.dispose();
+      }
+    });
   }
 
   test(

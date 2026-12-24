@@ -24,6 +24,7 @@ import 'downloads/phone_downloads_view.dart';
 import 'home/phone_home_page.dart';
 import 'home/phone_home_view.dart';
 import 'kit/phone_motion.dart';
+import 'kit/phone_tab_bar_cover.dart';
 import 'kit/phone_widgets.dart';
 import 'learning/phone_vocab_view.dart';
 import 'login/phone_login_view.dart';
@@ -178,7 +179,17 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   final TextEditingController _searchController = TextEditingController();
   _PhoneRoot _root = const _PhoneHomeRoot();
   final List<_PhoneRoute> _stack = [];
-  final Map<Key, GlobalKey> _preservedViewKeys = {};
+
+  /// Top-level pages kept mounted after they were shown, oldest first, so
+  /// switching back is instant and keeps scroll position and filters. Values
+  /// are the last built widgets: reusing the instance keeps hidden pages from
+  /// rebuilding.
+  final Map<Key, Widget> _keptRoots = {};
+  static const _maxKeptRoots = 6;
+  final PhoneTabBarCover _tabBarCover = PhoneTabBarCover();
+
+  /// Counts account changes, so that no page survives one.
+  int _sessionEpoch = 0;
   PhoneRouteDirection _navDirection = PhoneRouteDirection.push;
   List<ZoneTile> _zones = const [];
   String? _lastZoneId;
@@ -377,6 +388,10 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
 
   void _onZonesUpdated(List<ZoneTile> zones) {
     _homeCache.clear();
+    // Edited zones may list different titles: only the page beneath settings
+    // stays, and it refreshes itself when shown again.
+    final current = _rootRouteKey();
+    _keptRoots.removeWhere((key, _) => key != current);
     _applyUpdatedZones(zones, allowEmpty: true);
   }
 
@@ -406,22 +421,27 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
             _root = _PhoneZoneHomeRoot(zones.first.id);
           } else if (zoneId.isNotEmpty && !validIds.contains(zoneId)) {
             _root = const _PhoneHomeRoot();
-            _preservedViewKeys.remove(
-              ValueKey('route_root_zone_home_$zoneId'),
-            );
           }
         case _PhoneZoneWallRoot(:final zoneId):
           if (zoneId.isEmpty && zones.isNotEmpty) {
             _root = _PhoneZoneWallRoot(zones.first.id);
           } else if (zoneId.isNotEmpty && !validIds.contains(zoneId)) {
             _root = const _PhoneHomeRoot();
-            _preservedViewKeys.remove(
-              ValueKey('route_root_zone_wall_$zoneId'),
-            );
           }
         case _PhoneHomeRoot() || _PhoneFavRoot() || _PhoneDownloadsRoot():
           break;
       }
+
+      final keepable = {
+        const ValueKey('route_root_home'),
+        const ValueKey('route_root_fav'),
+        const ValueKey('route_root_downloads'),
+        for (final id in validIds) ...[
+          ValueKey('route_root_zone_home_$id'),
+          ValueKey('route_root_zone_wall_$id'),
+        ],
+      };
+      _keptRoots.removeWhere((key, _) => !keepable.contains(key));
 
       // Drop any pushed wall routes beneath settings that pointed to a deleted zone.
       _stack.removeWhere(
@@ -531,7 +551,9 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       _searchLogic = null;
       _searchController.clear();
       _stack.clear();
-      _preservedViewKeys.clear();
+      _keptRoots.clear();
+      _wallSheetOpen = false;
+      _sessionEpoch++;
       _zones = _navLogic?.state.zones ?? const [];
       _lastZoneId = _zones.firstOrNull?.id;
       _drawerOpen = false;
@@ -559,6 +581,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     _searchLogic?.dispose();
     _searchLogic = null;
     _searchController.dispose();
+    _tabBarCover.dispose();
     PhonePortraitOrientation.release(this);
     super.dispose();
   }
@@ -779,6 +802,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
 
   void _selectNavId(String id) {
     if (_offline && id != PhoneNavIds.downloads) return;
+    _forgetRootWithOpenSheet();
     setState(() {
       _drawerOpen = false;
       _navDirection = PhoneRouteDirection.switchTab;
@@ -797,7 +821,13 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     });
   }
 
+  /// A page left with its sheet open starts over instead of coming back so.
+  void _forgetRootWithOpenSheet() {
+    if (_wallSheetOpen) _keptRoots.remove(_rootRouteKey());
+  }
+
   void _selectTopSegment(String segId) {
+    _forgetRootWithOpenSheet();
     setState(() {
       _navDirection = PhoneRouteDirection.switchTab;
       if (segId == PhoneNavIds.home) {
@@ -1181,11 +1211,6 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     return _zones.first;
   }
 
-  GlobalKey _viewKeyFor(Key routeKey) => _preservedViewKeys.putIfAbsent(
-    routeKey,
-    () => GlobalKey(debugLabel: 'phone_keep_$routeKey'),
-  );
-
   Key _wallRouteKey(_PhoneWallRoute route, int depth) =>
       ValueKey('route_wall_${route.zoneId ?? route.title}_$depth');
 
@@ -1200,9 +1225,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
   };
 
   Widget _buildWallRoute(_PhoneWallRoute route, int depth) {
-    final routeKey = _wallRouteKey(route, depth);
     return PhoneWallView(
-      key: _viewKeyFor(routeKey),
       services: widget.services,
       initialQuery: route.query,
       title: route.title,
@@ -1217,42 +1240,52 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     );
   }
 
+  bool get _showsRoot => widget.child == null && !_offline && _stack.isEmpty;
+
+  bool get _rootKeepable => switch (_root) {
+    _PhoneHomeRoot() || _PhoneFavRoot() => true,
+    _PhoneZoneHomeRoot(:final zoneId) ||
+    _PhoneZoneWallRoot(:final zoneId) => _findZone(zoneId) != null,
+    _PhoneDownloadsRoot() => true,
+  };
+
+  /// Every page is wrapped the same way whether it is on top or kept beneath,
+  /// so moving between the two keeps its state; the key drops that state when
+  /// the account changes.
+  Widget _framePage(PhoneShellChromeData chrome, Widget page) => KeyedSubtree(
+    key: ValueKey(_sessionEpoch),
+    child: PhoneShellChromeScope(data: chrome, child: page),
+  );
+
   Map<Key, Widget> _buildPreservedLayers(
     PhoneShellChromeData chrome,
     Key activeRouteKey,
+    Widget activeView,
   ) {
-    final layers = <Key, Widget>{};
-    if (widget.child == null && !_offline && _stack.isNotEmpty) {
-      // Keep the nearest wall route beneath the top of the stack mounted.
-      for (var i = _stack.length - 2; i >= 0; i--) {
-        final candidate = _stack[i];
-        if (candidate is _PhoneWallRoute) {
-          final key = _wallRouteKey(candidate, i + 1);
-          layers[key] = PhoneShellChromeScope(
-            data: chrome,
-            child: _buildWallRoute(candidate, i + 1),
-          );
-          break;
-        }
-      }
-      // Keep zone root / favorites wall root mounted while a secondary route is pushed.
-      final rootKey = _rootRouteKey();
-      final rootWidget = switch (_root) {
-        _PhoneZoneWallRoot(:final zoneId) => _buildZoneWall(zoneId),
-        _PhoneFavRoot() => _buildFavoritesWall(),
-        _PhoneZoneHomeRoot(:final zoneId) => _buildZoneHome(zoneId),
-        _ => null,
-      };
-      if (rootWidget != null) {
-        layers[rootKey] = PhoneShellChromeScope(
-          data: chrome,
-          child: rootWidget,
-        );
+    if (widget.child != null || _offline) {
+      _keptRoots.clear();
+      return const {};
+    }
+    if (_showsRoot && _rootKeepable) {
+      _keptRoots
+        ..remove(activeRouteKey)
+        ..[activeRouteKey] = activeView;
+      while (_keptRoots.length > _maxKeptRoots) {
+        _keptRoots.remove(_keptRoots.keys.first);
       }
     }
-    _preservedViewKeys.removeWhere(
-      (k, _) => k != activeRouteKey && !layers.containsKey(k),
-    );
+    final layers = {..._keptRoots};
+    // Keep the nearest wall route beneath the top of the stack mounted.
+    for (var i = _stack.length - 2; i >= 0; i--) {
+      final candidate = _stack[i];
+      if (candidate is _PhoneWallRoute) {
+        layers[_wallRouteKey(candidate, i + 1)] = _framePage(
+          chrome,
+          _buildWallRoute(candidate, i + 1),
+        );
+        break;
+      }
+    }
     return layers;
   }
 
@@ -1284,17 +1317,22 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     );
   }
 
+  /// Whether [route] is replaced by the offline notice without a network.
+  static bool _needsNetwork(_PhoneRoute route) => switch (route) {
+    _PhoneSettingsRoute() ||
+    _PhoneMobileNetRoute() ||
+    _PhoneStorageLimitRoute() ||
+    _PhoneUsersRoute() ||
+    _PhoneLoginRoute() ||
+    _PhoneVocabRoute() => false,
+    _ => true,
+  };
+
   Widget _buildActiveView() {
     if (widget.child != null) return widget.child!;
     if (_stack.isNotEmpty) {
       final top = _stack.last;
-      if (_offline &&
-          top is! _PhoneSettingsRoute &&
-          top is! _PhoneMobileNetRoute &&
-          top is! _PhoneStorageLimitRoute &&
-          top is! _PhoneUsersRoute &&
-          top is! _PhoneLoginRoute &&
-          top is! _PhoneVocabRoute) {
+      if (_needsNetwork(top) && _offline) {
         return PhoneOfflineNoticePage(
           activeTabId: _activeNavId,
           onSelectTabId: _selectNavId,
@@ -1519,7 +1557,6 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
 
   Widget _buildFavoritesWall() {
     return PhoneWallView(
-      key: _viewKeyFor(const ValueKey('route_root_fav')),
       services: widget.services,
       initialQuery: _defaultWallQuery(const WallScope.favorites()),
       title: '收藏',
@@ -1553,7 +1590,6 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       );
     }
     return PhoneZoneView(
-      key: _viewKeyFor(ValueKey('route_root_zone_home_$effectiveId')),
       services: widget.services,
       zoneId: effectiveId,
       initialScrollOffset: _routeScrollOffset,
@@ -1594,7 +1630,6 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       technology: _routeWallTech,
     );
     return PhoneWallView(
-      key: _viewKeyFor(ValueKey('route_root_zone_wall_${zone.id}')),
       services: widget.services,
       initialQuery: initialQuery,
       title: zone.name,
@@ -1623,13 +1658,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     if (widget.child != null) return const ValueKey('phone_custom_child');
     if (_stack.isNotEmpty) {
       final top = _stack.last;
-      if (_offline &&
-          top is! _PhoneSettingsRoute &&
-          top is! _PhoneMobileNetRoute &&
-          top is! _PhoneStorageLimitRoute &&
-          top is! _PhoneUsersRoute &&
-          top is! _PhoneLoginRoute &&
-          top is! _PhoneVocabRoute) {
+      if (_needsNetwork(top) && _offline) {
         return ValueKey('phone_offline_stack_${_stack.length}');
       }
       final depth = _stack.length;
@@ -1663,10 +1692,17 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       final top = _stack.last;
       return top is _PhoneDetailRoute || top is _PhoneWallRoute;
     }
-    return _root is _PhoneZoneWallRoot ||
-        _root is _PhoneFavRoot ||
-        _root is _PhoneZoneHomeRoot;
+    // A kept page is complete already; only a first visit waits for content.
+    return (_root is _PhoneZoneWallRoot ||
+            _root is _PhoneFavRoot ||
+            _root is _PhoneZoneHomeRoot) &&
+        !_keptRoots.containsKey(_rootRouteKey());
   }
+
+  /// Pages that belong to a tab: the roots, and the offline notice that stands
+  /// in for a pushed page.
+  bool get _showsTabBar =>
+      _stack.isEmpty || (_offline && _needsNetwork(_stack.last));
 
   @override
   Widget build(BuildContext context) {
@@ -1686,7 +1722,13 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
         child: PopScope(
           canPop: _stack.isEmpty && _root is _PhoneHomeRoot && !_drawerOpen,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) _handleBack();
+            if (didPop) return;
+            // An open sheet belongs to the wall, which gets Back first there.
+            if (_wallSheetOpen) {
+              EvMenuChannel.instance.dispatchAction(EvMenuAction.back);
+            } else {
+              _handleBack();
+            }
           },
           child: ListenableBuilder(
             listenable: Listenable.merge(listenables),
@@ -1703,10 +1745,26 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
               );
 
               final activeRouteKey = _activeRouteKey();
+              final waitForReady = _activeRouteWaitsForReady();
+              final activeView = _framePage(chrome, _buildActiveView());
               final preservedLayers = _buildPreservedLayers(
                 chrome,
                 activeRouteKey,
+                activeView,
               );
+              final hostTabBar = widget.child == null;
+
+            final transition = PhonePageTransition(
+              key: const Key('ev_phone_page_transition'),
+              routeKey: activeRouteKey,
+              direction: _navDirection,
+              waitForReady: waitForReady,
+              // A tap on a tab must show its page soon, even if that means a
+              // skeleton first.
+              readyTimeout: Duration(milliseconds: _stack.isEmpty ? 120 : 300),
+              preservedLayers: preservedLayers,
+              child: activeView,
+            );
 
             return KeyedSubtree(
               key: const Key('ev_phone_host'),
@@ -1725,18 +1783,19 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
                         setState(() => _drawerOpen = true);
                       }
                     },
-                    child: PhonePageTransition(
-                      key: const Key('ev_phone_page_transition'),
-                      routeKey: activeRouteKey,
-                      direction: _navDirection,
-                      waitForReady: _activeRouteWaitsForReady(),
-                      preservedLayers: preservedLayers,
-                      child: PhoneShellChromeScope(
-                        data: chrome,
-                        child: _buildActiveView(),
-                      ),
-                    ),
+                    child: hostTabBar
+                        ? PhoneTabBarCoverScope(
+                            cover: _tabBarCover,
+                            child: transition,
+                          )
+                        : transition,
                   ),
+                  if (hostTabBar)
+                    PhoneHostTabBar(
+                      visible: _showsTabBar,
+                      cover: _tabBarCover,
+                      chrome: chrome,
+                    ),
                   PhoneZoneDrawer(
                     open: _drawerOpen,
                     items: _buildDrawerItems(dlProgress),

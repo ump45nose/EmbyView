@@ -1801,9 +1801,26 @@ void main() {
       expect(reopenedModes, [FrameRateMode.off]);
     });
 
+    testWidgets('桌面尺寸没有屏保设置，切到大屏才出现', (tester) async {
+      final env = await _pumpSettings(
+        tester,
+        initialSection: EvSettingsSection.look,
+      );
+      expect(find.text('屏保'), findsNothing);
+      expect(find.byKey(const Key('ev_toggle_screensaver')), findsNothing);
+
+      await env.prefs.update(
+        env.prefs.current.copyWith(uiSize: UiSizePreference.big),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('屏保'), findsOneWidget);
+    });
+
     testWidgets('W4.2: look pane toggles screensaverEnabled and updates screensaverDelay presets immediately', (tester) async {
       final env = await _pumpSettings(
         tester,
+        size: const Size(1920, 1080),
+        initialPrefs: const LocalPreferences(uiSize: UiSizePreference.big),
         initialSection: EvSettingsSection.look,
       );
 

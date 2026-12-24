@@ -13,10 +13,15 @@ class AccountIdleService implements IdleService {
   AccountIdleService({
     required EmbyViewPreferences preferences,
     this.onIdle,
+    this.available,
+    Stream<Object?>? availabilityChanges,
     VoiceInput? voice,
   }) {
     _applyPreferences(preferences.current);
     _preferences = preferences.changes.listen(_applyPreferences);
+    _availability = availabilityChanges?.listen(
+      (_) => _applyPreferences(preferences.current),
+    );
     if (voice != null) {
       _voice = voice.changes.listen(_voiceChanged);
       _voiceChanged(voice.snapshot);
@@ -24,9 +29,15 @@ class AccountIdleService implements IdleService {
   }
 
   final Future<void> Function()? onIdle;
+
+  /// Whether this device shows a screensaver at all under the given settings
+  /// (big-screen layout only); `null` means always. Re-evaluated on preference
+  /// changes and on `availabilityChanges`.
+  final bool Function(LocalPreferences prefs)? available;
   final _elapsed = clock.stopwatch()..start();
   final _changes = StreamController<IdleSnapshot>.broadcast(sync: true);
   late final StreamSubscription<LocalPreferences> _preferences;
+  StreamSubscription<Object?>? _availability;
   StreamSubscription<VoiceSnapshot>? _voice;
   StreamSubscription<PlaybackSnapshot>? _playback;
   int _playbackRevision = 0;
@@ -49,7 +60,8 @@ class AccountIdleService implements IdleService {
   void _applyPreferences(LocalPreferences prefs) {
     if (_closed) return;
     final wasEnabled = _enabled;
-    _enabled = prefs.screensaverEnabled;
+    _enabled =
+        prefs.screensaverEnabled && (available?.call(prefs) ?? true);
     _timeout = prefs.screensaverDelay > Duration.zero
         ? prefs.screensaverDelay
         : const Duration(minutes: 5);
@@ -133,6 +145,7 @@ class AccountIdleService implements IdleService {
     _blockers.clear();
     _publish(false);
     await _preferences.cancel();
+    await _availability?.cancel();
     await _voice?.cancel();
     await _playback?.cancel();
     await _changes.close();

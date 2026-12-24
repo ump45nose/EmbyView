@@ -29,6 +29,7 @@ final class WallLogic extends ChangeNotifier {
   WallState get state => _state;
   WallListing? _listing;
   int _generation = 0, _facetsGeneration = 0;
+  int _quietTurn = 0;
   bool _disposed = false, _hasFacets = false;
   final _queued = <int, Completer<void>>{};
   // Per-query deduplication is independent of physical request slots:
@@ -67,6 +68,76 @@ final class WallLogic extends ChangeNotifier {
 
   Future<void> reload({bool reuseFacets = false}) =>
       _reload(state.query, reuseFacets: reuseFacets);
+
+  /// Re-reads the current listing and the cached pages near the viewport while
+  /// the old ones stay on screen, then swaps them in one step. Used when a kept
+  /// wall is shown again; a failure leaves the shown content untouched. A
+  /// random wall is left alone, since re-reading would reshuffle it.
+  Future<void> refreshQuietly() async {
+    final data = _data;
+    if (_disposed || data == null || state.loading) return;
+    if (_listing == null) return reload();
+    final query = state.query;
+    if (query.sort == WallSort.random) return;
+    final gen = _generation;
+    final turn = ++_quietTurn;
+    bool current() => _current(gen) && turn == _quietTurn;
+    try {
+      final listing = await data.openWall(query);
+      if (!current()) return;
+      final total = listing.info.total;
+      Iterable<int> shownPages() {
+        final focus = _focusPage ?? 0;
+        return state.pages.keys.where(
+          (p) => (p - focus).abs() <= 1 && p * pageSize < total,
+        );
+      }
+
+      final wanted = shownPages().toList();
+      final fresh = Map<int, List<MediaCard>>.fromEntries(
+        await Future.wait([
+          for (final p in wanted)
+            listing
+                .page(
+                  offset: p * pageSize,
+                  limit: math.min(pageSize, total - p * pageSize),
+                )
+                .then(
+                  (page) =>
+                      MapEntry(p, List<MediaCard>.unmodifiable(page.items)),
+                ),
+        ]),
+      );
+      if (!current()) return;
+      // Scrolled on meanwhile: pages that arrived since then are just as new.
+      final pages = {
+        for (final p in shownPages()) p: state.pages[p]!,
+        ...fresh,
+      };
+      final focus = _focusPage;
+      final pending = {..._queued.keys, ..._inFlight.keys};
+      ++_generation;
+      _clearRequests();
+      _focusPage = focus;
+      _recent.addAll(pages.keys);
+      _listing = listing;
+      _emit(
+        state.copyWith(
+          info: WallInfo(
+            total: total,
+            letterOffsets: Map.unmodifiable(listing.info.letterOffsets),
+          ),
+          pages: pages,
+          pageErrors: const {},
+          error: null,
+        ),
+      );
+      if (pages.isEmpty) requestPage(0);
+      pending.forEach(requestPage);
+    } catch (_) {
+      // The shown wall is still valid; the next visit tries again.
+    }
+  }
 
   Future<void> _reload(WallQuery query, {required bool reuseFacets}) async {
     if (_disposed) return;

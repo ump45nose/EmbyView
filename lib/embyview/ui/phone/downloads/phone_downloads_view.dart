@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/media.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../../shell/ev_menu_channel.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../network/phone_mobile_network.dart';
 import '../network/phone_wifi_ask_sheet.dart';
@@ -202,7 +203,8 @@ class PhoneDownloadsView extends StatefulWidget {
   State<PhoneDownloadsView> createState() => _PhoneDownloadsViewState();
 }
 
-class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
+class _PhoneDownloadsViewState extends State<PhoneDownloadsView>
+    with PhoneRouteAware {
   PhoneDownloadsPort? _port;
   String? _selectedSeriesId;
   final Set<String> _expandedSeriesIds = <String>{};
@@ -210,6 +212,7 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
   _MissingItem? _missingItem;
   _MissingItem? _pendingWifiRedownload;
   Object? _menuToken;
+  Widget? _shownPage;
 
   PhoneNetworkMonitor get _networkMonitor =>
       widget.networkMonitor ?? ConnectivityPhoneNetworkMonitor.shared;
@@ -223,6 +226,18 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
       restorePrevious: true,
     );
   }
+
+  // A sheet left open does not wait for the next visit.
+  @override
+  void onRouteHidden() {
+    _pendingDelete = null;
+    _missingItem = null;
+    _pendingWifiRedownload = null;
+    _shownPage = null;
+  }
+
+  @override
+  void onRouteShown() {}
 
   void _bindPort() {
     if (widget.port != null) {
@@ -251,6 +266,7 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
   }
 
   bool _handleBack() {
+    if (routeHidden) return false;
     if (_pendingWifiRedownload != null) {
       setState(() => _pendingWifiRedownload = null);
       return true;
@@ -407,16 +423,20 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
     }
 
     return PopScope(
-      canPop: _pendingWifiRedownload == null &&
-          _missingItem == null &&
-          _pendingDelete == null &&
-          _selectedSeriesId == null,
+      canPop: routeHidden ||
+          _pendingWifiRedownload == null &&
+              _missingItem == null &&
+              _pendingDelete == null &&
+              _selectedSeriesId == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleBack();
       },
       child: ListenableBuilder(
         listenable: port,
         builder: (context, _) {
+          // Progress ticks do not redraw a page nobody sees.
+          final shown = _shownPage;
+          if (routeHidden && shown != null) return shown;
           final Widget? overlay;
           if (_pendingWifiRedownload != null) {
             overlay = PhoneBottomSheetOverlay(
@@ -464,7 +484,7 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
               offline: port.offline,
               now: widget.now?.call(),
             );
-            return PhoneDownloadedSeriesPage(
+            return _shownPage = PhoneDownloadedSeriesPage(
               seriesTitle: selectedGroup.title,
               summary:
                   '${selectedGroup.episodeCount} 集 · ${formatDownloadBytes(selectedGroup.bytes)}',
@@ -501,7 +521,7 @@ class _PhoneDownloadsViewState extends State<PhoneDownloadsView> {
             now: widget.now?.call(),
             showBackgroundDownloadBanner: showBgBanner,
           );
-          return PhoneDownloadsPage(
+          return _shownPage = PhoneDownloadsPage(
             state: state,
             onOpenSettings: widget.onOpenSettings,
             onTapBackgroundDownloadBanner:

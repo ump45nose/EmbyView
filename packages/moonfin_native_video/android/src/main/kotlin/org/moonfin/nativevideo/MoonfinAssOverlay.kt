@@ -27,9 +27,12 @@ import io.github.peerless2012.ass.AssTex
 import io.github.peerless2012.ass.AssTexType
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.parser.AssNoOpSubtitleParser
+import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -185,7 +188,7 @@ class MoonfinAssOverlayView(
     }
 
     // Called while holding the assHandler lock, both from its track listener
-    // and before rendering. Off keeps the last native track identity so
+    // and before rendering, never on the main thread. Off keeps the last native track identity so
     // reselecting it while paused can reuse an unchanged libass image.
     fun syncNativeAssTrack(track: Any?): Boolean {
         val wasActive = primaryAssTrackActive
@@ -709,17 +712,29 @@ private class MoonfinAssParser(
 
 /**
  * Forwards the player callbacks AssHandler acts on under its own monitor.
- * Those callbacks swap the track and resize the renderer from the main
- * thread, so they take the same lock the render itself takes.
+ * Those callbacks swap the track and resize the renderer, so they take the
+ * same lock the render itself takes.
+ *
+ * They arrive on the main thread, which must not wait for that lock: the loader
+ * holds it for hundreds of milliseconds while it starts libass and copies the
+ * system fonts, just as buffering completes. [executor] runs them in order off
+ * the main thread instead.
  */
 @UnstableApi
 class MoonfinAssPlayerListener(
     private val assHandler: AssHandler,
     private val assDialogue: AssDialogueQueue,
     private val overlay: MoonfinAssOverlayView,
+    private val executor: Executor = newSerialExecutor(),
 ) : Player.Listener {
 
+    @Volatile
+    private var mediaItemGeneration = 0
+
+    // Stays on the caller's thread. It drops the previous item's tracks, so it
+    // has to be done before the loader can create the next item's.
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        mediaItemGeneration++
         overlay.stopAwaitingPausedSeekDialogue()
         synchronized(assHandler) {
             assHandler.onMediaItemTransition(mediaItem, reason)
@@ -728,20 +743,32 @@ class MoonfinAssPlayerListener(
     }
 
     override fun onTracksChanged(tracks: Tracks) {
-        val changed = synchronized(assHandler) {
-            assHandler.onTracksChanged(tracks)
-            // Publish ownership before the render executor can read the new
-            // libass track. An unchanged-frame retry has no bitmap to recover.
-            overlay.syncNativeAssTrack(assHandler.track)
+        val generation = mediaItemGeneration
+        executor.execute {
+            val changed = synchronized(assHandler) {
+                // A selection of the previous item says nothing about this one.
+                if (generation != mediaItemGeneration) return@execute
+                assHandler.onTracksChanged(tracks)
+                // Publish ownership before the render executor can read the new
+                // libass track. An unchanged-frame retry has no bitmap to recover.
+                overlay.syncNativeAssTrack(assHandler.track)
+            }
+            if (changed) overlay.redrawCurrentAssFrame()
         }
-        if (changed) overlay.redrawCurrentAssFrame()
     }
 
-    override fun onSurfaceSizeChanged(width: Int, height: Int) {
+    override fun onSurfaceSizeChanged(width: Int, height: Int) = executor.execute {
         synchronized(assHandler) { assHandler.onSurfaceSizeChanged(width, height) }
     }
 
-    override fun onVideoSizeChanged(videoSize: VideoSize) {
+    override fun onVideoSizeChanged(videoSize: VideoSize) = executor.execute {
         synchronized(assHandler) { assHandler.onVideoSizeChanged(videoSize) }
+    }
+
+    private companion object {
+        // The thread ends by itself when idle, so nothing has to shut it down.
+        fun newSerialExecutor(): Executor = ThreadPoolExecutor(
+            1, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue(),
+        ) { Thread(it, "moonfin-ass-events") }.apply { allowCoreThreadTimeOut(true) }
     }
 }

@@ -75,7 +75,7 @@ class PhoneZoneView extends StatefulWidget {
   State<PhoneZoneView> createState() => _PhoneZoneViewState();
 }
 
-class _PhoneZoneViewState extends State<PhoneZoneView> {
+class _PhoneZoneViewState extends State<PhoneZoneView> with PhoneRouteAware {
   final _versions = EvVersionPicker();
   late ZoneLogic _logic;
   final Map<String, bool> _favoriteOverrides = {};
@@ -85,6 +85,7 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
   VoidCallback? _toastAction;
   Timer? _toastTimer;
   bool _reportedRouteReady = false;
+  Widget? _shownPage;
 
   void _reportRouteReadyIfNeeded() {
     if (_reportedRouteReady) return;
@@ -101,6 +102,29 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
   void initState() {
     super.initState();
     _initLogic();
+  }
+
+  @override
+  void onRouteHidden() =>
+      unawaited(_logic.setPlaybackRefreshDeferred(true));
+
+  @override
+  void onRouteShown() => unawaited(_refreshShown());
+
+  /// Favorites and progress may have changed on other pages meanwhile.
+  Future<void> _refreshShown() async {
+    final logic = _logic;
+    final overrides = {..._favoriteOverrides};
+    if (logic.state.stale) {
+      await logic.setPlaybackRefreshDeferred(false);
+    } else {
+      unawaited(logic.setPlaybackRefreshDeferred(false));
+      await logic.load();
+    }
+    if (!mounted || logic != _logic || logic.state.error != null) return;
+    setState(
+      () => _favoriteOverrides.removeWhere((id, v) => overrides[id] == v),
+    );
   }
 
   void _initLogic() {
@@ -398,12 +422,15 @@ class _PhoneZoneViewState extends State<PhoneZoneView> {
     return ListenableBuilder(
       listenable: listenable,
       builder: (context, _) {
+        // Download progress and the like must not rebuild a hidden page.
+        final shown = _shownPage;
+        if (routeHidden && shown != null) return shown;
         final s = _logic.state;
         final pageState = _mapZoneState(s, dpr);
         if (!pageState.loading) {
           _reportRouteReadyIfNeeded();
         }
-        return PhoneHomePage(
+        return _shownPage = PhoneHomePage(
           key: Key('ev_phone_zone_page_${widget.zoneId}'),
           state: pageState,
           activeTabId: widget.zoneId,

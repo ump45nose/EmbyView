@@ -2613,6 +2613,14 @@ Future<EmbyViewEntry> _createMoonfinEntry() async {
         preferences: preferences,
         voice: voice,
         onIdle: immersion.stop,
+        available: (prefs) =>
+            EvSizeClass.resolve(
+              prefs.uiSize,
+              isAndroidTv: androidTv,
+              exitsToLauncher: host?.exitsToLauncher ?? false,
+            ) ==
+            EvSizeClass.big,
+        availabilityChanges: host?.changes,
       );
       final wakelock = PlaybackWakelockBinding();
       final settings = preferences.current;

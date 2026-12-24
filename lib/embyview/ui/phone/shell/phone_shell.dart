@@ -16,6 +16,7 @@ import '../../theme/ev_primitives.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
 import '../kit/phone_motion.dart';
+import '../kit/phone_tab_bar_cover.dart';
 import '../kit/phone_widgets.dart';
 
 export '../../../contracts/preferences.dart' show PhoneTabBarMode;
@@ -119,6 +120,119 @@ class PhoneTopBarConfig {
   final ImageProvider<Object>? profileImage;
   final bool showBackdropFade;
 }
+
+/// The one bottom tab bar shared by all top-level pages. It sits above the page
+/// transition, so the highlight answers a tap at once no matter how long the
+/// page behind it takes, and slides away for secondary pages and sheets.
+class PhoneHostTabBar extends StatefulWidget {
+  const PhoneHostTabBar({
+    super.key,
+    required this.visible,
+    required this.cover,
+    required this.chrome,
+  });
+
+  final bool visible;
+  final PhoneTabBarCover cover;
+  final PhoneShellChromeData chrome;
+
+  @override
+  State<PhoneHostTabBar> createState() => _PhoneHostTabBarState();
+}
+
+class _PhoneHostTabBarState extends State<PhoneHostTabBar>
+    with SingleTickerProviderStateMixin {
+  static const double _height = 64;
+
+  late final AnimationController _controller;
+
+  bool get _wanted =>
+      widget.visible && !widget.cover.covered;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: EvDurations.normal,
+      reverseDuration: EvDurations.fast,
+      value: _wanted ? 1.0 : 0.0,
+    )..addStatusListener((_) {
+        if (mounted) setState(() {});
+      });
+    widget.cover.addListener(_sync);
+  }
+
+  @override
+  void didUpdateWidget(PhoneHostTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.cover, widget.cover)) {
+      oldWidget.cover.removeListener(_sync);
+      widget.cover.addListener(_sync);
+    }
+    _sync();
+  }
+
+  void _sync() {
+    if (PhoneMotion.isDisabled(context)) {
+      _controller.value = _wanted ? 1.0 : 0.0;
+    } else {
+      _wanted ? _controller.forward() : _controller.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.cover.removeListener(_sync);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_controller.isDismissed) return const SizedBox.shrink();
+    final bottom = phoneTabBarBottom(context);
+    final chrome = widget.chrome;
+    // Sliding (not fading) keeps the glass blur intact on the way.
+    return Positioned(
+      left: 20,
+      right: 20,
+      bottom: bottom,
+      child: IgnorePointer(
+        ignoring: !_wanted,
+        child: AnimatedBuilder(
+          animation: _controller,
+          child: PhoneTabBar(
+            tabs: chrome.tabs,
+            activeTabId: chrome.activeTabId,
+            mode: chrome.tabBarMode,
+            onSelect: chrome.onSelectTabId,
+            downloadProgress: chrome.downloadProgress,
+            offlineDim: chrome.offlineDim,
+          ),
+          builder: (context, child) {
+            final t = _controller.status == AnimationStatus.reverse
+                ? EvCurves.soft.transform(_controller.value)
+                : EvCurves.out.transform(_controller.value);
+            return Transform.translate(
+              offset: Offset(
+                0,
+                (1.0 - t) * (_height + bottom + 24.0),
+              ),
+              child: child,
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Distance from the screen bottom to the floating tab bar.
+double phoneTabBarBottom(BuildContext context) => math.max(
+  PhoneMetrics.tabBarBottom,
+  MediaQuery.paddingOf(context).bottom + 8.0,
+);
 
 /// Host-provided navigation chrome state inherited by [PhoneShellScaffold].
 @immutable
@@ -690,8 +804,10 @@ class _NavTabButton extends StatelessWidget {
 
 /// Slide-out zone navigation drawer opened via the top-left drawer button.
 /// Sits below the status bar, lists Home · Favorites · all zones · Downloads.
-/// Animates from the left (`EvDurations.medium`, spring/out) with a fading scrim
-/// (`EvDurations.normal`, soft), and reverses cleanly on dismiss.
+/// Animates from the left (`EvDurations.medium`, spring/out) with a fading scrim,
+/// and reverses cleanly on dismiss. Swiping left anywhere (scrim or panel)
+/// moves the panel with the finger and closes it past the halfway point or on a
+/// left fling; otherwise it settles back open.
 class PhoneZoneDrawer extends StatefulWidget {
   const PhoneZoneDrawer({
     super.key,
@@ -708,28 +824,71 @@ class PhoneZoneDrawer extends StatefulWidget {
   final VoidCallback onDismiss;
   final bool open;
 
+  static const double panelWidth = 264;
+
+  /// Horizontal release speed (logical px/s) that decides open/close on its own.
+  static const double flingVelocity = 365;
+
   @override
   State<PhoneZoneDrawer> createState() => _PhoneZoneDrawerState();
 }
 
 class _PhoneZoneDrawerState extends State<PhoneZoneDrawer>
     with SingleTickerProviderStateMixin {
+  /// Visible fraction of the panel: 0 = off-screen, 1 = fully open. Unbounded so
+  /// the cinema spring may overshoot; easing lives in the animation, which keeps
+  /// the value linear to the finger while dragging.
   late final AnimationController _controller;
   bool _initialized = false;
+  bool _shown = false;
+  bool _dragging = false;
+  bool _closingFromDrag = false;
+
+  /// Panel travel per unit of [_controller]; the extra 5% hides its shadow.
+  static const double _travel = 1.05;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: EvDurations.medium,
-      reverseDuration: EvDurations.normal,
-      value: 0.0,
-    )..addStatusListener((status) {
-        if (status == AnimationStatus.dismissed && mounted) {
-          setState(() {});
-        }
-      });
+    _controller = AnimationController.unbounded(vsync: this, value: 0.0);
+  }
+
+  void _jumpTo(bool open) {
+    _dragging = false;
+    _controller.value = open ? 1.0 : 0.0;
+    _shown = open;
+  }
+
+  void _settle(bool open, {bool fromDrag = false}) {
+    _dragging = false;
+    if (PhoneMotion.isDisabled(context)) {
+      _jumpTo(open);
+      return;
+    }
+    if (open) {
+      _shown = true;
+      unawaited(
+        _controller.animateTo(
+          1.0,
+          duration: fromDrag ? EvDurations.fast : EvDurations.medium,
+          curve: fromDrag ? EvCurves.out : PhoneMotion.emphasizedCurve(context),
+        ),
+      );
+      return;
+    }
+    // The panel is already moving when released, so only the rest of the way is
+    // animated, starting at speed; a tap plays the full eased exit.
+    _controller
+        .animateTo(
+          0.0,
+          duration: fromDrag
+              ? EvDurations.fast * _controller.value.clamp(0.5, 1.0)
+              : EvDurations.normal,
+          curve: fromDrag ? EvCurves.out : EvCurves.out.flipped,
+        )
+        .whenComplete(() {
+          if (mounted && !widget.open) setState(() => _shown = false);
+        });
   }
 
   @override
@@ -737,30 +896,50 @@ class _PhoneZoneDrawerState extends State<PhoneZoneDrawer>
     super.didChangeDependencies();
     if (!_initialized) {
       _initialized = true;
-      if (widget.open) {
-        if (PhoneMotion.isDisabled(context)) {
-          _controller.value = 1.0;
-        } else {
-          _controller.forward();
-        }
-      }
+      if (widget.open) _settle(true);
     } else if (PhoneMotion.isDisabled(context)) {
-      _controller.value = widget.open ? 1.0 : 0.0;
+      _jumpTo(widget.open);
     }
   }
 
   @override
   void didUpdateWidget(PhoneZoneDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.open != oldWidget.open) {
-      if (PhoneMotion.isDisabled(context)) {
-        _controller.value = widget.open ? 1.0 : 0.0;
-      } else if (widget.open) {
-        _controller.forward();
-      } else {
-        _controller.reverse();
-      }
+    if (widget.open == oldWidget.open) return;
+    final releasedByDrag = _closingFromDrag;
+    _closingFromDrag = false;
+    _settle(widget.open, fromDrag: !widget.open && releasedByDrag);
+  }
+
+  void _onDragStart(DragStartDetails _) {
+    _dragging = true;
+    _controller.value = _controller.value.clamp(0.0, 1.0);
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    if (!_dragging) return;
+    _controller.value =
+        (_controller.value +
+                details.delta.dx / (PhoneZoneDrawer.panelWidth * _travel))
+            .clamp(0.0, 1.0);
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    if (!_dragging) return;
+    final velocity = details.primaryVelocity ?? 0;
+    final close = velocity.abs() >= PhoneZoneDrawer.flingVelocity
+        ? velocity < 0
+        : _controller.value < 0.5;
+    if (!close) {
+      _settle(true, fromDrag: true);
+      return;
     }
+    _closingFromDrag = true;
+    widget.onDismiss();
+  }
+
+  void _onDragCancel() {
+    if (_dragging && widget.open) _settle(true, fromDrag: true);
   }
 
   @override
@@ -771,7 +950,7 @@ class _PhoneZoneDrawerState extends State<PhoneZoneDrawer>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.open && _controller.isDismissed) {
+    if (!_shown) {
       return const SizedBox.shrink();
     }
     final theme = EvTheme.of(context);
@@ -781,7 +960,6 @@ class _PhoneZoneDrawerState extends State<PhoneZoneDrawer>
         ? const Color.fromRGBO(250, 249, 245, 0.96)
         : const Color.fromRGBO(24, 24, 28, 0.95);
     const panelRadius = BorderRadius.horizontal(right: Radius.circular(28));
-    final slideCurve = PhoneMotion.emphasizedCurve(context);
 
     final panel = Container(
       decoration: BoxDecoration(
@@ -828,40 +1006,42 @@ class _PhoneZoneDrawerState extends State<PhoneZoneDrawer>
       key: const Key('ev_phone_drawer'),
       child: IgnorePointer(
         ignoring: !widget.open,
-        child: AnimatedBuilder(
-          animation: _controller,
-          child: panel,
-          builder: (context, child) {
-            final v = _controller.value;
-            final scrimOpacity = EvCurves.soft.transform(v).clamp(0.0, 1.0);
-            final slideT = _controller.status == AnimationStatus.reverse
-                ? EvCurves.out.transform(v)
-                : slideCurve.transform(v);
-            return Stack(
-              children: [
-                Positioned.fill(
-                  child: GestureDetector(
-                    key: const Key('ev_phone_drawer_scrim'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onDismiss,
-                    child: ColoredBox(
-                      color: Color.fromRGBO(0, 0, 0, 0.45 * scrimOpacity),
+        child: GestureDetector(
+          onHorizontalDragStart: _onDragStart,
+          onHorizontalDragUpdate: _onDragUpdate,
+          onHorizontalDragEnd: _onDragEnd,
+          onHorizontalDragCancel: _onDragCancel,
+          child: AnimatedBuilder(
+            animation: _controller,
+            child: RepaintBoundary(child: panel),
+            builder: (context, child) {
+              final v = _controller.value;
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: GestureDetector(
+                      key: const Key('ev_phone_drawer_scrim'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onDismiss,
+                      child: ColoredBox(
+                        color: Color.fromRGBO(0, 0, 0, 0.45 * v.clamp(0.0, 1.0)),
+                      ),
                     ),
                   ),
-                ),
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 264,
-                  child: FractionalTranslation(
-                    translation: Offset(-1.05 * (1.0 - slideT), 0),
-                    child: child,
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: PhoneZoneDrawer.panelWidth,
+                    child: FractionalTranslation(
+                      translation: Offset(-_travel * (1.0 - v), 0),
+                      child: child,
+                    ),
                   ),
-                ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1117,42 +1297,44 @@ class PhoneShellScaffold extends StatelessWidget {
     final resolvedProgress = downloadProgress ?? chrome?.downloadProgress;
     final resolvedOffline = offlineDim ?? chrome?.offlineDim ?? false;
     final resolvedTopBar = topBarConfig ?? (showTopBar ? chrome?.topBar : null);
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final tabBottom = math.max(PhoneMetrics.tabBarBottom, bottomInset + 8.0);
+    final ownTabBar = showTabBar && PhoneTabBarCoverScope.maybeOf(context) == null;
 
-    final content = PhoneSystemUiRegion(
-      hasDarkTopBackdrop: hasDarkTopBackdrop,
-      child: ColoredBox(
-        color: theme.bg,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            body,
-            if (resolvedTopBar != null)
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                child: PhoneTopBar(config: resolvedTopBar),
-              ),
-            if (showTabBar && bottomFadeHeight > 0)
-              PhoneBottomFade(height: bottomFadeHeight),
-            if (showTabBar)
-              Positioned(
-                left: 20,
-                right: 20,
-                bottom: tabBottom,
-                child: PhoneTabBar(
-                  tabs: resolvedTabs,
-                  activeTabId: resolvedActiveId,
-                  mode: resolvedMode,
-                  onSelect: resolvedOnSelect,
-                  downloadProgress: resolvedProgress,
-                  offlineDim: resolvedOffline,
+    final content = PhoneTabBarCovering(
+      covering: !showTabBar,
+      child: PhoneSystemUiRegion(
+        hasDarkTopBackdrop: hasDarkTopBackdrop,
+        child: ColoredBox(
+          color: theme.bg,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              body,
+              if (resolvedTopBar != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: PhoneTopBar(config: resolvedTopBar),
                 ),
-              ),
-            ?overlay,
-          ],
+              if (showTabBar && bottomFadeHeight > 0)
+                PhoneBottomFade(height: bottomFadeHeight),
+              if (ownTabBar)
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  bottom: phoneTabBarBottom(context),
+                  child: PhoneTabBar(
+                    tabs: resolvedTabs,
+                    activeTabId: resolvedActiveId,
+                    mode: resolvedMode,
+                    onSelect: resolvedOnSelect,
+                    downloadProgress: resolvedProgress,
+                    offlineDim: resolvedOffline,
+                  ),
+                ),
+              ?overlay,
+            ],
+          ),
         ),
       ),
     );

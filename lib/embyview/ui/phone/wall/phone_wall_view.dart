@@ -8,6 +8,7 @@ import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/wall/wall_logic.dart';
 import '../../icons/ev_icons.dart';
+import '../../shell/ev_menu_channel.dart';
 import '../kit/phone_motion.dart';
 import 'phone_wall_mapping.dart';
 import 'phone_wall_page.dart';
@@ -66,7 +67,7 @@ class PhoneWallView extends StatefulWidget {
   State<PhoneWallView> createState() => _PhoneWallViewState();
 }
 
-class _PhoneWallViewState extends State<PhoneWallView> {
+class _PhoneWallViewState extends State<PhoneWallView> with PhoneRouteAware {
   late WallLogic _logic;
   final ScrollController _scrollController = ScrollController();
   String? _activeLetter;
@@ -79,6 +80,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
   bool _forcedError = false;
   WallQuery? _draftQuery;
   bool _reportedRouteReady = false;
+  late final Object _menuToken;
 
   bool get _canShowSheets => !_forcedError && _logic.state.info != null;
 
@@ -109,7 +111,30 @@ class _PhoneWallViewState extends State<PhoneWallView> {
     _sortSheetOpen = widget.initialSheet == 'sort';
     _filterSheetOpen = widget.initialSheet == 'filter';
     _initLogic();
+    _menuToken = EvMenuChannel.instance.registerHandler(
+      (action, _) => action == EvMenuAction.back && _closeSheet(),
+      restorePrevious: true,
+    );
   }
+
+  /// Back closes an open sheet before it leaves the page.
+  bool _closeSheet() {
+    if (routeHidden || !_lastReportedSheetOpen) return false;
+    setState(() {
+      _sortSheetOpen = false;
+      _filterSheetOpen = false;
+      _zoneSheetOpen = false;
+      _draftQuery = null;
+    });
+    return true;
+  }
+
+  @override
+  void onRouteHidden() {}
+
+  /// The wall may have changed meanwhile (watched, unliked, newly added).
+  @override
+  void onRouteShown() => unawaited(_logic.refreshQuietly());
 
   void _initLogic() {
     _logic = WallLogic(
@@ -146,6 +171,7 @@ class _PhoneWallViewState extends State<PhoneWallView> {
 
   @override
   void dispose() {
+    EvMenuChannel.instance.unregisterHandler(_menuToken);
     if (_lastReportedSheetOpen) {
       _lastReportedSheetOpen = false;
       final cb = widget.onModalSheetOpenChanged;
