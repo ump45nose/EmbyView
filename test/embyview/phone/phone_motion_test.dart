@@ -374,6 +374,34 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
+    testWidgets('转圈按固定步子走，不逐帧抢主线程；移除后不留定时器', (tester) async {
+      await tester.pumpWidget(
+        _wrapPhone(const Center(child: PhonePlayerSpinner())),
+      );
+      double angle() {
+        final m = tester
+            .widget<Transform>(
+              find.descendant(
+                of: find.byType(PhonePlayerSpinner),
+                matching: find.byType(Transform),
+              ),
+            )
+            .transform;
+        return m.entry(1, 0);
+      }
+
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: '两步之间要空出来');
+      final before = angle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pump();
+      expect(angle(), isNot(before));
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('PhonePlayerSpinner stops ticker when TickerMode or animations disabled', (
       tester,
     ) async {

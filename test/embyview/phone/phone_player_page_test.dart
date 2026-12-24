@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
@@ -1366,6 +1367,7 @@ void main() {
     // 松手：按最后目标 seek 1 次，拖动大字层消失，若仍在缓冲则缓冲层正常显示
     await drag.up();
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byKey(const Key('phone_player_seek_overlay')), findsNothing);
     expect(find.byKey(const Key('phone_player_loading')), findsOneWidget);
     expect(session.seekCalls, hasLength(1));
@@ -2215,7 +2217,8 @@ void main() {
       expect(size.height, greaterThanOrEqualTo(48.0));
     }
 
-    // 播中缓冲卡片使用 GPU 隔离的 RotationTransition + RepaintBoundary + BackdropFilter
+    // 播中缓冲卡片带转圈和毛玻璃底
+    await tester.pump(const Duration(milliseconds: 500));
     final loadingCard = find.byKey(const Key('phone_player_loading'));
     expect(loadingCard, findsOneWidget);
     expect(
@@ -2225,7 +2228,7 @@ void main() {
     expect(
       find.descendant(
         of: loadingCard,
-        matching: find.byType(RotationTransition),
+        matching: find.byType(PhonePlayerSpinner),
       ),
       findsOneWidget,
     );
@@ -2473,6 +2476,221 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
+  });
+
+  testWidgets('画面出来后不再盖等待卡片；真卡住半秒才提示，且不和播放按钮叠在一起', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    PlaybackSnapshot snap(
+      PlaybackPhase phase, {
+      bool picture = true,
+      int generation = 1,
+    }) =>
+        PlaybackSnapshot(
+          generation: generation,
+          target: const PlayTarget(itemId: 'm_1'),
+          phase: phase,
+          firstFrameLatency: picture ? const Duration(seconds: 1) : null,
+          position: const Duration(minutes: 3),
+          duration: const Duration(minutes: 45),
+        );
+    final session = _FakePlaybackSession(
+      snap(PlaybackPhase.opening, picture: false),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: FakePreferences(),
+            accounts: FakeAccounts(),
+          ),
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+          initialControlsVisible: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    final loading = find.byKey(const Key('phone_player_loading'));
+    bool centerShown() => find
+        .byKey(const Key('phone_player_center_controls'))
+        .evaluate()
+        .isNotEmpty;
+    expect(loading, findsOneWidget);
+
+    // 画面已出、播放器还没报「在播」：不盖卡片，按钮已是暂停样子。
+    session.emit(snap(PlaybackPhase.opening));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(loading, findsNothing);
+    expect(
+      tester
+          .widget<PhonePlayerControlsOverlay>(
+            find.byType(PhonePlayerControlsOverlay),
+          )
+          .isPlaying,
+      isTrue,
+    );
+    session.emit(snap(PlaybackPhase.playing));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(loading, findsNothing);
+    expect(centerShown(), isTrue);
+
+    // 一闪而过的缓冲不提示；超过半秒才提示，中间按钮让开。
+    session.emit(snap(PlaybackPhase.buffering));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(loading, findsNothing);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(loading, findsOneWidget);
+    expect(centerShown(), isFalse);
+    session.emit(snap(PlaybackPhase.playing));
+    await tester.pump();
+    await tester.pump();
+    expect(loading, findsNothing);
+    expect(centerShown(), isTrue);
+
+    // 换到下一集重新计时，不接着上一集的等待算。
+    session.emit(snap(PlaybackPhase.buffering));
+    await tester.pump(const Duration(milliseconds: 400));
+    session.emit(snap(PlaybackPhase.opening, generation: 2));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(loading, findsNothing);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(loading, findsOneWidget);
+  });
+
+  testWidgets('缓冲百分比按真正的开播线计算，满了提示马上开始', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    PlaybackSnapshot snap({
+      required int fromMs,
+      required int aheadMs,
+      bool started = false,
+      PlaybackPhase? phase,
+      Duration? startAt,
+    }) => PlaybackSnapshot(
+      generation: 1,
+      target: PlayTarget(itemId: 'm_1', startAt: startAt),
+      phase:
+          phase ??
+          (started ? PlaybackPhase.buffering : PlaybackPhase.opening),
+      firstFrameLatency: started ? const Duration(milliseconds: 120) : null,
+      position: Duration(milliseconds: fromMs),
+      duration: const Duration(minutes: 45),
+      bufferedUntil: Duration(
+        milliseconds:
+            (started ? fromMs : startAt?.inMilliseconds ?? fromMs) + aheadMs,
+      ),
+    );
+
+    final session = _FakePlaybackSession(
+      snap(fromMs: 600000, aheadMs: 900000, phase: PlaybackPhase.preparing),
+    );
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerPage(
+          session: session,
+          services: EmbyViewServices(
+            preferences: FakePreferences(),
+            accounts: FakeAccounts(),
+          ),
+          platformBridge: _FakePlatformBridge(),
+          platformCoordinator: PhonePlayerPlatformCoordinator(),
+        ),
+      ),
+    );
+    await tester.pump();
+    // 还在取地址：不拿上一部的数字充数。
+    expect(find.text('缓冲中…'), findsOneWidget);
+
+    Future<void> show(PlaybackSnapshot next, String label) async {
+      session.emit(next);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(label), findsOneWidget);
+    }
+
+    // 开播只等 1 秒数据。
+    await show(snap(fromMs: 600000, aheadMs: 0), '缓冲中…');
+    await show(snap(fromMs: 600000, aheadMs: 500), '缓冲 50%');
+    await show(snap(fromMs: 600000, aheadMs: 4000), '马上开始');
+    // 从中途开始、位置还没报上来时，以要开始的位置为准。
+    await show(
+      snap(fromMs: 0, aheadMs: 250, startAt: const Duration(minutes: 10)),
+      '缓冲 25%',
+    );
+    // 播放中卡住后要攒够 2 秒才继续；画面上的卡片等半秒才出。
+    session.emit(snap(fromMs: 600000, aheadMs: 500, started: true));
+    await tester.pump(const Duration(milliseconds: 600));
+    await show(snap(fromMs: 600000, aheadMs: 500, started: true), '缓冲 25%');
+    await show(snap(fromMs: 600000, aheadMs: 2000, started: true), '马上开始');
+    // 续播后拖回片头：从当前位置算，不再看当初的续播点。
+    await show(
+      snap(
+        fromMs: 0,
+        aheadMs: 1000,
+        started: true,
+        startAt: const Duration(minutes: 10),
+      ),
+      '缓冲 50%',
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await session.close();
+  });
+
+  testWidgets('开播等待页的背景只模糊一次，不逐帧重算', (tester) async {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawRect(
+      const Rect.fromLTWH(0, 0, 64, 36),
+      Paint()..color = const Color(0xFF3366CC),
+    );
+    final picture = recorder.endRecording();
+    final source = picture.toImageSync(64, 36);
+    picture.dispose();
+    final bytes = (await tester.runAsync(
+      () => source.toByteData(format: ui.ImageByteFormat.png),
+    ))!;
+    source.dispose();
+    final backdrop = MemoryImage(bytes.buffer.asUint8List());
+
+    await tester.pumpWidget(
+      wrapLandscape(
+        PhonePlayerLoadingOverlay(
+          title: '影片',
+          bufferPercent: 40,
+          backdrop: backdrop,
+        ),
+      ),
+    );
+    final blurred = find.descendant(
+      of: find.byType(PhonePlayerBlurredBackdrop),
+      matching: find.byType(RawImage),
+    );
+    for (var i = 0; i < 20 && blurred.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    final first = tester.widget<RawImage>(blurred).image;
+    expect(first, isNotNull);
+    expect(
+      find.descendant(
+        of: find.byType(PhonePlayerBlurredBackdrop),
+        matching: find.byType(ImageFiltered),
+      ),
+      findsNothing,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.widget<RawImage>(blurred).image, same(first));
+
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('W4.2-R1 A.4 普通缓冲期间点击中央播放键调用 pause 而非 resume', (tester) async {

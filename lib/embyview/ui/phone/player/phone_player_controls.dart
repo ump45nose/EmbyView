@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
+import 'dart:ui' as ui show Image;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/common.dart';
@@ -635,6 +638,7 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
     this.leftButtons = const [],
     this.rightButtons = const [],
     this.showCenterControls = true,
+    this.loading = false,
     this.chapters = const [],
     this.introRange,
     this.showSkipIntro = false,
@@ -662,6 +666,9 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
   final List<PhonePlayerBarButtonData> leftButtons;
   final List<PhonePlayerBarButtonData> rightButtons;
   final bool showCenterControls;
+
+  /// The loading card sits where the center buttons are, so they leave at once.
+  final bool loading;
   final List<ChapterMark> chapters;
   final TimeRange? introRange;
   final bool showSkipIntro;
@@ -730,7 +737,8 @@ class PhonePlayerControlsOverlay extends StatelessWidget {
         Align(
           alignment: const Alignment(0, -0.12),
           child: _CenterControlsFadeSlot(
-            visible: showCenterControls,
+            visible: showCenterControls && !loading,
+            instant: loading,
             child: Row(
               key: const Key('phone_player_center_controls'),
               mainAxisSize: MainAxisSize.min,
@@ -961,9 +969,11 @@ class _CenterControlsFadeSlot extends StatefulWidget {
   const _CenterControlsFadeSlot({
     required this.visible,
     required this.child,
+    this.instant = false,
   });
 
   final bool visible;
+  final bool instant;
   final Widget child;
 
   @override
@@ -989,7 +999,7 @@ class _CenterControlsFadeSlotState extends State<_CenterControlsFadeSlot>
   void didUpdateWidget(_CenterControlsFadeSlot oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible != widget.visible) {
-      if (PhoneMotion.isDisabled(context)) {
+      if (widget.instant || PhoneMotion.isDisabled(context)) {
         _ctrl.value = widget.visible ? 1.0 : 0.0;
       } else if (widget.visible) {
         _ctrl.forward();
@@ -1990,34 +2000,25 @@ class PhonePlayerBlurredBackdrop extends StatelessWidget {
   final ImageProvider<Object>? backdrop;
   final double dimAlpha;
 
+  static const Color _fill = Color(0xFF0E0E12);
+
   @override
   Widget build(BuildContext context) {
+    final image = backdrop;
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (backdrop != null)
-            Transform.scale(
-              scale: 1.1,
-              child: EvTheme.blurEnabledOf(context)
-                  ? ImageFiltered(
-                      imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-                      child: Image(
-                        image: backdrop!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) =>
-                            const ColoredBox(color: Color(0xFF0E0E12)),
-                      ),
-                    )
-                  : Image(
-                      image: backdrop!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) =>
-                          const ColoredBox(color: Color(0xFF0E0E12)),
-                    ),
-            )
+          if (image == null)
+            const ColoredBox(color: _fill)
+          else if (EvTheme.blurEnabledOf(context))
+            _BlurredOnceImage(image: image, fallbackColor: _fill)
           else
-            const ColoredBox(color: Color(0xFF0E0E12)),
+            Image(
+              image: image,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => const ColoredBox(color: _fill),
+            ),
           ColoredBox(color: Color.fromRGBO(0, 0, 0, dimAlpha)),
         ],
       ),
@@ -2025,8 +2026,102 @@ class PhonePlayerBlurredBackdrop extends StatelessWidget {
   }
 }
 
-/// GPU-composited circular loading spinner (`RotationTransition` over a static
-/// [CustomPaint] inside a [RepaintBoundary], zero per-frame repaints).
+/// A cover image blurred a single time into a small bitmap and then stretched.
+/// A live full-screen blur would be recomputed for every spinner frame, just
+/// when the decoder is starting and the GPU has nothing to spare.
+class _BlurredOnceImage extends StatefulWidget {
+  const _BlurredOnceImage({required this.image, required this.fallbackColor});
+
+  final ImageProvider<Object> image;
+  final Color fallbackColor;
+
+  @override
+  State<_BlurredOnceImage> createState() => _BlurredOnceImageState();
+}
+
+class _BlurredOnceImageState extends State<_BlurredOnceImage> {
+  /// Detail finer than the blur is thrown away anyway, so a small bitmap looks
+  /// the same; this matches a blur of 30 dp on a landscape phone.
+  static const int _width = 192;
+  static const double _sigma = 6;
+
+  ImageStream? _stream;
+  late final ImageStreamListener _listener = ImageStreamListener(
+    _onImage,
+    onError: (_, _) {},
+  );
+  ui.Image? _blurred;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(_BlurredOnceImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.image != widget.image) _resolve();
+  }
+
+  void _resolve() {
+    final next = ResizeImage(
+      widget.image,
+      width: _width,
+    ).resolve(createLocalImageConfiguration(context));
+    if (next.key == _stream?.key) return;
+    _stream?.removeListener(_listener);
+    _stream = next..addListener(_listener);
+  }
+
+  void _onImage(ImageInfo info, bool _) {
+    final source = info.image;
+    final recorder = PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawImage(
+      source,
+      Offset.zero,
+      Paint()
+        ..imageFilter = ImageFilter.blur(
+          sigmaX: _sigma,
+          sigmaY: _sigma,
+          tileMode: TileMode.clamp,
+        ),
+    );
+    final picture = recorder.endRecording();
+    final blurred = picture.toImageSync(source.width, source.height);
+    picture.dispose();
+    info.dispose();
+    if (!mounted) {
+      blurred.dispose();
+      return;
+    }
+    final previous = _blurred;
+    setState(() => _blurred = blurred);
+    previous?.dispose();
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener);
+    _blurred?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blurred = _blurred;
+    if (blurred == null) return ColoredBox(color: widget.fallbackColor);
+    return RawImage(
+      image: blurred,
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.medium,
+    );
+  }
+}
+
+/// Circular loading spinner: a static ring turned in small steps, about 30 a
+/// second, inside a [RepaintBoundary].
 class PhonePlayerSpinner extends StatefulWidget {
   const PhonePlayerSpinner({
     super.key,
@@ -2047,45 +2142,52 @@ class PhonePlayerSpinner extends StatefulWidget {
   State<PhonePlayerSpinner> createState() => _PhonePlayerSpinnerState();
 }
 
-class _PhonePlayerSpinnerState extends State<PhonePlayerSpinner>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
+class _PhonePlayerSpinnerState extends State<PhonePlayerSpinner> {
+  static const _period = Duration(milliseconds: 800);
+  static const _step = Duration(milliseconds: 33);
 
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 800),
-    );
-  }
+  final _turns = ValueNotifier<double>(0);
+  final _clock = Stopwatch();
+  Timer? _timer;
 
-  void _syncTicker() {
-    final disabled = PhoneMotion.isDisabled(context);
-    final tickerEnabled = TickerMode.valuesOf(context).enabled;
-    final shouldRun = widget.animate && !disabled && tickerEnabled;
-    if (shouldRun) {
-      if (!_ctrl.isAnimating) _ctrl.repeat();
-    } else if (_ctrl.isAnimating) {
-      _ctrl.stop();
+  // Stepped by a timer, not a ticker. The video view makes Flutter draw on the
+  // platform's main thread; a ticker asks for the next frame before this one is
+  // out, and when a frame takes longer than a refresh the window never gets its
+  // turn to show any of them: the ring stands still while we draw it.
+  void _syncTimer() {
+    final run = widget.animate &&
+        !PhoneMotion.isDisabled(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (!run) {
+      _timer?.cancel();
+      _timer = null;
+      _clock.stop();
+      return;
     }
+    _clock.start();
+    _timer ??= Timer.periodic(_step, (_) {
+      if (!SchedulerBinding.instance.framesEnabled) return;
+      _turns.value =
+          (_clock.elapsedMicroseconds / _period.inMicroseconds) % 1.0;
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncTicker();
+    _syncTimer();
   }
 
   @override
   void didUpdateWidget(PhonePlayerSpinner oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncTicker();
+    _syncTimer();
   }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _timer?.cancel();
+    _turns.dispose();
     super.dispose();
   }
 
@@ -2101,7 +2203,12 @@ class _PhonePlayerSpinnerState extends State<PhonePlayerSpinner>
     );
     return RepaintBoundary(
       child: widget.animate
-          ? RotationTransition(turns: _ctrl, child: ring)
+          ? ValueListenableBuilder<double>(
+              valueListenable: _turns,
+              builder: (_, turns, child) =>
+                  Transform.rotate(angle: turns * 2 * math.pi, child: child),
+              child: ring,
+            )
           : ring,
     );
   }
@@ -2177,7 +2284,13 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = EvTheme.of(context);
-    final label = bufferPercent != null ? '缓冲 $bufferPercent%' : '正在缓冲';
+    final percent = bufferPercent;
+    // Nothing has arrived yet: a number standing at zero looks stuck.
+    final label = percent == null || percent <= 0
+        ? '缓冲中…'
+        : percent >= 100
+        ? '马上开始'
+        : '缓冲 $percent%';
     if (!showBackdrop) {
       // Matches `.pbuf` (proto.css:2254-2256): centered frosted glass card
       // (border-radius: 1rem, padding: 18×24, 32×32 warm-accent spinner).
@@ -2238,7 +2351,7 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
               PhonePlayerSpinner(animate: animate),
               const SizedBox(height: 14),
               Text(
-                bufferPercent != null ? '缓冲 $bufferPercent%' : '缓冲中…',
+                label,
                 style: theme
                     .bodyStyle(
                       15,

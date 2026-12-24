@@ -409,13 +409,14 @@ void main() {
       await tester.longPress(find.byKey(const Key('ev_phone_dl_item_m_done')));
       await tester.pump();
       expect(find.byKey(const Key('ev_phone_download_delete_sheet')), findsOneWidget);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ev_phone_download_delete_cancel')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(port.deletedIds, isEmpty);
 
       // Long-press again -> confirm deletes
       await tester.longPress(find.byKey(const Key('ev_phone_dl_item_m_done')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ev_phone_download_delete_confirm')));
       await tester.pump();
       expect(port.deletedIds, ['m_done']);

@@ -291,6 +291,133 @@ void main() {
     },
   );
 
+  group('海报墙静默刷新', () {
+    test('旧内容留在屏上，新内容取齐后一次换上', () async {
+      final logic = makeWall();
+      final old = await initial(logic);
+      old.finish(0);
+      await tick();
+      final seen = <bool>[];
+      logic.addListener(() => seen.add(logic.state.loading));
+
+      final refresh = logic.refreshQuietly();
+      final fresh = _Listing('new');
+      data.listings.last.complete(fresh);
+      await tick();
+      expect(logic.cardAt(0)!.id, 'old-0');
+      expect(seen, isEmpty);
+      fresh.finish(0);
+      await refresh;
+      expect(logic.cardAt(0)!.id, 'new-0');
+      expect(seen, [false]);
+      expect(data.facets, hasLength(1), reason: '筛选项不重取');
+    });
+
+    test('失败保留原内容；期间换了排序则丢弃结果', () async {
+      final logic = makeWall();
+      final old = await initial(logic);
+      old.finish(0);
+      await tick();
+
+      final failed = logic.refreshQuietly();
+      data.listings.last.completeError(StateError('offline'));
+      await failed;
+      expect(logic.cardAt(0)!.id, 'old-0');
+      expect(logic.state.error, isNull);
+
+      final stale = logic.refreshQuietly();
+      final staleListing = _Listing('stale');
+      final staleRequest = data.listings.last;
+      unawaited(logic.applyQuery(query(sort: WallSort.year)));
+      staleRequest.complete(staleListing);
+      await stale;
+      expect(staleListing.calls, isEmpty);
+      expect(logic.state.query.sort, WallSort.year);
+    });
+
+    test('刷新时还没取到的页，换上新列表后接着取', () async {
+      final logic = makeWall();
+      final old = await initial(logic);
+      old.finish(0);
+      await tick();
+      logic.requestPage(3);
+      await tick();
+      expect(old.calls.last, (30, 10));
+
+      final refresh = logic.refreshQuietly();
+      final fresh = _Listing('new');
+      data.listings.last.complete(fresh);
+      await tick();
+      fresh.finish(0);
+      await refresh;
+      await tick();
+      expect(fresh.calls, contains((30, 10)));
+    });
+
+    test('刷新期间翻到别处并已取到的页不会被清掉', () async {
+      final logic = makeWall();
+      final old = await initial(logic);
+      old.finish(0);
+      await tick();
+
+      final refresh = logic.refreshQuietly();
+      final fresh = _Listing('new');
+      data.listings.last.complete(fresh);
+      await tick();
+      logic.keepPagesNear(4);
+      logic.requestPage(4);
+      await tick();
+      old.finish(40);
+      await tick();
+      expect(logic.cardAt(40)!.id, 'old-40');
+
+      fresh.finish(0);
+      await refresh;
+      expect(logic.cardAt(40), isNotNull);
+      expect(logic.cardAt(0)!.id, 'new-0');
+    });
+
+    test('连着刷新两次，以后一次为准', () async {
+      final logic = makeWall();
+      final old = await initial(logic);
+      old.finish(0);
+      await tick();
+
+      final first = logic.refreshQuietly();
+      final firstListing = _Listing('first');
+      final firstRequest = data.listings.last;
+      final second = logic.refreshQuietly();
+      final secondListing = _Listing('second');
+      data.listings.last.complete(secondListing);
+      firstRequest.complete(firstListing);
+      await tick();
+      expect(firstListing.calls, isEmpty);
+      secondListing.finish(0);
+      await Future.wait([first, second]);
+      expect(logic.cardAt(0)!.id, 'second-0');
+    });
+
+    test('随机排序不重取，免得回来时顺序全变', () async {
+      final logic = makeWall();
+      final old = await initial(logic);
+      old.finish(0);
+      await tick();
+      final sorted = logic.applyQuery(query(sort: WallSort.random));
+      final random = _Listing('random');
+      data.listings.last.complete(random);
+      await tick();
+      random.finish(0);
+      await tick();
+      final before = data.listings.length;
+      await logic.refreshQuietly();
+      expect(data.listings, hasLength(before));
+      for (final f in data.facets.where((f) => !f.isCompleted)) {
+        f.complete(const WallFacets());
+      }
+      await sorted;
+    });
+  });
+
   test('C4.2 in-flight requests occupy slots across query changes', () async {
     final logic = makeWall();
     final old = await initial(logic);

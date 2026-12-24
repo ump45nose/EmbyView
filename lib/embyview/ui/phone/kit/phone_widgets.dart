@@ -12,6 +12,7 @@ import '../../theme/ev_primitives.dart';
 import '../../theme/ev_theme.dart';
 import 'phone_metrics.dart';
 import 'phone_motion.dart';
+import 'phone_tab_bar_cover.dart';
 
 /// Linear stroke play triangle matching the stroke weight of other list icons
 /// in both cinema and paper themes (unlike solid [EvIcons.play]).
@@ -2231,7 +2232,7 @@ class _PhoneBottomSheetOverlayState extends State<PhoneBottomSheetOverlay>
       widget.onDismiss!();
       return;
     }
-    _dismissing = true;
+    setState(() => _dismissing = true);
     _controller.reverse();
   }
 
@@ -2310,49 +2311,52 @@ class _PhoneBottomSheetOverlayState extends State<PhoneBottomSheetOverlay>
     );
 
     return Positioned.fill(
-      child: IgnorePointer(
-        ignoring: !widget.visible || _dismissing,
-        child: AnimatedBuilder(
-          animation: _controller,
-          child: sheetCard,
-          builder: (context, child) {
-            final v = _controller.value;
-            final scrimAlpha = 0.40 * EvCurves.soft.transform(v).clamp(0.0, 1.0);
-            final curveT = _controller.status == AnimationStatus.reverse
-                ? EvCurves.soft.transform(v)
-                : enterCurve.transform(v);
-            final slideY = (1.0 - curveT).clamp(0.0, 1.0);
-            final scale = 0.96 + 0.04 * curveT.clamp(0.0, 1.08);
-            final opacity = EvCurves.soft.transform((v * 1.6).clamp(0.0, 1.0));
-            return Stack(
-              children: [
-                Positioned.fill(
-                  child: GestureDetector(
-                    onTap: _handleScrimTap,
-                    child: ColoredBox(
-                      color: Color.fromRGBO(0, 0, 0, scrimAlpha),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Opacity(
-                    opacity: opacity.clamp(0.0, 1.0),
-                    child: FractionalTranslation(
-                      translation: Offset(0, slideY * 0.35),
-                      child: Transform.scale(
-                        scale: scale,
-                        alignment: Alignment.bottomCenter,
-                        child: child,
+      child: PhoneTabBarCovering(
+        covering: widget.visible && !_dismissing,
+        child: IgnorePointer(
+          ignoring: !widget.visible || _dismissing,
+          child: AnimatedBuilder(
+            animation: _controller,
+            child: sheetCard,
+            builder: (context, child) {
+              final v = _controller.value;
+              final scrimAlpha = 0.40 * EvCurves.soft.transform(v).clamp(0.0, 1.0);
+              final curveT = _controller.status == AnimationStatus.reverse
+                  ? EvCurves.soft.transform(v)
+                  : enterCurve.transform(v);
+              final slideY = (1.0 - curveT).clamp(0.0, 1.0);
+              final scale = 0.96 + 0.04 * curveT.clamp(0.0, 1.08);
+              final opacity = EvCurves.soft.transform((v * 1.6).clamp(0.0, 1.0));
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: GestureDetector(
+                      onTap: _handleScrimTap,
+                      child: ColoredBox(
+                        color: Color.fromRGBO(0, 0, 0, scrimAlpha),
                       ),
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Opacity(
+                      opacity: opacity.clamp(0.0, 1.0),
+                      child: FractionalTranslation(
+                        translation: Offset(0, slideY * 0.35),
+                        child: Transform.scale(
+                          scale: scale,
+                          alignment: Alignment.bottomCenter,
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );

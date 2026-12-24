@@ -9,6 +9,7 @@ import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/home/home_logic.dart';
 import '../../components/components.dart';
 import '../../detail/ev_version_picker.dart';
+import '../kit/phone_motion.dart';
 import 'phone_home_mapping.dart';
 import 'phone_home_page.dart';
 
@@ -81,7 +82,8 @@ class PhoneHomeView extends StatefulWidget {
   State<PhoneHomeView> createState() => _PhoneHomeViewState();
 }
 
-class _PhoneHomeViewState extends State<PhoneHomeView> {
+class _PhoneHomeViewState extends State<PhoneHomeView>
+    with PhoneRouteAware {
   final _versions = EvVersionPicker();
   late HomeLogic _logic;
   List<ZoneTile> _lastNotifiedZones = const [];
@@ -93,6 +95,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
   VoidCallback? _toastAction;
   Timer? _toastTimer;
   StreamSubscription<LocalPreferences>? _prefsSub;
+  Widget? _shownPage;
 
   DownloadsLogic? get _downloads =>
       widget.downloadsLogic ?? DownloadsLogic.current;
@@ -105,6 +108,12 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
       if (mounted) setState(() {});
     });
   }
+
+  @override
+  void onRouteHidden() => _logic.setVisible(false);
+
+  @override
+  void onRouteShown() => _logic.setVisible(true);
 
   void _initLogic() {
     _logic = HomeLogic(
@@ -358,6 +367,9 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
     return ListenableBuilder(
       listenable: listenable,
       builder: (context, _) {
+        // Download progress and the like must not rebuild a hidden page.
+        final shown = _shownPage;
+        if (routeHidden && shown != null) return shown;
         final s = _logic.state;
         final pageState = mapPhoneHomeState(
           home: s.home,
@@ -384,7 +396,7 @@ class _PhoneHomeViewState extends State<PhoneHomeView> {
         if (!pageState.loading) {
           _notifyInitialContentReady(hero?.backdrop);
         }
-        return PhoneHomePage(
+        return _shownPage = PhoneHomePage(
           state: pageState,
           initialScrollOffset: widget.initialScrollOffset,
           onSelectTabId: widget.onSelectTabId,

@@ -3669,7 +3669,7 @@ class PlaybackManager implements AudioOwnable {
     }
 
     if (sessionToken != _playbackSessionToken) {
-      _cleanupPreemptedSession(item, resolution);
+      _cleanupPreemptedSession(item, resolution, startPosition);
       return;
     }
     autoPlay = autoPlayIntent?.call() ?? autoPlay;
@@ -3701,7 +3701,7 @@ class PlaybackManager implements AudioOwnable {
       if (again == null) return;
       resolution = again;
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
     }
@@ -3715,7 +3715,7 @@ class PlaybackManager implements AudioOwnable {
         resolution.playMethod == StreamPlayMethod.transcode) {
       measuredBitrate ??= await autoBitrateProvider!();
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
       final cap = measuredBitrate == null || measuredBitrate <= 0
@@ -3732,7 +3732,7 @@ class PlaybackManager implements AudioOwnable {
         if (again == null) return;
         resolution = again;
         if (sessionToken != _playbackSessionToken) {
-          _cleanupPreemptedSession(item, resolution);
+          _cleanupPreemptedSession(item, resolution, startPosition);
           return;
         }
       }
@@ -3751,7 +3751,7 @@ class PlaybackManager implements AudioOwnable {
       if (again == null) return;
       resolution = again;
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
     }
@@ -4024,14 +4024,14 @@ class PlaybackManager implements AudioOwnable {
       final readAutoPlayIntent = autoPlayIntent;
       if (readAutoPlayIntent == null) return true;
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return false;
       }
 
       var desiredAutoPlay = readAutoPlayIntent();
       while (desiredAutoPlay != autoPlay) {
         if (sessionToken != _playbackSessionToken) {
-          _cleanupPreemptedSession(item, resolution);
+          _cleanupPreemptedSession(item, resolution, startPosition);
           return false;
         }
         if (desiredAutoPlay) {
@@ -4040,7 +4040,7 @@ class PlaybackManager implements AudioOwnable {
           await _backend!.pause();
         }
         if (sessionToken != _playbackSessionToken) {
-          _cleanupPreemptedSession(item, resolution);
+          _cleanupPreemptedSession(item, resolution, startPosition);
           return false;
         }
         autoPlay = desiredAutoPlay;
@@ -4097,7 +4097,7 @@ class PlaybackManager implements AudioOwnable {
       );
       await _arbiter?.acquire(AudioProducer.mainPlayback);
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
       if (autoPlayIntent != null) {
@@ -4117,7 +4117,7 @@ class PlaybackManager implements AudioOwnable {
             : Duration.zero,
       );
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
       if (autoPlayIntent != null &&
@@ -4125,12 +4125,12 @@ class PlaybackManager implements AudioOwnable {
         return;
       }
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
       await _syncBackendRepeatModeIfSupported();
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
       if (_backend!.requiresStartupMediaReadyCheck) {
@@ -4151,7 +4151,7 @@ class PlaybackManager implements AudioOwnable {
         mediaReady = true;
       }
       if (sessionToken != _playbackSessionToken) {
-        _cleanupPreemptedSession(item, resolution);
+        _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
     } catch (e, st) {
@@ -4165,7 +4165,7 @@ class PlaybackManager implements AudioOwnable {
     }
 
     if (sessionToken != _playbackSessionToken) {
-      _cleanupPreemptedSession(item, resolution);
+      _cleanupPreemptedSession(item, resolution, startPosition);
       return;
     }
 
@@ -4325,7 +4325,7 @@ class PlaybackManager implements AudioOwnable {
       return;
     }
     if (sessionToken != _playbackSessionToken) {
-      _cleanupPreemptedSession(item, resolution);
+      _cleanupPreemptedSession(item, resolution, startPosition);
       return;
     }
 
@@ -6300,14 +6300,20 @@ class PlaybackManager implements AudioOwnable {
     }
   }
 
-  void _cleanupPreemptedSession(dynamic item, StreamResolutionResult? resolution) {
+  /// Nothing was watched, so the stop repeats [startPosition]: reporting zero
+  /// would make the server forget where the viewer had left off.
+  void _cleanupPreemptedSession(
+    dynamic item,
+    StreamResolutionResult? resolution,
+    Duration startPosition,
+  ) {
     if (item != null && resolution != null) {
       unawaited(
         _service
             ?.onPlaybackStop(
               item,
               resolution,
-              Duration.zero,
+              startPosition,
               releaseLiveStream: _claimLiveStreamRelease(resolution),
             )
             .catchError((_) => null),
