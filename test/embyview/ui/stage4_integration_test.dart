@@ -241,6 +241,21 @@ class _FakeWallListing implements WallListing {
       Page(items: offset == 0 ? items : const [], total: items.length);
 }
 
+class _LateFirstPageData extends _FakeData implements WallListing {
+  _LateFirstPageData(super.prefs);
+  final firstPage = Completer<void>();
+  final offsets = <int>[];
+
+  @override Future<WallListing> openWall(WallQuery query) async => this;
+  @override WallInfo get info => const WallInfo(total: 80);
+  @override
+  Future<Page<MediaCard>> page({required int offset, required int limit}) async {
+    offsets.add(offset);
+    if (offset == 0) await firstPage.future;
+    return Page(items: [for (var i = offset; i < offset + limit; i++) _card('w$i', '片 $i', libraryId: 'movie')], total: 80);
+  }
+}
+
 class _FakeData implements EmbyViewData {
   _FakeData(this.prefs, {this.owner = 'alice'});
   final EmbyViewPreferences prefs;
@@ -984,6 +999,42 @@ void main() {
       expect(find.byType(EvZonePage), findsNothing);
       expect(focusIn(EvWallPage), isTrue);
       expect(focusIn(EvCard), isTrue);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async { await prefs.close(); await accounts.close(); await immersion.close(); });
+    }
+  });
+
+  testWidgets('a remote gets the first poster even when the second page of a wall arrives first', (tester) async {
+    await _setViewport(tester);
+    final prefs = _FakePrefs();
+    final accounts = _FakeAccounts(sessionId: 'sess-late-first-page');
+    final immersion = _FakeImmersion();
+    final data = _LateFirstPageData(prefs);
+    final services = EmbyViewServices(
+      preferences: prefs, accounts: accounts, sessionId: 'sess-late-first-page',
+      data: data, playback: _FakePlayback(), immersion: immersion,
+    );
+    String? focusedCard() => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EvCard>()?.card.id;
+    try {
+      await tester.pumpWidget(_appShell(buildStageFourTestShell(services: services)));
+      await _pumpFrames(tester, 200);
+      final shell = EvScope.of(tester.element(find.byType(EvHomePage))).shell;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _pumpFrames(tester, 200);
+      shell.openWall((
+        scope: WallScope.zone(shell.zones.first.id), sort: WallSort.title, sortOrder: null, watched: WatchFilter.all,
+        genreId: null, years: null, technology: null,
+      ), title: '全部');
+      await _pumpFrames(tester, 700);
+      expect(data.offsets, containsAll([0, 60]));
+      // A frame passes with only the second page loaded.
+      await _pumpFrames(tester);
+      expect(focusedCard(), isNull);
+
+      data.firstPage.complete();
+      await _pumpFrames(tester, 700);
+      expect(focusedCard(), 'w0');
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() async { await prefs.close(); await accounts.close(); await immersion.close(); });

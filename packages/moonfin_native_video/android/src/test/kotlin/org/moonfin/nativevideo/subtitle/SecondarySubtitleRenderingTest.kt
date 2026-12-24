@@ -264,6 +264,16 @@ class SecondarySubtitleRenderingTest {
     }
 
     @Test
+    fun tallSecondaryClearsThePrimaryBeforeAnyStyleIsSent() {
+        val f = Scene()
+        f.show(listOf(cue("我衷心地表示感谢 那么 就有请")),
+            "其体积非常大 快如箭 伴随雷鸣般的声响\n让天地为之震动 随后与火光一同消失\n此时天空晴朗 万里无云")
+
+        val (primary, secondary) = f.bounds()
+        assertTrue("$secondary must stay above $primary", secondary.bottom + 8 <= primary.top)
+    }
+
+    @Test
     fun clippedTopLeftSrtLeavesRoomForAllRenderedLines() {
         // Media3 first lays out the full cue, then clips its right edge and
         // lays it out again. That second layout can wrap to an extra line.

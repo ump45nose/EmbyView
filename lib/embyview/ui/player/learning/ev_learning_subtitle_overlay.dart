@@ -345,7 +345,7 @@ class _InteractiveCueBoxState extends State<_InteractiveCueBox> {
                     cue.translation!,
                     key: const Key('ev_learning_cue_translation'),
                     textAlign: TextAlign.center,
-                    maxLines: 2,
+                    maxLines: 4,
                     overflow: TextOverflow.ellipsis,
                     style: theme
                         .bodyStyle(

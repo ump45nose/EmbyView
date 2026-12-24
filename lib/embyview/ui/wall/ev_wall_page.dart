@@ -215,7 +215,8 @@ class _EvWallPageState extends State<EvWallPage> {
         }
       });
     }
-    if (!_hadCards && state.pages.values.any((page) => page.isNotEmpty)) {
+    // The page after it is requested alongside and may well arrive first.
+    if (!_hadCards && (state.pages[0]?.isNotEmpty ?? false)) {
       _hadCards = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && evFocusAwaitsPage(context)) _focusFirstCard();

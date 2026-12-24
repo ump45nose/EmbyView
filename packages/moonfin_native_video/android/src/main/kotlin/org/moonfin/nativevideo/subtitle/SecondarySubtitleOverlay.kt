@@ -88,6 +88,9 @@ internal class SecondarySubtitleOverlay(
 ) {
     companion object {
         private const val MIN_GAP_DP = 8f
+        // Until the host sends a style, the primary view keeps Media3's own size
+        // and margin. Placement has to assume the same ones.
+        private const val DEFAULT_FONT_SIZE = SubtitleView.DEFAULT_TEXT_SIZE_FRACTION / 0.06f * 24f
     }
 
     private var disposed = false
@@ -96,7 +99,7 @@ internal class SecondarySubtitleOverlay(
     private var baseTextColor = Color.WHITE
     private var baseBackgroundColor = Color.TRANSPARENT
     private var baseStrokeColor = Color.TRANSPARENT
-    private var baseFontSize = 20f
+    private var baseFontSize = DEFAULT_FONT_SIZE
     private var textScale = 1f
     private var baseFontWeight = 400
     private var baseTypeface: Typeface? = null
@@ -109,7 +112,7 @@ internal class SecondarySubtitleOverlay(
     private var fontSizeOverride: Float? = null
     private var textColorOverride: Int? = null
     private var offsetDelta = 0f
-    private var primaryBottomPaddingFraction = 0.04f
+    private var primaryBottomPaddingFraction = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
     private var unmodifiedPrimaryCues: List<Cue> = emptyList()
     private var lastPrimaryCue: Cue? = null
     // Preserve the whole primary group so a later dialogue gap can resolve
