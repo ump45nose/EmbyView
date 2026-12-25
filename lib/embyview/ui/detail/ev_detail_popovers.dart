@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/detail/detail_state.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_media_info.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
@@ -391,10 +392,9 @@ class EvEpisodeInfoPopover extends StatelessWidget {
     final unwatched = !played && (ep.resumePosition ?? Duration.zero) <= Duration.zero;
     final still = ep.still.layers.isNotEmpty ? ep.still.layers.first.source : null;
     final epTitle = ep.episodeNumber != null ? '第 ${ep.episodeNumber} 集 · ${card.title}' : card.title;
-    final mins = card.duration != null && card.duration! > Duration.zero ? math.max(1, card.duration!.inMinutes) : null;
     final metaParts = <String>[
       if (seasonLabel != null && seasonLabel!.isNotEmpty) seasonLabel!,
-      if (mins != null) '$mins 分钟',
+      ?runtimeLabel(card.duration),
       if (card.year != null) '${card.year}',
     ];
     final q = episodeDetail?.card.quality ?? card.quality;

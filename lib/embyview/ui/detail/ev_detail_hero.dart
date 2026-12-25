@@ -755,8 +755,9 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     }
     if (card.year != null) items.add(Text('${card.year}', style: ts));
     if (card.genres.isNotEmpty) items.add(Text(card.genres.take(3).join(' / '), style: ts));
-    if (card.kind == MediaKind.movie && card.duration != null && card.duration! > Duration.zero) {
-      items.add(Text('${math.max(1, card.duration!.inMinutes)} 分钟', style: ts));
+    final runtime = playback_rules.runtimeLabel(card.duration);
+    if (card.kind == MediaKind.movie && runtime != null) {
+      items.add(Text(runtime, style: ts));
       if (_hasResume && _resumeLine.isNotEmpty) {
         items.add(
           Text(

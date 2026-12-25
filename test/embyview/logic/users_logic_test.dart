@@ -96,6 +96,19 @@ class Accounts implements EmbyViewAccounts {
 }
 
 void main() {
+  test('最近使用优先显示已有文案，否则按时间差显示', () {
+    String? label(DateTime? time, [String? text]) => formatLastUsed(
+      AccountProfile(id: 'a', displayName: 'A', lastUsedAt: time, lastUsedLabel: text),
+    );
+    final now = DateTime.now();
+    expect(label(now, '  已使用  '), '已使用');
+    expect(label(null, ' '), isNull);
+    expect(label(now), '今天用过');
+    expect(label(now.subtract(const Duration(hours: 25))), '昨天用过');
+    expect(label(now.subtract(const Duration(days: 29))), '29 天前用过');
+    expect(label(DateTime(2001, 2, 3)), '2001-02-03 用过');
+  });
+
   late Accounts accounts;
   late UsersLogic logic;
   final selected = <AccountProfile>[];

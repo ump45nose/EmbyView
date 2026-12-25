@@ -17,8 +17,7 @@ import 'package:moonfin/embyview/ui/kit.dart';
 enum EvHomeForcedState { empty, error }
 
 /// Unified EmbyView home page:
-/// - Hero driven by the first row (Continue Watching when present, otherwise
-///   the first non-empty shelf); no carousel and no pagination dots.
+/// - Hero shows continue watching, recommendations or the first shelf.
 /// - `↓` from hero `▶` shifts hero + shelves up (`_leadFocused`) to reveal the
 ///   full first row without scrolling or dimming the backdrop; `←` / `→` in the
 ///   first row updates the hero; `↑` returns to `▶`; `↓` moves to the G8
@@ -92,49 +91,6 @@ class _EvHomePageState extends State<EvHomePage> {
     _syncBrowseBgm(_scope, immediate: true);
   }
 
-  /// Resolves the ordered hero items driven by the first shelf row on Home.
-  /// When [HomeData.continueWatching] is non-empty, it drives the hero;
-  /// otherwise falls back to [HomeData.recommendations] and then the first shelf.
-  List<HomeRecommendation> _leadRecommendations(HomeData? home) {
-    if (home == null) return const [];
-    if (home.continueWatching.isNotEmpty) {
-      return [
-        for (final r in home.continueWatching)
-          HomeRecommendation(
-            card: r.card,
-            reason: RecommendationReason.continueWatching,
-            resume: r,
-          ),
-      ];
-    }
-    if (home.recommendations.isNotEmpty) return home.recommendations;
-    final firstShelf = [
-      home.recentMovies,
-      home.anime,
-      home.series,
-      home.collections,
-      home.documentaries,
-    ].where((s) => s != null && s.items.isNotEmpty).firstOrNull;
-    if (firstShelf != null) {
-      return [
-        for (final c in firstShelf.items)
-          HomeRecommendation(card: c, reason: RecommendationReason.daily),
-      ];
-    }
-    return const [];
-  }
-
-  String? _leadSectionKey(HomeData? home) {
-    if (home == null) return null;
-    if (home.continueWatching.isNotEmpty) return 'continue';
-    if (home.recentMovies?.items.isNotEmpty ?? false) return 'recent';
-    if (home.anime?.items.isNotEmpty ?? false) return 'anime';
-    if (home.series?.items.isNotEmpty ?? false) return 'series';
-    if (home.collections?.items.isNotEmpty ?? false) return 'collections';
-    if (home.documentaries?.items.isNotEmpty ?? false) return 'docs';
-    return null;
-  }
-
   FocusNode _leadNodeFor(int index) => _leadFocusNodes.putIfAbsent(
     index,
     () => FocusNode(debugLabel: 'ev_home_lead_$index'),
@@ -161,9 +117,8 @@ class _EvHomePageState extends State<EvHomePage> {
     _logic = logic;
     _lastHome = logic.state.home;
     _lastError = logic.state.error;
-    final leads = _leadRecommendations(logic.state.home);
     _leadIndex = 0;
-    _activeHero = leads.firstOrNull;
+    _activeHero = logic.state.heroItems.firstOrNull;
     _pendingZoneSync = false;
   }
 
@@ -419,7 +374,7 @@ class _EvHomePageState extends State<EvHomePage> {
       }
       if (!identical(result, _lastHome)) {
         _lastHome = result;
-        final leads = _leadRecommendations(result);
+        final leads = state.heroItems;
         final activeId = _activeHero?.card.id;
         final preservedIdx = activeId == null
             ? -1
@@ -605,12 +560,11 @@ class _EvHomePageState extends State<EvHomePage> {
   }
 
   void _selectLeadIndex(int index) {
-    final leads = _leadRecommendations(_logic?.state.home);
+    final leads = _logic!.state.heroItems;
     if (leads.isEmpty) return;
-    final clamped = index.clamp(0, leads.length - 1);
-    final rec = leads[clamped];
-    final changed = _leadIndex != clamped || _activeHero?.card.id != rec.card.id;
-    _leadIndex = clamped;
+    final rec = leads[index.clamp(0, leads.length - 1)];
+    final changed = _leadIndex != index || _activeHero?.card.id != rec.card.id;
+    _leadIndex = index;
     _activeHero = rec;
     if (_previewCard.value != null) _previewCard.value = null;
     if (changed) {
@@ -624,9 +578,9 @@ class _EvHomePageState extends State<EvHomePage> {
   }
 
   void _enterLeadFromHero() {
-    final leads = _leadRecommendations(_logic?.state.home);
-    if (leads.isEmpty) return;
-    final idx = _leadIndex.clamp(0, leads.length - 1);
+    final count = _logic?.state.leadCount ?? 0;
+    if (count == 0) return;
+    final idx = _leadIndex.clamp(0, count - 1);
     _setLeadFocused(true);
     final node = _leadNodeFor(idx);
     if (node.canRequestFocus) {
@@ -817,13 +771,12 @@ class _EvHomePageState extends State<EvHomePage> {
           );
         }
 
-        final leads = _leadRecommendations(home);
-        final leadKey = _leadSectionKey(home);
+        final leads = state.heroItems;
         final activeHero =
             _activeHero ??
             (leads.isEmpty ? null : leads[_leadIndex.clamp(0, leads.length - 1)]);
         final sectionBuilders = home != null
-            ? _buildSectionBuilders(home, state.seriesSort, leadKey)
+            ? _buildSectionBuilders(home, state)
             : const <WidgetBuilder>[];
 
         final disableAnim =
@@ -886,7 +839,7 @@ class _EvHomePageState extends State<EvHomePage> {
                                     playFocusNode: _heroPlayFocus,
                                     onOpenRail: () =>
                                         _scope?.shell.navLogic?.expandRail(),
-                                    onDownToLead: leads.isNotEmpty
+                                    onDownToLead: state.leadCount > 0
                                         ? _enterLeadFromHero
                                         : null,
                                     onDetail: () {
@@ -958,10 +911,9 @@ class _EvHomePageState extends State<EvHomePage> {
 
   List<WidgetBuilder> _buildSectionBuilders(
     HomeData home,
-    ShelfSort seriesSort,
-    String? leadKey,
+    HomeState state,
   ) {
-    final sortLabel = switch (seriesSort) {
+    final sortLabel = switch (state.seriesSort) {
       ShelfSort.added => '最近添加',
       ShelfSort.score => '评分最高',
       ShelfSort.title => '按标题',
@@ -978,16 +930,40 @@ class _EvHomePageState extends State<EvHomePage> {
           )
         : child;
 
-    Widget shelf(
-      Key key,
-      String sectionId,
-      HomeShelf s,
-      EvCardStyle style, {
-      String? title,
-      String? badge,
-    }) {
-      final isLead = leadKey == sectionId;
-      final resolvedTitle = title ?? (s.title.isNotEmpty ? s.title : '');
+    Widget shelf(ZoneKind kind, HomeShelf s, bool isLead) {
+      final (key, style, resolvedTitle, badge) = switch (kind) {
+        ZoneKind.movies => (
+          const Key('ev_home_section_recent'),
+          EvCardStyle.poster,
+          '最近添加',
+          s.title.isNotEmpty && s.title != '最近添加' ? s.title : '电影',
+        ),
+        ZoneKind.series => (
+          const Key('ev_home_section_series'),
+          EvCardStyle.poster,
+          s.title.isNotEmpty ? s.title : '剧集',
+          sortLabel,
+        ),
+        ZoneKind.anime => (
+          const Key('ev_home_section_anime'),
+          EvCardStyle.poster,
+          s.title.isNotEmpty ? s.title : '番剧',
+          sortLabel,
+        ),
+        ZoneKind.collections => (
+          const Key('ev_home_section_collections'),
+          EvCardStyle.collection,
+          s.title.isNotEmpty ? s.title : '合集',
+          null,
+        ),
+        ZoneKind.documentaries => (
+          const Key('ev_home_section_docs'),
+          EvCardStyle.landscape,
+          s.title.isNotEmpty ? s.title : '纪录片',
+          null,
+        ),
+        ZoneKind.other => throw StateError('No home shelf for $kind'),
+      };
       final itemCount = s.items.length;
       return wrapLead(
         isLead,
@@ -1023,7 +999,7 @@ class _EvHomePageState extends State<EvHomePage> {
     final shelves = <WidgetBuilder>[
       if (home.continueWatching.isNotEmpty)
         (_) => wrapLead(
-          leadKey == 'continue',
+          true,
           EvShelf(
             key: const Key('ev_home_section_continue'),
             title: '继续观看',
@@ -1046,56 +1022,8 @@ class _EvHomePageState extends State<EvHomePage> {
                 _onLeadCardKey(i, home.continueWatching.length, e),
           ),
         ),
-      if (home.recentMovies != null && home.recentMovies!.items.isNotEmpty)
-        (_) => shelf(
-          const Key('ev_home_section_recent'),
-          'recent',
-          home.recentMovies!,
-          EvCardStyle.poster,
-          title: '最近添加',
-          badge: home.recentMovies!.title.isNotEmpty &&
-                  home.recentMovies!.title != '最近添加'
-              ? home.recentMovies!.title
-              : '电影',
-        ),
-      if (home.series != null && home.series!.items.isNotEmpty)
-        (_) => shelf(
-          const Key('ev_home_section_series'),
-          'series',
-          home.series!,
-          EvCardStyle.poster,
-          title: home.series!.title.isNotEmpty ? home.series!.title : '剧集',
-          badge: sortLabel,
-        ),
-      if (home.anime != null && home.anime!.items.isNotEmpty)
-        (_) => shelf(
-          const Key('ev_home_section_anime'),
-          'anime',
-          home.anime!,
-          EvCardStyle.poster,
-          title: home.anime!.title.isNotEmpty ? home.anime!.title : '番剧',
-          badge: sortLabel,
-        ),
-      if (home.collections != null && home.collections!.items.isNotEmpty)
-        (_) => shelf(
-          const Key('ev_home_section_collections'),
-          'collections',
-          home.collections!,
-          EvCardStyle.collection,
-          title: home.collections!.title.isNotEmpty
-              ? home.collections!.title
-              : '合集',
-        ),
-      if (home.documentaries != null && home.documentaries!.items.isNotEmpty)
-        (_) => shelf(
-          const Key('ev_home_section_docs'),
-          'docs',
-          home.documentaries!,
-          EvCardStyle.landscape,
-          title: home.documentaries!.title.isNotEmpty
-              ? home.documentaries!.title
-              : '纪录片',
-        ),
+      for (final (index, row) in state.shelves.indexed)
+        (_) => shelf(row.kind, row.shelf, home.continueWatching.isEmpty && index == 0),
     ];
 
     if (featuredGroups.isNotEmpty) {

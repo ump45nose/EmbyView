@@ -2,14 +2,10 @@ import 'dart:math' as math;
 
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
+import '../../../logic/shared/playback_rules.dart';
 import '../../components/components.dart';
 import '../kit/phone_widgets.dart';
 import 'phone_detail_page.dart';
-
-String _formatRuntime(Duration d) {
-  final totalMin = math.max(1, (d.inSeconds / 60).round());
-  return '$totalMin 分钟';
-}
 
 double? _progress(Duration? pos, Duration? total) {
   if (pos == null ||
@@ -315,9 +311,7 @@ PhoneDetailState mapPhoneDetailState({
       metaParts.add('${seasons.length} 季');
     }
   } else {
-    if (card.duration != null && card.duration! > Duration.zero) {
-      metaParts.add(formatPhoneRuntime(card.duration!));
-    }
+    if (runtimeLabel(card.duration) case final runtime?) metaParts.add(runtime);
     final movieRem = (resumeLine ?? '').trim();
     if (movieRem.isNotEmpty) {
       metaParts.add(movieRem);
@@ -397,35 +391,14 @@ PhoneDetailState mapPhoneDetailState({
     final isCurrent = nextUpEpisodeId != null && ep.card.id == nextUpEpisodeId;
     if (isCurrent) nextUpIndexInSeason = i;
     final epPlayed = ep.played == true;
-    final epResumePos =
-        (ep.resumePosition != null && ep.resumePosition! > Duration.zero)
-            ? ep.resumePosition
-            : null;
-    final epDur =
-        (ep.card.duration != null && ep.card.duration! > Duration.zero)
-            ? ep.card.duration
-            : null;
-    final epProg = epPlayed ? null : _progress(epResumePos, epDur);
-    String epMeta;
-    if (epPlayed) {
-      epMeta = '已看';
-    } else if (epResumePos != null) {
-      final sharedLine = (episodeResumeLineOf?.call(ep) ?? '').trim();
-      epMeta = sharedLine.isNotEmpty
-          ? sharedLine
-          : (epDur != null ? _formatRuntime(epDur) : '');
-    } else if (epDur != null) {
-      epMeta = _formatRuntime(epDur);
-    } else {
-      epMeta = '';
-    }
+    final epProg = epPlayed ? null : _progress(ep.resumePosition, ep.card.duration);
     final epDl = downloadStatuses[ep.card.id];
     mappedEpisodes.add(
       PhoneDetailEpisode(
         id: ep.card.id,
         number: epNum,
         title: ep.card.title,
-        meta: epMeta,
+        meta: episodeCaption(ep),
         still:
             resolveArtworkImage(ep.still, physicalWidth: stillWidth) ??
             resolveArtworkImage(ep.card.art.landscape, physicalWidth: stillWidth),

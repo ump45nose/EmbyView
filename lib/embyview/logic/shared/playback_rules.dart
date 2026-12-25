@@ -24,6 +24,17 @@ String? runtimeLabel(Duration? duration) {
   return '${minutes < 1 ? 1 : minutes} 分钟';
 }
 
+/// 单集卡的已看标记优先于服务器仍保留的播放进度。
+String episodeCaption(EpisodeCard episode) {
+  if (episode.played == true) return '已看';
+  final duration = episode.card.duration;
+  final position = episode.resumePosition ?? Duration.zero;
+  if (position > Duration.zero && duration != null && duration > Duration.zero) {
+    return remainingLabel(duration - position);
+  }
+  return runtimeLabel(duration) ?? '';
+}
+
 /// Missing progress or duration never invents a remaining time.
 String resumeCaption(ResumeCard? resume) {
   if (resume == null) return '';

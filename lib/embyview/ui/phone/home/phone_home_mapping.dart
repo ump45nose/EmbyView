@@ -4,6 +4,8 @@ import '../../../contracts/accounts.dart';
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
+import '../../../logic/home/home_state.dart';
+import '../../../logic/shared/playback_rules.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../kit/phone_widgets.dart';
@@ -37,10 +39,8 @@ List<String> _heroMetaItems(MediaCard card) {
       card.childCount != null &&
       card.childCount! > 0) {
     items.add('${card.childCount} 季');
-  } else if (card.kind == MediaKind.movie &&
-      card.duration != null &&
-      card.duration! > Duration.zero) {
-    items.add(formatPhoneRuntime(card.duration!));
+  } else if (card.kind == MediaKind.movie) {
+    if (runtimeLabel(card.duration) case final runtime?) items.add(runtime);
   }
   if (card.rating != null && card.rating!.trim().isNotEmpty) {
     items.add(card.rating!.trim());
@@ -143,109 +143,57 @@ String phoneHeroIdentity(MediaCard card) => card.seriesId ?? card.id;
   final thumbWidth = math.max(200, (200 * devicePixelRatio).round());
   final logoWidth = math.max(260, (260 * devicePixelRatio).round());
 
-  final heroes = <PhoneHomeHero>[];
-  final remaining = <ResumeCard>[];
-
-  if (continueWatching.isNotEmpty) {
-    var clampedIndex = selectedIndex.clamp(0, continueWatching.length - 1);
-    if (selectedHeroId != null && selectedHeroId.isNotEmpty) {
-      final matched = continueWatching.indexWhere(
-        (item) =>
-            item.card.id == selectedHeroId ||
-            phoneHeroIdentity(item.card) == selectedHeroId,
-      );
-      clampedIndex = matched >= 0 ? matched : 0;
-    }
-    for (final item in continueWatching) {
-      final matchKey = phoneHeroIdentity(item.card);
-      final recMatch = recommendations
-          .where((r) => phoneHeroIdentity(r.card) == matchKey)
-          .firstOrNull;
-      heroes.add(
-        _buildPhoneHero(
-          heroCard: recMatch?.card ?? item.card,
-          heroResume: item,
-          heroTarget: item.target,
-          resumeLineOf: resumeLineOf,
-          posterWidth: posterWidth,
-          thumbWidth: thumbWidth,
-          logoWidth: logoWidth,
-          favoriteOverrides: favoriteOverrides,
-          downloadStatusFor: downloadStatusFor,
-        ),
-      );
-    }
-    final active = continueWatching[clampedIndex];
-    final activeKey = phoneHeroIdentity(active.card);
-    for (var i = 0; i < continueWatching.length; i++) {
-      if (i == clampedIndex) continue;
-      final item = continueWatching[i];
-      final itemKey = phoneHeroIdentity(item.card);
-      if (item.card.id == active.card.id || itemKey == activeKey) continue;
-      remaining.add(item);
-    }
-    return (
-      hero: heroes[clampedIndex],
-      heroes: heroes,
-      selectedIndex: clampedIndex,
-      remainingContinue: remaining,
-    );
-  } else if (recommendations.isNotEmpty) {
-    final capped = recommendations.take(10).toList(growable: false);
-    var clampedIndex = selectedIndex.clamp(0, capped.length - 1);
-    if (selectedHeroId != null && selectedHeroId.isNotEmpty) {
-      final matched = capped.indexWhere(
-        (rec) =>
-            rec.card.id == selectedHeroId ||
-            phoneHeroIdentity(rec.card) == selectedHeroId,
-      );
-      clampedIndex = matched >= 0 ? matched : 0;
-    }
-    for (final rec in capped) {
-      heroes.add(
-        _buildPhoneHero(
-          heroCard: rec.card,
-          heroResume: rec.resume,
-          heroTarget: rec.resume?.target ?? PlayTarget(itemId: rec.card.id),
-          resumeLineOf: resumeLineOf,
-          posterWidth: posterWidth,
-          thumbWidth: thumbWidth,
-          logoWidth: logoWidth,
-          favoriteOverrides: favoriteOverrides,
-          downloadStatusFor: downloadStatusFor,
-        ),
-      );
-    }
-    return (
-      hero: heroes[clampedIndex],
-      heroes: heroes,
-      selectedIndex: clampedIndex,
-      remainingContinue: remaining,
-    );
-  } else if (fallbackCard != null) {
-    final single = _buildPhoneHero(
-      heroCard: fallbackCard,
-      heroTarget: PlayTarget(itemId: fallbackCard.id),
-      resumeLineOf: resumeLineOf,
-      posterWidth: posterWidth,
-      thumbWidth: thumbWidth,
-      logoWidth: logoWidth,
-      favoriteOverrides: favoriteOverrides,
-      downloadStatusFor: downloadStatusFor,
-    );
-    return (
-      hero: single,
-      heroes: [single],
-      selectedIndex: 0,
-      remainingContinue: remaining,
-    );
+  final items = homeHeroItems(
+    continueWatching: continueWatching,
+    recommendations: recommendations,
+    fallback: [?fallbackCard],
+  );
+  if (items.isEmpty) {
+    return (hero: null, heroes: const [], selectedIndex: 0, remainingContinue: const []);
   }
 
+  final resuming = continueWatching.isNotEmpty;
+  final visible = resuming ? items : items.take(10).toList(growable: false);
+  var clampedIndex = selectedIndex.clamp(0, visible.length - 1);
+  if (selectedHeroId != null && selectedHeroId.isNotEmpty) {
+    final matched = visible.indexWhere(
+      (item) =>
+          item.card.id == selectedHeroId ||
+          phoneHeroIdentity(item.card) == selectedHeroId,
+    );
+    clampedIndex = matched >= 0 ? matched : 0;
+  }
+  final heroes = <PhoneHomeHero>[];
+  for (final item in visible) {
+    final matchKey = phoneHeroIdentity(item.card);
+    final recMatch = resuming
+        ? recommendations.where((r) => phoneHeroIdentity(r.card) == matchKey).firstOrNull
+        : null;
+    heroes.add(
+      _buildPhoneHero(
+        heroCard: recMatch?.card ?? item.card,
+        heroResume: item.resume,
+        heroTarget: item.resume?.target ?? PlayTarget(itemId: item.card.id),
+        resumeLineOf: resumeLineOf,
+        posterWidth: posterWidth,
+        thumbWidth: thumbWidth,
+        logoWidth: logoWidth,
+        favoriteOverrides: favoriteOverrides,
+        downloadStatusFor: downloadStatusFor,
+      ),
+    );
+  }
+  final active = visible[clampedIndex].card;
+  final activeKey = phoneHeroIdentity(active);
   return (
-    hero: null,
-    heroes: const [],
-    selectedIndex: 0,
-    remainingContinue: remaining,
+    hero: heroes[clampedIndex],
+    heroes: heroes,
+    selectedIndex: clampedIndex,
+    remainingContinue: [
+      for (final item in continueWatching)
+        if (item.card.id != active.id && phoneHeroIdentity(item.card) != activeKey)
+          item,
+    ],
   );
 }
 
@@ -345,16 +293,11 @@ PhoneHomeState mapPhoneHomeState({
 
   final thumbWidth = math.max(200, (200 * devicePixelRatio).round());
 
-  final fallbackCard =
-      home.anime?.items.firstOrNull ??
-      home.recentMovies?.items.firstOrNull ??
-      home.series?.items.firstOrNull ??
-      home.documentaries?.items.firstOrNull;
-
+  final rows = orderedHomeShelves(home);
   final selection = selectPhoneHero(
     continueWatching: home.continueWatching,
     recommendations: home.recommendations,
-    fallbackCard: fallbackCard,
+    fallbackCard: rows.firstOrNull?.shelf.items.first,
     resumeLineOf: resumeLineOf,
     devicePixelRatio: devicePixelRatio,
     favoriteOverrides: favoriteOverrides,
@@ -393,13 +336,15 @@ PhoneHomeState mapPhoneHomeState({
   ];
 
   final shelves = <PhoneHomeShelf>[];
-  void addShelf(
-    HomeShelf? shelf,
-    String fallbackId,
-    String defaultTitle,
-    EvIconData icon,
-  ) {
-    if (shelf == null || shelf.items.isEmpty) return;
+  for (final (:kind, :shelf) in rows) {
+    final (fallbackId, defaultTitle, icon) = switch (kind) {
+      ZoneKind.movies => ('movie', '电影 · 新加入', EvIcons.navMovie),
+      ZoneKind.series => ('tv', '剧集 · 新加入', EvIcons.navTv),
+      ZoneKind.anime => ('anime', '番剧 · 新加入', EvIcons.navAnime),
+      ZoneKind.documentaries => ('doc', '纪录片 · 新加入', EvIcons.navDoc),
+      ZoneKind.collections => ('box', '合集', EvIcons.navBox),
+      ZoneKind.other => throw StateError('No home shelf for $kind'),
+    };
     shelves.add(
       PhoneHomeShelf(
         id: shelf.id.isNotEmpty ? shelf.id : fallbackId,
@@ -409,12 +354,6 @@ PhoneHomeState mapPhoneHomeState({
       ),
     );
   }
-
-  addShelf(home.recentMovies, 'movie', '电影 · 新加入', EvIcons.navMovie);
-  addShelf(home.series, 'tv', '剧集 · 新加入', EvIcons.navTv);
-  addShelf(home.anime, 'anime', '番剧 · 新加入', EvIcons.navAnime);
-  addShelf(home.documentaries, 'doc', '纪录片 · 新加入', EvIcons.navDoc);
-  addShelf(home.collections, 'box', '合集', EvIcons.navBox);
 
   return PhoneHomeState(
     profileId: profileId,

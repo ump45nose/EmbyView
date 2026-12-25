@@ -9,6 +9,19 @@ import 'users_state.dart';
 
 export 'users_state.dart';
 
+String? formatLastUsed(AccountProfile p) {
+  if (p.lastUsedLabel != null && p.lastUsedLabel!.trim().isNotEmpty) {
+    return p.lastUsedLabel!.trim();
+  }
+  final dt = p.lastUsedAt;
+  if (dt == null) return null;
+  final diff = DateTime.now().difference(dt);
+  if (diff.inDays <= 0) return '今天用过';
+  if (diff.inDays == 1) return '昨天用过';
+  if (diff.inDays < 30) return '${diff.inDays} 天前用过';
+  return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} 用过';
+}
+
 /// Shared local account picker. [state] holds the account snapshot, merged
 /// profiles, management/confirmation/form modes, busy/switching/status fields,
 /// errors and failed/password profiles. Snapshot changes refresh automatically.

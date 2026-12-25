@@ -75,6 +75,26 @@ ResumeCard resume(MediaCard card, Duration position, {Duration? duration}) =>
     );
 
 void main() {
+  test('单集副标题优先已看，再显示剩余时间或片长', () {
+    String caption(MediaCard card, {bool played = false, int minutes = 0}) =>
+        episodeCaption(EpisodeCard(
+          card: card,
+          episodeNumber: 1,
+          played: played,
+          resumePosition: Duration(minutes: minutes),
+        ));
+    expect(caption(e1, played: true, minutes: 12), '已看');
+    expect(caption(e1, minutes: 12), '剩 38 分钟');
+    expect(caption(e1, minutes: 50), '即将看完');
+    expect(caption(e1), '50 分钟');
+    expect(caption(e2, minutes: 2), '');
+    expect(caption(e2), '');
+    expect(caption(const MediaCard(
+      id: 'long', kind: MediaKind.episode, title: '长集',
+      duration: Duration(minutes: 116, seconds: 31),
+    )), '117 分钟');
+  });
+
   group('续看文案', () {
     test('电影、剧集、特别篇和小时格式', () {
       expect(

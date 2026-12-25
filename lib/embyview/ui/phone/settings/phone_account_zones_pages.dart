@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart' hide ConnectionState;
 import '../../../contracts/accounts.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
+import '../../../logic/users/users_logic.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
@@ -40,19 +41,6 @@ String _formatCount(int n) {
     buf.write(s[i]);
   }
   return buf.toString();
-}
-
-String? _formatLastUsed(AccountProfile p) {
-  if (p.lastUsedLabel != null && p.lastUsedLabel!.trim().isNotEmpty) {
-    return p.lastUsedLabel!.trim();
-  }
-  final dt = p.lastUsedAt;
-  if (dt == null) return null;
-  final diff = DateTime.now().difference(dt);
-  if (diff.inDays <= 0) return '今天用过';
-  if (diff.inDays == 1) return '昨天用过';
-  if (diff.inDays < 30) return '${diff.inDays} 天前用过';
-  return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} 用过';
 }
 
 class _PhoneAccountZonesScaffold extends StatefulWidget {
@@ -1195,7 +1183,7 @@ class _PhoneAccountSettingsPageState extends State<PhoneAccountSettingsPage> {
                   final isCurrent = cur?.id == p.id;
                   final keyDesc =
                       p.hasPassword == false ? '不用密码' : '密码已保存';
-                  final lastUsed = _formatLastUsed(p);
+                  final lastUsed = formatLastUsed(p);
                   final sub = isCurrent
                       ? '当前 · 可见 ${p.visibleLibraryCount ?? widget.visibleZoneCount} 个片库 · $keyDesc'
                       : [keyDesc, ?lastUsed].join(' · ');
