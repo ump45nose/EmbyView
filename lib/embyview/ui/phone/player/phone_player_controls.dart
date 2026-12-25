@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui';
 import 'dart:ui' as ui show Image;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/common.dart';
@@ -2120,23 +2121,26 @@ class _BlurredOnceImageState extends State<_BlurredOnceImage> {
   }
 }
 
-/// Circular loading spinner: a static ring turned in small steps, about 30 a
-/// second, inside a [RepaintBoundary].
+/// Circular loading spinner.
+///
+/// On Android the ring is drawn by the platform on a thread of its own (see
+/// [_syncNative]). Elsewhere, and whenever something of ours lies over it, a
+/// static ring is turned here in small steps.
 class PhonePlayerSpinner extends StatefulWidget {
   const PhonePlayerSpinner({
     super.key,
     this.animate = true,
-    this.size = 40.0,
-    this.strokeWidth = 3.0,
-    this.color = const Color(0xFFFFFFFF),
-    this.trackColor = const Color.fromRGBO(255, 255, 255, 0.20),
+    this.covered = false,
   });
 
   final bool animate;
-  final double size;
-  final double strokeWidth;
-  final Color color;
-  final Color trackColor;
+
+  /// A panel or prompt of the player lies over the ring. The platform's ring
+  /// sits on top of everything Flutter draws, so it has to step aside.
+  final bool covered;
+
+  static const double size = 40;
+  static const double strokeWidth = 3;
 
   @override
   State<PhonePlayerSpinner> createState() => _PhonePlayerSpinnerState();
@@ -2145,47 +2149,177 @@ class PhonePlayerSpinner extends StatefulWidget {
 class _PhonePlayerSpinnerState extends State<PhonePlayerSpinner> {
   static const _period = Duration(milliseconds: 800);
   static const _step = Duration(milliseconds: 33);
+  static const _channel = MethodChannel('embyview/phone_player_ring');
+
+  /// Number of the last call made to the platform, by any spinner. A new one can
+  /// take over before the old one is disposed, and must not lose its ring to
+  /// that; nor may the answer to an older call be taken for the last one's.
+  static int _lastCall = 0;
 
   final _turns = ValueNotifier<double>(0);
   final _clock = Stopwatch();
+  late final AppLifecycleListener _lifecycle;
   Timer? _timer;
+  Animation<double>? _route;
+  Rect? _nativeRect;
+
+  /// The call this spinner's ring on the platform came from; 0 for none.
+  int _nativeCall = 0;
+  bool _nativeUp = false;
+  bool _nativeMissing = false;
+  bool _hidden = false;
+
+  bool get _running =>
+      widget.animate &&
+      !PhoneMotion.isDisabled(context) &&
+      TickerMode.valuesOf(context).enabled;
+
+  bool get _wantsNative =>
+      _running &&
+      !_nativeMissing &&
+      !_hidden &&
+      !widget.covered &&
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      (ModalRoute.isCurrentOf(context) ?? true) &&
+      (_route?.isCompleted ?? true);
+
+  double get _turnsNow =>
+      (_clock.elapsedMicroseconds / _period.inMicroseconds) % 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    // The window's surface, and the ring on it, do not outlive the app's stay
+    // in the foreground.
+    _lifecycle = AppLifecycleListener(
+      onHide: () => _setHidden(true),
+      onShow: () => _setHidden(false),
+    );
+  }
+
+  void _setHidden(bool hidden) => setState(() {
+    _hidden = hidden;
+    _sync();
+  });
+
+  void _sync() {
+    if (_running) {
+      _clock.start();
+    } else {
+      _clock.stop();
+    }
+    _syncNative();
+    _syncTimer();
+  }
 
   // Stepped by a timer, not a ticker. The video view makes Flutter draw on the
   // platform's main thread; a ticker asks for the next frame before this one is
   // out, and when a frame takes longer than a refresh the window never gets its
   // turn to show any of them: the ring stands still while we draw it.
   void _syncTimer() {
-    final run = widget.animate &&
-        !PhoneMotion.isDisabled(context) &&
-        TickerMode.valuesOf(context).enabled;
-    if (!run) {
+    if (!_running || _nativeUp) {
       _timer?.cancel();
       _timer = null;
-      _clock.stop();
       return;
     }
-    _clock.start();
     _timer ??= Timer.periodic(_step, (_) {
       if (!SchedulerBinding.instance.framesEnabled) return;
-      _turns.value =
-          (_clock.elapsedMicroseconds / _period.inMicroseconds) % 1.0;
+      _turns.value = _turnsNow;
     });
+  }
+
+  /// Hands the ring to the platform, or takes it back. The main thread is
+  /// busiest exactly while a file opens, and the platform's ring turns without
+  /// it.
+  void _syncNative() {
+    if (!_wantsNative) {
+      _dropNative();
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _wantsNative) unawaited(_showNative());
+    });
+  }
+
+  Future<void> _showNative() async {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final dpr = View.of(context).devicePixelRatio;
+    final rect = Rect.fromPoints(
+      box.localToGlobal(Offset.zero) * dpr,
+      box.localToGlobal(box.size.bottomRight(Offset.zero)) * dpr,
+    );
+    if (_nativeCall == _lastCall && rect == _nativeRect) return;
+    final call = _nativeCall = ++_lastCall;
+    _nativeRect = rect;
+    var up = false;
+    try {
+      up =
+          await _channel.invokeMethod<bool>('show', {
+            'left': rect.left.round(),
+            'top': rect.top.round(),
+            'size': rect.width.round(),
+            'turns': _turnsNow,
+          }) ??
+          false;
+    } on Object {
+      // Not on this platform.
+    }
+    if (call != _nativeCall || call != _lastCall || !mounted) return;
+    if (!up) {
+      _nativeCall = 0;
+      _nativeMissing = true;
+    }
+    if (up == _nativeUp) return;
+    setState(() => _setNativeUp(up));
+    _syncTimer();
+  }
+
+  void _setNativeUp(bool up) {
+    // Our own ring stood still meanwhile: carry on from where the other one is.
+    if (_nativeUp && !up) _turns.value = _turnsNow;
+    _nativeUp = up;
+  }
+
+  void _dropNative() {
+    _setNativeUp(false);
+    _nativeRect = null;
+    final ours = _nativeCall != 0 && _nativeCall == _lastCall;
+    _nativeCall = 0;
+    if (!ours) return;
+    _lastCall++;
+    unawaited(_channel.invokeMethod<void>('hide').catchError((Object _) {}));
+  }
+
+  void _onRouteStatus(AnimationStatus _) {
+    if (mounted) setState(_sync);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncTimer();
+    // A turned screen moves the ring.
+    MediaQuery.sizeOf(context);
+    final route = ModalRoute.of(context)?.animation;
+    if (route != _route) {
+      _route?.removeStatusListener(_onRouteStatus);
+      _route = route?..addStatusListener(_onRouteStatus);
+    }
+    _sync();
   }
 
   @override
   void didUpdateWidget(PhonePlayerSpinner oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncTimer();
+    _sync();
   }
 
   @override
   void dispose() {
+    _route?.removeStatusListener(_onRouteStatus);
+    _lifecycle.dispose();
+    _dropNative();
     _timer?.cancel();
     _turns.dispose();
     super.dispose();
@@ -2193,74 +2327,52 @@ class _PhonePlayerSpinnerState extends State<PhonePlayerSpinner> {
 
   @override
   Widget build(BuildContext context) {
-    final ring = CustomPaint(
-      size: Size.square(widget.size),
-      painter: _SpinnerPainter(
-        strokeWidth: widget.strokeWidth,
-        color: widget.color,
-        trackColor: widget.trackColor,
-      ),
-    );
+    const box = Size.square(PhonePlayerSpinner.size);
+    if (_nativeUp) return SizedBox.fromSize(size: box);
     return RepaintBoundary(
-      child: widget.animate
-          ? ValueListenableBuilder<double>(
-              valueListenable: _turns,
-              builder: (_, turns, child) =>
-                  Transform.rotate(angle: turns * 2 * math.pi, child: child),
-              child: ring,
-            )
-          : ring,
+      child: ValueListenableBuilder<double>(
+        valueListenable: _turns,
+        builder: (_, turns, child) =>
+            Transform.rotate(angle: turns * 2 * math.pi, child: child),
+        child: const CustomPaint(size: box, painter: _SpinnerPainter()),
+      ),
     );
   }
 }
 
 class _SpinnerPainter extends CustomPainter {
-  const _SpinnerPainter({
-    required this.strokeWidth,
-    required this.color,
-    required this.trackColor,
-  });
-
-  final double strokeWidth;
-  final Color color;
-  final Color trackColor;
+  const _SpinnerPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
+    const strokeWidth = PhonePlayerSpinner.strokeWidth;
     final center = Offset(size.width / 2, size.height / 2);
     final radius = size.width / 2 - strokeWidth / 2;
-    final trackPaint = Paint()
-      ..color = trackColor
+    final paint = Paint()
+      ..color = const Color(0x33FFFFFF)
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth;
-    canvas.drawCircle(center, radius, trackPaint);
-
-    final arcPaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round;
+    canvas.drawCircle(center, radius, paint);
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius),
       -math.pi / 2,
       math.pi * 0.55,
       false,
-      arcPaint,
+      paint
+        ..color = const Color(0xFFFFFFFF)
+        ..strokeCap = StrokeCap.round,
     );
   }
 
   @override
-  bool shouldRepaint(_SpinnerPainter oldDelegate) =>
-      oldDelegate.strokeWidth != strokeWidth ||
-      oldDelegate.color != color ||
-      oldDelegate.trackColor != trackColor;
+  bool shouldRepaint(_SpinnerPainter oldDelegate) => false;
 }
 
-/// Buffering / opening overlay:
-/// - Pre-first-frame (`showBackdrop: true`): blurred backdrop + top bar +
-///   centered 40×40 spinner.
-/// - Mid-playback buffering (`showBackdrop: false`): top-center frosted glass
-///   pill (`.pbuf`, `proto.css:1191-1195`) with 16×16 warm-accent spinner.
+/// Buffering / opening overlay: the white ring with a line under it.
+/// - Pre-first-frame (`showBackdrop: true`): on the blurred backdrop, with the
+///   top bar.
+/// - Mid-playback (`showBackdrop: false`): on the picture, with no card, just
+///   enough shade around it to read on a bright scene.
 class PhonePlayerLoadingOverlay extends StatelessWidget {
   const PhonePlayerLoadingOverlay({
     super.key,
@@ -2269,6 +2381,7 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
     this.bufferPercent,
     this.backdrop,
     this.showBackdrop = true,
+    this.covered = false,
     this.animate = true,
     this.onBack,
   });
@@ -2278,12 +2391,14 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
   final int? bufferPercent;
   final ImageProvider<Object>? backdrop;
   final bool showBackdrop;
+
+  /// See [PhonePlayerSpinner.covered].
+  final bool covered;
   final bool animate;
   final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
     final percent = bufferPercent;
     // Nothing has arrived yet: a number standing at zero looks stuck.
     final label = percent == null || percent <= 0
@@ -2291,39 +2406,54 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
         : percent >= 100
         ? '马上开始'
         : '缓冲 $percent%';
-    if (!showBackdrop) {
-      // Matches `.pbuf` (proto.css:2254-2256): centered frosted glass card
-      // (border-radius: 1rem, padding: 18×24, 32×32 warm-accent spinner).
-      return IgnorePointer(
-        child: Center(
-          child: PhonePlayerGlass(
-            key: const Key('phone_player_loading'),
-            borderRadius: 16,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                PhonePlayerSpinner(
-                  animate: animate,
-                  size: 32,
-                  strokeWidth: 3,
-                  color: _kPlayerAccent,
-                  trackColor: const Color.fromRGBO(245, 245, 247, 0.22),
+    final ring = Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          PhonePlayerSpinner(animate: animate, covered: covered),
+          const SizedBox(height: 14),
+          Text(
+            label,
+            style: EvTheme.of(context)
+                .bodyStyle(
+                  15,
+                  color: showBackdrop
+                      ? const Color.fromRGBO(235, 235, 245, 0.80)
+                      : const Color(0xFFF5F5F7),
+                )
+                .copyWith(
+                  fontFeatures: PhoneMetrics.tabularNums,
+                  shadows: showBackdrop ? null : _kPlayerTextShadow,
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  label,
-                  style: theme
-                      .bodyStyle(
-                        15,
-                        fontWeight: FontWeight.w500,
-                        color: const Color(0xFFF5F5F7),
-                      )
-                      .copyWith(fontFeatures: PhoneMetrics.tabularNums),
-                ),
-              ],
-            ),
           ),
+        ],
+      ),
+    );
+    if (!showBackdrop) {
+      return IgnorePointer(
+        key: const Key('phone_player_loading'),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const Center(
+              child: SizedBox.square(
+                dimension: 260,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      colors: [
+                        Color.fromRGBO(0, 0, 0, 0.55),
+                        Color.fromRGBO(0, 0, 0, 0.36),
+                        Color.fromRGBO(0, 0, 0, 0),
+                      ],
+                      stops: [0, 0.4, 1],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ring,
+          ],
         ),
       );
     }
@@ -2344,24 +2474,7 @@ class PhonePlayerLoadingOverlay extends StatelessWidget {
             onBack: onBack,
           ),
         ),
-        Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              PhonePlayerSpinner(animate: animate),
-              const SizedBox(height: 14),
-              Text(
-                label,
-                style: theme
-                    .bodyStyle(
-                      15,
-                      color: const Color.fromRGBO(235, 235, 245, 0.80),
-                    )
-                    .copyWith(fontFeatures: PhoneMetrics.tabularNums),
-              ),
-            ],
-          ),
-        ),
+        ring,
       ],
     );
   }

@@ -640,6 +640,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   final GlobalKey _progressBarKey = GlobalKey();
   late final AnimationController _osdCtrl;
   bool _osdTarget = false;
+  bool _wasLoading = false;
   bool _locked = false;
   bool _lockHintVisible = false;
   bool _inPip = false;
@@ -3160,7 +3161,10 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     _syncNativeSubtitleSafeInsets(nativeSubtitleSafeInsets);
     if (controlsWanted != _osdTarget) {
       _osdTarget = controlsWanted;
-      if (PhoneMotion.isDisabled(context)) {
+      // The loading screen and the picture replace each other at a cut, and the
+      // controls go with them: a fade here would hold back the first picture's
+      // frames.
+      if (PhoneMotion.isDisabled(context) || !_hasFirstFrame || _wasLoading) {
         _osdCtrl.value = controlsWanted ? 1.0 : 0.0;
       } else if (controlsWanted) {
         _osdCtrl.forward();
@@ -3168,6 +3172,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         _osdCtrl.reverse();
       }
     }
+    _wasLoading = !_hasFirstFrame;
 
     return PopScope(
       canPop: _panel == _PhonePanelKind.none &&
@@ -3323,6 +3328,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                       bufferPercent: _bufferPercent(),
                       backdrop: backdrop,
                       showBackdrop: !_hasFirstFrame,
+                      covered: panelOpen || lookupOpen || _mobileGateOpen,
                       onBack: _exitPlayer,
                     ),
                   ),

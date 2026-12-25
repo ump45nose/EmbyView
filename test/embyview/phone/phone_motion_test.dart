@@ -1,5 +1,6 @@
-import 'dart:typed_data';
+import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/learning.dart';
@@ -400,6 +401,122 @@ void main() {
       await tester.pump();
       expect(angle(), isNot(before));
       await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('转圈交给系统画：转屏重摆，盖住和退到后台时收回，移除后不残留', (
+      tester,
+    ) async {
+      const channel = MethodChannel('embyview/phone_player_ring');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'show' ? true : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      Future<void> pump({bool covered = false}) async {
+        await tester.pumpWidget(
+          _wrapPhone(Center(child: PhonePlayerSpinner(covered: covered))),
+        );
+        await tester.pump();
+        await tester.pump();
+      }
+
+      final flutterRing = find.descendant(
+        of: find.byType(PhonePlayerSpinner),
+        matching: find.byType(CustomPaint),
+      );
+      void expectPlaced() {
+        expect(calls.last.method, 'show');
+        final args = calls.last.arguments as Map;
+        final rect = tester.getRect(find.byType(PhonePlayerSpinner));
+        expect(args['left'], (rect.left * 2).round());
+        expect(args['top'], (rect.top * 2).round());
+        expect(args['size'], 80);
+      }
+
+      await pump();
+      expectPlaced();
+      expect(calls, hasLength(1));
+      expect(flutterRing, findsNothing, reason: '同一时间只有一个圈');
+
+      tester.view.physicalSize = const Size(1200, 700);
+      await pump();
+      expectPlaced();
+
+      await pump(covered: true);
+      expect(calls.last.method, 'hide');
+      expect(flutterRing, findsOneWidget);
+
+      await pump();
+      expectPlaced();
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      expect(calls.last.method, 'hide');
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump();
+      await tester.pump();
+      expectPlaced();
+
+      await tester.pumpWidget(const SizedBox());
+      expect(calls.last.method, 'hide');
+    });
+
+    testWidgets('转圈交给系统画：迟到的失败回复不作数，移除后仍会收回', (tester) async {
+      const channel = MethodChannel('embyview/phone_player_ring');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final shows = <Completer<bool>>[];
+      var hides = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'hide') {
+          hides++;
+          return null;
+        }
+        shows.add(Completer<bool>());
+        return shows.last.future;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(tester.view.reset);
+      Future<void> pump(Size size) async {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(
+          _wrapPhone(size: size, const Center(child: PhonePlayerSpinner())),
+        );
+        await tester.pump();
+        await tester.pump();
+      }
+
+      tester.view.devicePixelRatio = 1;
+      await pump(const Size(390, 844));
+      await pump(const Size(844, 390));
+      expect(shows, hasLength(2));
+      shows[0].complete(false);
+      await tester.pump();
+      await tester.pump();
+      shows[1].complete(true);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: find.byType(PhonePlayerSpinner),
+          matching: find.byType(CustomPaint),
+        ),
+        findsNothing,
+        reason: '系统那个圈已经在画',
+      );
+      await tester.pumpWidget(const SizedBox());
+      expect(hides, 1);
     });
 
     testWidgets('PhonePlayerSpinner stops ticker when TickerMode or animations disabled', (

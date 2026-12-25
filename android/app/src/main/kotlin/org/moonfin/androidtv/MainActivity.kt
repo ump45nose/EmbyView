@@ -499,6 +499,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
     private var embyLearningSpeech: EmbyLearningSpeechChannel? = null
     private var phonePlayerHardware: PhonePlayerHardwareChannel? = null
+    private var phonePlayerRing: PhonePlayerRingChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -544,6 +545,10 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         PhoneDownloadChannel.register(this, flutterEngine)
         phonePlayerHardware?.dispose()
         phonePlayerHardware = PhonePlayerHardwareChannel(this).also {
+            it.register(flutterEngine)
+        }
+        phonePlayerRing?.dispose()
+        phonePlayerRing = PhonePlayerRingChannel(this).also {
             it.register(flutterEngine)
         }
         installEmbySmbChannel(flutterEngine)
@@ -1543,6 +1548,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         embyLearningSpeech = null
         phonePlayerHardware?.dispose()
         phonePlayerHardware = null
+        phonePlayerRing?.dispose()
+        phonePlayerRing = null
         discoveryMulticastLock?.let { if (it.isHeld) it.release() }
         val shouldTerminateProcess = isFinishing && !isChangingConfigurations
         // Process-wide InputManager registration: without this the listener
