@@ -127,18 +127,25 @@ final class PlayerFlowState {
       detail?.card.seriesId;
   SeasonSummary? get currentSeason =>
       seasons.isEmpty ? null : seasons[seasonIndex];
-  bool get hasEpisodes =>
-      (seriesId?.isNotEmpty ?? false) ||
-      playback.item?.kind == MediaKind.episode ||
-      playback.previousEpisode != null ||
-      playback.nextEpisode != null ||
-      seasons.isNotEmpty;
+  bool get hasNextItem => playback.nextEpisode != null;
+
+  bool get canSelectEpisodes {
+    final kind = playback.item?.kind ?? detail?.card.kind;
+    if (kind == MediaKind.movie) return false;
+    if (kind == MediaKind.episode || kind == MediaKind.series) return true;
+    // Keep the queue fallback only while the current item is still loading.
+    return (seriesId?.isNotEmpty ?? false) ||
+        playback.target.episodeNumber != null ||
+        seasons.isNotEmpty ||
+        (kind == null && (playback.previousEpisode != null || hasNextItem));
+  }
+
   bool get hasPeople => people.isNotEmpty;
   bool get isOffline => connectionState == ConnectionState.disconnected;
   bool get creditsActive =>
       playback.phase != PlaybackPhase.failed &&
       playback.creditsPrompt == CreditsPromptState.countingDown &&
-      playback.nextEpisode != null;
+      hasNextItem;
   bool get introPromptDismissed =>
       dismissedIntroStart != null &&
       dismissedIntroStart == playback.introRange?.start;

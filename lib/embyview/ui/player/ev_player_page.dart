@@ -242,6 +242,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   EvIconData? _toastIcon;
   Timer? _pauseTimer, _toastTimer, _auroraFlashTimer, _lockPillTimer;
   late final EvPlayerMenuDelegate _menuDelegate;
+  bool? _menuHasNextItem;
   _PersonVisit? _personVisit;
   bool _leavingPlayer = false;
   EvPlayerChromeLayout? _lastNotifiedChromeLayout;
@@ -269,13 +270,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   LearningState? get _learnState => _learningLogic?.state;
   bool get _learningEnabled => _learnState?.enabled ?? false;
   bool get _notebookOpen => !_leavingPlayer && (_learnState?.notebookOpen ?? false);
-
-  bool get _hasEpisodes =>
-      _flowState?.hasEpisodes ??
-      ((_snap.item?.seriesId ?? _snap.target.seriesId)?.isNotEmpty == true ||
-          _snap.item?.kind == MediaKind.episode ||
-          _snap.nextEpisode != null ||
-          _snap.previousEpisode != null);
 
   bool get _creditsActive => _snap.creditsPrompt == CreditsPromptState.countingDown && _snap.nextEpisode != null;
   bool get _failed => _snap.phase == PlaybackPhase.failed;
@@ -326,7 +320,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         _pokeControls();
       },
       nextEpisode: () {
-        if (_snap.nextEpisode != null) {
+        if (_flow.state.hasNextItem) {
           unawaited(_flow.playNext());
           _pokeControls();
         }
@@ -347,7 +341,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       isFailed: () => _snap.phase == PlaybackPhase.failed || _notebookOpen || _personVisit != null,
     );
     EvPlayer.registerActivePlayer(_menuDelegate);
-    unawaited(EvMenuChannel.instance.syncNextEpisode(_snap.nextEpisode != null));
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
   }
 
@@ -417,6 +410,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _boundServices = services;
       _flowLogic = PlayerFlowLogic(services: services, session: widget.session);
       _flowLogic!.addListener(_onFlowChanged);
+      _syncNextEpisode();
     }
     if (tracksNeedsRebind) {
       _tracksLogic?.removeListener(_onTracksChanged);
@@ -508,13 +502,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   bool get _hasPeople => _flowState?.hasPeople ?? false;
 
   PlayerBarButtons _computeBarButtons(EvSizeClass sizeClass) {
-    final item = _snap.item;
-    final kind = _hasEpisodes
-        ? MediaKind.episode
-        : (item?.kind ?? MediaKind.movie);
+    final flow = _flow.state;
     return playerBarButtons(
-      kind: kind,
-      hasNextEpisode: _snap.nextEpisode != null,
+      canSelectEpisodes: flow.canSelectEpisodes,
+      hasNextItem: flow.hasNextItem,
       hasChapters: _snap.chapters.isNotEmpty,
       hasPeople: _hasPeople,
       isAnime: _isAnime,
@@ -802,6 +793,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
 
   void _onFlowChanged() {
     if (!mounted) return;
+    _syncNextEpisode();
     _syncBarButtons();
     setState(() {});
   }
@@ -850,7 +842,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _discardPersonVisit();
       _leavingPlayer = false;
       unawaited(_sessionSub?.cancel());
-      _syncNextEpisode(widget.session.snapshot);
       _snap = widget.session.snapshot;
       _snapNotifier.value = _snap;
       _retryAttempt = 1;
@@ -1061,16 +1052,16 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _sameTracks(prev.audioTracks, next.audioTracks) &&
       _sameTracks(prev.subtitleTracks, next.subtitleTracks);
 
-  void _syncNextEpisode(PlaybackSnapshot next) {
-    final enabled = next.nextEpisode != null;
-    if (enabled != (_snap.nextEpisode != null) && EvPlayer.activePlayerActions == _menuDelegate) {
+  void _syncNextEpisode() {
+    final enabled = _flow.state.hasNextItem;
+    if (enabled != _menuHasNextItem && EvPlayer.activePlayerActions == _menuDelegate) {
+      _menuHasNextItem = enabled;
       unawaited(EvMenuChannel.instance.syncNextEpisode(enabled));
     }
   }
 
   void _onSessionSnapshot(PlaybackSnapshot next) {
     if (!mounted) return;
-    _syncNextEpisode(next);
     final prev = _snap, genChanged = next.generation != prev.generation;
     if (_openingDone && _isPureProgressTick(prev, next)) {
       _snap = next;
@@ -2012,7 +2003,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         }
         return KeyEventResult.handled;
       case ShortcutAction.nextEpisode:
-        if (isDown && _snap.nextEpisode != null) {
+        if (isDown && _flow.state.hasNextItem) {
           unawaited(_flow.playNext());
           _pokeControls();
         }
@@ -2621,7 +2612,6 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         activePanelTab: _panelTab,
         activeSheetTab: _sheetTab,
         activePopover: _activePopover,
-        hasEpisodes: _hasEpisodes,
         hasPeople: _hasPeople,
         isAnime: _isAnime,
         pauseCardVisible: _pauseCardVisible && !_learningEnabled,

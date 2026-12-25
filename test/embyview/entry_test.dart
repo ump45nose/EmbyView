@@ -32,7 +32,6 @@ import 'package:moonfin/playback/aether_backend.dart';
 import 'package:moonfin/embyview/embyview.dart' as ev;
 import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/prefs/desktop_gamepad_bridge.dart';
-import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
 
 class _Accounts implements ev.EmbyViewAccounts {

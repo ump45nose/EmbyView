@@ -6,7 +6,7 @@ import '../../contracts/accounts.dart';
 import '../../contracts/common.dart';
 import '../../contracts/preferences.dart';
 // W4.3: the existing shared backend/model contract stays in its original file.
-import '../../ui/login/ev_login_models.dart';
+import 'ev_login_models.dart';
 import 'login_state.dart';
 
 export 'login_state.dart';

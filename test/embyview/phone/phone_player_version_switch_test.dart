@@ -7,7 +7,7 @@ import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
 
 import 'shared_test_helpers.dart';

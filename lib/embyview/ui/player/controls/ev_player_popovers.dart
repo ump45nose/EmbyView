@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
-import 'package:moonfin/embyview/ui/player/controls/ev_track_language.dart';
+import 'package:moonfin/embyview/logic/player/player_tracks_state.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Which quick popover is open above the player control row.
@@ -165,7 +165,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     if (name.contains('双语') || name.toLowerCase().contains('bilingual')) {
       return '中英双语';
     }
-    final lang = evTrackLanguage(track.language, name);
+    final lang = trackLanguage(track.language, name);
     if (lang.code == 'zh') {
       if (lang.title == '简体中文') return '中文（简体）';
       if (lang.title == '繁体中文') return '中文（繁体）';
@@ -208,7 +208,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
 
   String _audioTrackBaseTitle(PlaybackTrack track) {
     final name = track.name.trim();
-    final lang = evTrackLanguage(track.language, name);
+    final lang = trackLanguage(track.language, name);
     return lang.code == 'en'
         ? '英语'
         : lang.code == 'zh'
@@ -457,7 +457,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     final items = <Widget>[];
     if (_secondaryMode && canSecondary) {
       final secId = snap.secondarySubtitleId;
-      final secInfos = evDisambiguateTracks(
+      final secInfos = disambiguateTracks(
         secondaryTracks,
         baseTitleOf: _subtitleTrackTitle,
         formatKeyOf: (tr) => _subtitleTrackFormat(tr) ?? '',
@@ -497,7 +497,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
       }
     } else {
       final selId = snap.selectedSubtitleId;
-      final subInfos = evDisambiguateTracks(
+      final subInfos = disambiguateTracks(
         tracks,
         baseTitleOf: _subtitleTrackTitle,
         formatKeyOf: (tr) => _subtitleTrackFormat(tr) ?? '',
@@ -607,7 +607,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
   Widget _buildAudio(EvTheme t, EvScale s, EvPanelPalette pal, double maxH) {
     final snap = widget.snapshot;
     final tracks = snap.audioTracks;
-    final audioInfos = evDisambiguateTracks(
+    final audioInfos = disambiguateTracks(
       tracks,
       baseTitleOf: _audioTrackBaseTitle,
       formatKeyOf: (tr) => (tr.format ?? '').trim().toLowerCase(),

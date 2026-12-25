@@ -23,7 +23,7 @@ import 'package:moonfin/embyview/downloads/verified_publication.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
 import 'package:moonfin/embyview/ui/downloads/ev_downloads_page.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
 import 'package:moonfin/preference/user_preferences.dart';

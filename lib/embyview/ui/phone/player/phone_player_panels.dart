@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/learning.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/subtitles.dart';
+import '../../../logic/shared/playback_rules.dart';
 import '../../icons/ev_icons.dart';
 import '../../player/controls/ev_player_format.dart';
 import '../../theme/ev_motion.dart';
@@ -1266,9 +1267,7 @@ class PhonePlayerEpisodesDrawer extends StatelessWidget {
                                 final prefix = ep.episodeNumber != null
                                     ? '${ep.episodeNumber} · '
                                     : '';
-                                final mins = ep.card.duration != null
-                                    ? '${ep.card.duration!.inMinutes} 分钟'
-                                    : null;
+                                final mins = runtimeLabel(ep.card.duration);
                                 return GestureDetector(
                                   key: Key('phone_ep_card_${ep.card.id}'),
                                   behavior: HitTestBehavior.opaque,

@@ -10,6 +10,7 @@ import 'package:moonfin/playback/mpv_player_registry.dart';
 import 'package:moonfin/util/app_exit.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
 import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
@@ -280,7 +281,7 @@ class _ExitTestPlayer extends Fake implements Player {
 }
 
 void main() {
-  testWidgets('Mac next episode menu follows playback and resets on exit', (tester) async {
+  testWidgets('Mac next menu and button follow movies without showing episode selection', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     const channel = MethodChannel(EvMenuChannel.channelName);
@@ -292,21 +293,49 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-    final session = _TestSession(_initialSnap());
+    const first = MediaCard(id: 'm1', kind: MediaKind.movie, title: 'Movie A');
+    const last = MediaCard(id: 'm2', kind: MediaKind.movie, title: 'Movie B');
+    final session = _TestSession(const PlaybackSnapshot(
+      generation: 1,
+      target: PlayTarget(itemId: 'm1'),
+      phase: PlaybackPhase.playing,
+      item: first,
+      nextEpisode: last,
+    ));
     await tester.pumpWidget(MediaQuery(
       data: const MediaQueryData(size: Size(1440, 900)),
       child: Directionality(textDirection: TextDirection.ltr,
         child: EvThemeScope(themeMode: ThemeMode.cinema,
-          child: EvPlayerPage(session: session))),
+          child: EvPlayerPage(session: session, initialBarFocus: PlayerBarFocus.progress))),
     ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
     expect(updates, [true]);
+    expect(find.byKey(const Key('ev_player_episodes')), findsNothing);
+    await tester.tap(find.byKey(const Key('ev_player_next')));
+    await tester.pump();
+    expect(session.playNextFinish, hasLength(1));
+    session.emit(const PlaybackSnapshot(
+      generation: 2,
+      target: PlayTarget(itemId: 'm2'),
+      phase: PlaybackPhase.playing,
+      previousEpisode: first,
+      item: last,
+    ));
+    await tester.pump();
+    expect(updates, [true, false]);
+    expect(find.byKey(const Key('ev_player_next')), findsNothing);
+    expect(find.byKey(const Key('ev_player_episodes')), findsNothing);
+    session.emit(_initialSnap());
+    await tester.pump();
+    expect(updates, [true, false, true]);
     session.emit(const PlaybackSnapshot(
       generation: 2, target: PlayTarget(itemId: 'ep10'), phase: PlaybackPhase.playing,
     ));
     await tester.pump();
-    expect(updates, [true, false]);
+    expect(updates, [true, false, true, false]);
     await tester.pumpWidget(const SizedBox.shrink());
-    expect(updates, [true, false, null]);
+    expect(updates, [true, false, true, false, null]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('application exit waits for playback stop, shares close with route pop and notifies only after drain', (tester) async {

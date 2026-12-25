@@ -8,7 +8,7 @@ import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/entry.dart';
-import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
+import 'package:moonfin/embyview/logic/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/phone/login/phone_login_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/login/phone_login_page.dart';
 import 'package:moonfin/embyview/ui/phone/login/phone_login_view.dart';

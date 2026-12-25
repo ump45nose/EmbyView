@@ -16,12 +16,13 @@ import '../../../data/services/download_service.dart';
 import '../../../data/services/sync_service.dart';
 import '../../../data/services/remove_watched_service.dart';
 import '../../../preference/user_preferences.dart';
+import '../../contracts/downloads.dart';
 import '../../contracts/media.dart';
 import '../../data/media_mapper.dart';
 import '../../downloads/phone_foreground.dart';
 import '../../downloads/phone_transfer_hook.dart';
 import '../../downloads/scoped_offline_repository.dart';
-import '../../ui/phone/network/phone_mobile_network.dart';
+import 'phone_mobile_network.dart';
 import 'retained_download_bytes.dart';
 
 enum DownloadCategory { series, movie, anime }
@@ -714,28 +715,38 @@ class DownloadsLogic extends ChangeNotifier
     ...completed.expand((g) => g.entries),
   ].where((e) => e.itemId == itemId).firstOrNull;
 
-  Future<String> download(PlayTarget target) => _queue(target, false);
+  Future<DownloadResult> download(PlayTarget target) => _queue(target, false);
 
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) => _queue(target, true);
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target) =>
+      _queue(target, true);
 
-  Future<String> _queue(PlayTarget target, bool forceWifi) async {
-    if (_closed || _closing) return '下载账号已切换';
-    if (canDownload?.call() == false) return '当前用户没有下载权限';
+  Future<DownloadResult> _queue(PlayTarget target, bool forceWifi) async {
+    if (_closed || _closing) {
+      return const DownloadResult.failed('下载账号已切换');
+    }
+    if (canDownload?.call() == false) {
+      return const DownloadResult.failed('当前用户没有下载权限');
+    }
     final epoch = await repository.generation(target.itemId);
     final old = await repository.getItem(target.itemId);
-    if (old?.downloadStatus == 2) return '已下载';
+    if (old?.downloadStatus == 2) return DownloadResult.alreadyDownloaded;
     if (_jobs.containsKey(target.itemId) ||
-        old != null && old.downloadStatus != 3)
-      return '已加入下载';
+        old != null && old.downloadStatus != 3) {
+      return DownloadResult.queued;
+    }
     final Map<String, dynamic> raw;
     try {
       raw = await client.itemsApi.getItem(target.itemId);
     } catch (_) {
-      return '暂时无法取得下载资料，请重试';
+      return const DownloadResult.failed('暂时无法取得下载资料，请重试');
     }
-    if (_closed || _closing) return '下载账号已切换';
-    if (!const {'Movie', 'Episode'}.contains(raw['Type'])) return '只能下载影片或单集';
+    if (_closed || _closing) {
+      return const DownloadResult.failed('下载账号已切换');
+    }
+    if (!const {'Movie', 'Episode'}.contains(raw['Type'])) {
+      return const DownloadResult.failed('只能下载影片或单集');
+    }
     service.phoneWifiRequired.remove(target.itemId);
     raw[_queueKey] = true;
     raw[_wifiKey] = supportsWifiOnly && forceWifi;
@@ -773,14 +784,16 @@ class DownloadsLogic extends ChangeNotifier
       ),
       epoch,
     );
-    if (!accepted) return '下载作业已变更，请重试';
+    if (!accepted) {
+      return const DownloadResult.failed('下载作业已变更，请重试');
+    }
     if (supportsBackgroundDownloadSettings) {
       await _markDownloadStarted();
       unawaited(refreshBackgroundDownloadStatus());
     }
     await refresh();
     unawaited(_drain());
-    return _waitForWifi(raw) ? '已加入下载 · 等 Wi-Fi' : '已加入下载';
+    return _waitForWifi(raw) ? DownloadResult.waitingWifi : DownloadResult.queued;
   }
 
   Future<void> _drain() async {

@@ -17,7 +17,7 @@ import 'package:moonfin/embyview/logic/login/login_logic.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/data/accounts.dart';
 import 'package:moonfin/embyview/prefs/machine_preferences.dart';
-import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
+import 'package:moonfin/embyview/logic/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/login/ev_moonfin_login_backend.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';

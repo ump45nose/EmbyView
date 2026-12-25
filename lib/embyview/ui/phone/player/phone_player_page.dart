@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../../../util/system_ui.dart';
 import '../../../anki/anki_push_service.dart';
+import '../../../contracts/downloads.dart';
 import '../../../contracts/learning.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/playback.dart';
@@ -19,6 +20,7 @@ import '../../../contracts/preferences.dart'
 import '../../../contracts/services.dart';
 import '../../../contracts/subtitles.dart';
 import '../../../logic/downloads/downloads_logic.dart';
+import '../../../logic/downloads/phone_mobile_network.dart';
 import '../../../logic/learning/learning_logic.dart';
 import '../../../logic/player/mobile_network_playback.dart';
 import '../../../logic/player/player_bar_logic.dart';
@@ -1500,7 +1502,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         if (_sessionClosedForWifiAsk) return;
         unawaited(widget.session.seekBy(const Duration(seconds: -10)));
       case 'next':
-        if (_flow.state.playback.nextEpisode != null &&
+        if (_flow.state.hasNextItem &&
             _ensureMobilePlaybackPermitted()) {
           unawaited(_flow.playNext());
         }
@@ -1548,7 +1550,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
           blocked: _mobilePolicy == MobileNetworkPlaybackPolicy.never,
         );
       case 'next':
-        if (_flow.state.playback.nextEpisode != null &&
+        if (_flow.state.hasNextItem &&
             _ensureMobilePlaybackPermitted()) {
           unawaited(_flow.playNext());
         }
@@ -1557,7 +1559,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   Future<void> _enterPipManually() async {
     final isPlaying = _effectiveIsPlaying;
-    final hasNext = _flow.state.playback.nextEpisode != null;
+    final hasNext = _flow.state.hasNextItem;
     final entered = await widget.systemBridge.enterPiP(
       isPlaying: isPlaying,
       hasNext: hasNext,
@@ -1582,7 +1584,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     }
     final isPlaying = _snap.phase == PlaybackPhase.playing;
     final pipIsPlaying = _effectiveIsPlaying;
-    final hasNext = _flow.state.playback.nextEpisode != null;
+    final hasNext = _flow.state.hasNextItem;
     final autoEnter =
         (isPlaying ||
             (_learning.state.hasLookupOpen && _pausedForLookupFromPlaying)) &&
@@ -3056,12 +3058,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                 PlayerFlowLogic.creditsCountdown.inMilliseconds)
             .clamp(0.0, 1.0);
 
-    final mediaKind = _snap.item?.kind ??
-        (flowState.hasEpisodes ? MediaKind.episode : MediaKind.movie);
-    final hasNextEpisode = flowState.playback.nextEpisode != null;
     final barButtons = playerBarButtons(
-      kind: mediaKind,
-      hasNextEpisode: hasNextEpisode,
+      canSelectEpisodes: flowState.canSelectEpisodes,
+      hasNextItem: flowState.hasNextItem,
       hasChapters: flowState.chapters.isNotEmpty,
       hasPeople: !_isOffline && (flowState.hasPeople || flowState.detail == null),
       isAnime: false,

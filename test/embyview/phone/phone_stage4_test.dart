@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/playback/playback_failure.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
@@ -18,6 +19,7 @@ import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/logic/player/mobile_network_playback.dart';
 import 'package:moonfin/embyview/prefs/machine_preferences.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_cell_pill.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_subtitles.dart';
@@ -302,9 +304,9 @@ class _FakeDownloadQueue implements PhoneDownloadQueue {
   final List<PlayTarget> enqueued = [];
 
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) async {
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target) async {
     enqueued.add(target);
-    return '下载在下一步接通';
+    return DownloadResult.waitingWifi;
   }
 }
 

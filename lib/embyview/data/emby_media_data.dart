@@ -13,7 +13,7 @@ import '../../data/utils/bounded_concurrency.dart';
 
 import '../contracts/common.dart';
 import '../contracts/media.dart';
-import '../ui/icons/ev_icons.dart';
+import '../contracts/icon_catalog.dart';
 import 'backdrop_text_selector.dart';
 import 'media_mapper.dart';
 import 'title_index.dart';

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/logic/login/login_logic.dart';
-import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
+import 'package:moonfin/embyview/logic/login/ev_login_models.dart';
 
 const server = EvConnectedServer(
   id: 's',

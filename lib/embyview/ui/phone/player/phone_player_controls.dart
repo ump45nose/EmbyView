@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 import 'dart:ui' as ui show Image;
@@ -11,6 +10,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
+import '../../../logic/player/chapter_label.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_motion.dart';
@@ -67,72 +67,9 @@ String formatEndClock(DateTime now, Duration remaining) {
   return '$hh:$mm 结束';
 }
 
-final RegExp _kGarbledChapterPattern = RegExp(
-  r'[\uFFFD\x00-\x1F\x7F-\x9F]|\?\?|绗\?\s*\d+\s*绔\?|鑺\?',
-);
-final RegExp _kGenericChapterPattern = RegExp(
-  r'^(?:'
-  r'(?:chapter|ch\.?|part|scene)\s*[:：\-\.#]?\s*\d+'
-  r'|第\s*\d+\s*章'
-  r'|章节\s*[:：\-\.#]?\s*\d+'
-  r'|\d+'
-  r'|[\s\?\？\-\–\—\.\·\_:：#]+'
-  r')$',
-  caseSensitive: false,
-);
-
-bool _isLatin1MojibakeCandidate(String s) {
-  var hasUtf8Pair = false;
-  final units = s.codeUnits;
-  for (var i = 0; i < units.length; i++) {
-    final u = units[i];
-    if (u > 0xFF) return false;
-    if (u >= 0xC2 && u <= 0xF4 && i + 1 < units.length) {
-      final next = units[i + 1];
-      if (next >= 0x80 && next <= 0xBF) {
-        hasUtf8Pair = true;
-      }
-    }
-  }
-  return hasUtf8Pair;
-}
-
-/// Cleans a raw Emby chapter name:
-/// - Restores reversible UTF-8-decoded-as-Latin-1 mojibake.
-/// - Returns `null` for empty or unrecoverable garbled names (e.g. U+FFFD,
-///   C0/C1 control chars, or lossy UTF-8-decoded-as-GBK mojibake like
-///   `绗?01 绔?`) so callers can fall back to `第 N 章`.
-String? sanitizeChapterName(String? raw) {
-  if (raw == null) return null;
-  // Decode Latin-1 mojibake BEFORE trimming so UTF-8 trailing bytes like 0xA0
-  // (e.g. '章' = E7 AB A0, where 0xA0 is Latin-1 NBSP) are not stripped by trim().
-  if (_isLatin1MojibakeCandidate(raw)) {
-    final bytes = Uint8List.fromList(raw.codeUnits);
-    try {
-      final decoded = utf8.decode(bytes, allowMalformed: false).trim();
-      if (decoded.isNotEmpty && !_kGarbledChapterPattern.hasMatch(decoded)) {
-        return decoded;
-      }
-    } catch (_) {}
-  }
-
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return null;
-  if (_kGarbledChapterPattern.hasMatch(trimmed)) return null;
-  return trimmed;
-}
-
-/// Formats a chapter label for both the chapter drawer and scrub preview:
-/// - Restores recoverable mojibake;
-/// - Generic/placeholder names (`Chapter 15`, `Chapter 015`, `第15章`, `第 15 章`,
-///   `15`, empty, or punctuation/question-mark placeholders) -> `第 N 章`;
-/// - Real chapter titles -> `N · 名字`.
 String formatChapterDrawerLabel(String? raw, int index) {
-  final clean = sanitizeChapterName(raw);
-  if (clean == null || _kGenericChapterPattern.hasMatch(clean)) {
-    return '第 ${index + 1} 章';
-  }
-  return '${index + 1} · $clean';
+  final label = chapterLabel(raw, index);
+  return label.numbered ? label.title : '${index + 1} · ${label.title}';
 }
 
 /// Pure presentation descriptor for a button in the phone player bottom bar.

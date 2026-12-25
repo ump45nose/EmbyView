@@ -1,6 +1,6 @@
 import '../../contracts/accounts.dart';
 import '../../contracts/preferences.dart';
-import '../../ui/login/ev_login_models.dart';
+import 'ev_login_models.dart';
 
 const _unset = Object();
 

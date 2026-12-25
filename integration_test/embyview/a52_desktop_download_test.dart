@@ -16,6 +16,7 @@ import 'package:moonfin/data/services/download_service.dart';
 import 'package:moonfin/data/services/pending_rating_store.dart';
 import 'package:moonfin/data/services/storage_path_service.dart';
 import 'package:moonfin/data/services/sync_service.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/downloads/download_platform.dart';
 import 'package:moonfin/embyview/downloads/download_source.dart';
@@ -25,7 +26,7 @@ import 'package:moonfin/embyview/playback/mac_clip_capturer.dart';
 import 'package:moonfin/embyview/playback/moonfin_playback.dart';
 import 'package:moonfin/embyview/playback/phone_local_playback.dart';
 import 'package:moonfin/embyview/subtitles/subtitle_service.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/playback/aether_backend.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:playback_core/playback_core.dart' show PlaybackManager;
@@ -237,12 +238,11 @@ void main() {
         await downloads.start();
         expect(downloads.limitMb, 40960);
         expect(downloads.removeWatchedHours, 24);
-        expect(
-          await downloads.download(
-            PlayTarget(itemId: selected, mediaSourceId: sourceId),
-          ),
-          '已加入下载',
+        final queued = await downloads.download(
+          PlayTarget(itemId: selected, mediaSourceId: sourceId),
         );
+        expect(queued.status, DownloadResultStatus.queued);
+        expect(queued.message, '已加入下载');
         await _wait(
           tester,
           () =>

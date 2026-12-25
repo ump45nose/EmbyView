@@ -218,16 +218,6 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
     return lead > Duration.zero ? 'AI 中字已领先 ${evFormatLeadDuration(lead)}' : null;
   }
 
-  String? _chapterLabel(Duration pos) {
-    if (widget.chapters.isEmpty) return null;
-    var idx = -1;
-    for (var i = 0; i < widget.chapters.length; i++) {
-      if (widget.chapters[i].start <= pos) idx = i;
-    }
-    final name = (idx < 0 ? widget.chapters.first : widget.chapters[idx]).name;
-    return evFormatChapterLabel(name, index: idx < 0 ? null : idx);
-  }
-
   Widget _tipPill(EvTheme t, EvScale s, String text) {
     final bg = s.isBig ? const Color(0xF21E1A32) : const Color(0xC71E1A32);
     const fg = Color(0xFFDCD0FF);
@@ -531,7 +521,7 @@ class _EvPlayerScrubBarState extends State<EvPlayerScrubBar> with SingleTickerPr
                       child: AnimatedOpacity(
                         opacity: hover != null ? 1.0 : 0.0,
                         duration: const Duration(milliseconds: 200), curve: EvCurves.soft,
-                        child: _previewCard(theme, scale, pvPos, _chapterLabel(pvPos)),
+                        child: _previewCard(theme, scale, pvPos, evActiveChapterInfo(widget.chapters, pvPos)?.title),
                       ),
                     ),
                   ),

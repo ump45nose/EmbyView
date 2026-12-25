@@ -275,10 +275,10 @@ class _PhoneHomeViewState extends State<PhoneHomeView>
     final target = hero.target ?? PlayTarget(itemId: hero.card.id);
     final selected = await _versions.choose(context, widget.services, target, download: true);
     if (!mounted || selected == null) return;
-    final msg = await downloads.download(selected);
-    final isAdded = msg.contains('已加入下载');
+    final result = await downloads.download(selected);
+    final isAdded = result.isAdded;
     _showToast(
-      msg,
+      result.message,
       actionLabel: isAdded && widget.onOpenDownloads != null ? '去查看' : null,
       onAction: isAdded && widget.onOpenDownloads != null
           ? () {

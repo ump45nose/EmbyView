@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../../contracts/downloads.dart';
 import '../../contracts/media.dart';
 import '../../contracts/preferences.dart';
 import '../../contracts/services.dart';
 import '../../logic/downloads/downloads_logic.dart';
+import '../../logic/downloads/phone_mobile_network.dart';
 import '../../logic/home/home_logic.dart';
 import '../../logic/player/mobile_network_playback.dart';
 import '../../logic/search/search_logic.dart';
@@ -13,7 +15,7 @@ import '../../logic/shell/current_profile_logic.dart';
 import '../../logic/shell/nav_logic.dart';
 import '../detail/ev_version_picker.dart';
 import '../icons/ev_icons.dart';
-import '../login/ev_login_models.dart';
+import '../../logic/login/ev_login_models.dart';
 import '../shell/ev_menu_channel.dart';
 import '../theme/ev_motion.dart';
 import '../theme/ev_scale.dart';
@@ -1146,10 +1148,10 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     }
   }
 
-  void _showDownloadNotice(String message) {
-    final isAdded = message.contains('已加入下载');
+  void _showDownloadNotice(DownloadResult result) {
+    final isAdded = result.isAdded;
     _showNotice(
-      message,
+      result.message,
       tone: isAdded ? PhoneNoticeTone.success : PhoneNoticeTone.info,
       icon: isAdded ? EvIcons.download : null,
       actionLabel: isAdded ? '去查看' : null,
@@ -1178,11 +1180,11 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
     });
     if (target == null) return;
     final queue = _downloadQueue;
-    final msg = queue == null
-        ? '下载服务未就绪'
+    final result = queue == null
+        ? const DownloadResult.failed('下载服务未就绪')
         : await queue.enqueueWhenWifi(target);
     if (!mounted) return;
-    _showDownloadNotice(msg);
+    _showDownloadNotice(result);
   }
 
   SearchLogic _ensureSearchLogic() {

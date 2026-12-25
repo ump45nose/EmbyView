@@ -16,7 +16,7 @@ import '../../contracts/shortcuts.dart';
 import '../../data/build_info.dart';
 import '../../data/diagnostics_exporter.dart';
 import '../../prefs/machine_preferences.dart';
-import '../../ui/icons/ev_icons.dart';
+import '../../contracts/icon_catalog.dart';
 import '../downloads/downloads_logic.dart';
 import 'settings_state.dart';
 

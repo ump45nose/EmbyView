@@ -2,9 +2,6 @@ import '../../contracts/media.dart';
 import '../../contracts/subtitles.dart';
 import '../../contracts/playback.dart';
 
-// Ported from the existing Mac track-language helper and its ISO tables.
-// Keep the rules identical until the UI migration can delete the old helper.
-
 const Map<String, String> _iso6391To6392 = {
   'aa': 'aar',
   'ab': 'abk',
@@ -832,7 +829,7 @@ String? _trackExtraDescriptor(
 /// Computes disambiguated display labels for [tracks]: tracks sharing the same
 /// language, format, and source receive 1-based ordinal badges (`1`, `2`, `3`)
 /// in their original order; unique tracks receive no ordinal badge.
-List<TrackTitle> _disambiguateTracks(
+List<TrackTitle> disambiguateTracks(
   List<PlaybackTrack> tracks, {
   required String Function(PlaybackTrack track) baseTitleOf,
   required String Function(PlaybackTrack track) formatKeyOf,
@@ -1089,7 +1086,7 @@ final class PlayerTracksState {
       required bool menu,
       bool secondaryMenu = false,
     }) {
-      final titles = _disambiguateTracks(
+      final titles = disambiguateTracks(
         tracks,
         baseTitleOf: isAudio
             ? (menu ? _audioMenuTitle : _audioPanelTitle)

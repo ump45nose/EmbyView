@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/ui/downloads/ev_downloads_page.dart';
@@ -89,7 +90,7 @@ class _FakeDownloadsPort extends ChangeNotifier implements EvDownloadsPort {
       ].where((e) => e.itemId == itemId).firstOrNull;
 
   @override
-  Future<String> download(PlayTarget target) async {
+  Future<DownloadResult> download(PlayTarget target) async {
     downloadedIds.add(target.itemId);
     active = [
       ...active,
@@ -105,7 +106,7 @@ class _FakeDownloadsPort extends ChangeNotifier implements EvDownloadsPort {
       ),
     ];
     notifyListeners();
-    return '已加入下载';
+    return DownloadResult.queued;
   }
 
   void completeItem(String itemId, {int bytes = 2 * _gb}) {
