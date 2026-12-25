@@ -57,6 +57,7 @@ class _EvZonePageState extends State<EvZonePage> {
   Timer? _clearInteractionTimer;
   bool _heroFocused = false;
   bool _wasHeroVisible = true;
+  bool _wasVisible = true;
 
   Color? _appliedAmbientColor;
   bool _ownedZoneDest = false;
@@ -171,10 +172,7 @@ class _EvZonePageState extends State<EvZonePage> {
       _activeHero = nextHero;
       _dropStalePreview();
       if (_canUpdateStage(scope)) {
-        scope.stage
-          ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
-          ..setAmbientColor(ambient)
-          ..setBaseBackdrop(nextHero?.card.art.stage);
+        _applyHeroStage(scope);
         if (scope.shell.current is! EvWallDestination) {
           scope.shell.updateChrome(
             clearTitlePlate: true,
@@ -198,6 +196,8 @@ class _EvZonePageState extends State<EvZonePage> {
     }
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
+    final returned = visible && !_wasVisible;
+    _wasVisible = visible;
 
     if (changed) {
       _clearInteractionTimer?.cancel();
@@ -222,6 +222,12 @@ class _EvZonePageState extends State<EvZonePage> {
       _syncBrowseBgm(scope, visible: visible);
       unawaited(_logic!.load());
       return;
+    }
+
+    if (returned) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _restoreStageOnReturn(scope);
+      });
     }
 
     final logic = _logic;
@@ -322,6 +328,18 @@ class _EvZonePageState extends State<EvZonePage> {
     return null;
   }
 
+  void _applyHeroStage(EvScope scope) => scope.stage
+    ..setMode(_activeHero != null ? EvStageMode.hero : EvStageMode.ambient)
+    ..setAmbientColor(_appliedAmbientColor)
+    ..setBaseBackdrop(_activeHero?.card.art.stage);
+
+  /// Same as home: data that arrives while covered leaves the shared stage alone.
+  void _restoreStageOnReturn(EvScope scope) {
+    if (!_canUpdateStage(scope) || _logic?.state.zone == null) return;
+    _applyHeroStage(scope);
+    scope.stage.setScrollProgress(_stageScrollProgress);
+  }
+
   void _resetStageAndScroll(EvScope scope) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_canUpdateStage(scope) || _logic?.state.zone != null) {
@@ -360,16 +378,22 @@ class _EvZonePageState extends State<EvZonePage> {
     return pos.pixels < vh * 0.2;
   }
 
+  double get _stageScrollProgress {
+    if (!_scrollController.hasClients) return 0.0;
+    final pos = _scrollController.position;
+    final vh = pos.hasViewportDimension && pos.viewportDimension > 0
+        ? pos.viewportDimension
+        : 900.0;
+    return (pos.pixels / (vh * 0.5)).clamp(0.0, 1.0);
+  }
+
   void _onScroll() {
     final scope = _scope;
     if (scope == null || !_scrollController.hasClients) return;
     final pos = _scrollController.position;
     if (pos.pixels > 4.0 && _leadFocused) _setLeadFocused(false);
-    final vh = pos.hasViewportDimension && pos.viewportDimension > 0
-        ? pos.viewportDimension
-        : 900.0;
     scope.shell.setScrollOffset(pos.pixels);
-    scope.stage.setScrollProgress((pos.pixels / (vh * 0.5)).clamp(0.0, 1.0));
+    scope.stage.setScrollProgress(_stageScrollProgress);
     final heroVisible = _isHeroVisible;
     if (!heroVisible && _previewCard.value != null) _previewCard.value = null;
     if (!_wasHeroVisible && heroVisible) {
