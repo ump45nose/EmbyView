@@ -290,7 +290,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
 
   Future<void> playNext({int? creditsRun}) async {
     // The session owns queue neighbours, including movies in a collection.
-    if (state.playback.nextEpisode == null ||
+    if (!state.hasNextItem ||
         (creditsRun != null && !_canHandleCredits(creditsRun)) ||
         (state.creditsActive && state.creditsHandled)) {
       return;

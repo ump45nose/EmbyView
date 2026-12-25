@@ -2,6 +2,7 @@ import 'dart:io' show File;
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/ui/components/ev_download_button.dart';
@@ -27,7 +28,7 @@ abstract class EvDownloadsPort implements Listenable {
   int get watchedBytes;
 
   PhoneDownloadedEntry? statusFor(String itemId);
-  Future<String> download(PlayTarget target);
+  Future<DownloadResult> download(PlayTarget target);
   Future<void> pause(String itemId);
   Future<void> resume(String itemId);
   Future<void> retry(String itemId);
@@ -115,7 +116,7 @@ class EvDownloadsLogicPort implements EvDownloadsPort {
   PhoneDownloadedEntry? statusFor(String itemId) => logic.statusFor(itemId);
 
   @override
-  Future<String> download(PlayTarget target) => logic.download(target);
+  Future<DownloadResult> download(PlayTarget target) => logic.download(target);
 
   @override
   Future<void> pause(String itemId) => logic.pause(itemId);

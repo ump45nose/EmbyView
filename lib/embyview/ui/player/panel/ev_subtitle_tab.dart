@@ -6,7 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/subtitles/model/subtitle_document.dart' show normalizeSubtitleFormat;
-import 'package:moonfin/embyview/ui/player/controls/ev_track_language.dart';
+import 'package:moonfin/embyview/logic/player/player_tracks_state.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
@@ -167,7 +167,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       }
     }
     if (target == null) return '外语';
-    final lang = evTrackLanguage(target.language, target.name);
+    final lang = trackLanguage(target.language, target.name);
     return lang.code == 'en' ? '英语' : lang.code == null ? '外语' : lang.title;
   }
 
@@ -175,7 +175,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
     final tracks = widget.snapshot.subtitleTracks;
     bool isForeignSub(PlaybackTrack t) {
       if (t.source == PlaybackTrackSource.ai) return false;
-      final code = evTrackLanguage(t.language, t.name).code;
+      final code = trackLanguage(t.language, t.name).code;
       return code != 'zh' && code != 'yue';
     }
 
@@ -194,7 +194,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
   String _translateSourceLabel() {
     final target = _pickTranslateTarget();
     if (target == null) return '外语';
-    final lang = evTrackLanguage(target.language, target.name);
+    final lang = trackLanguage(target.language, target.name);
     return lang.code == null ? '外语' : lang.title;
   }
 
@@ -362,12 +362,12 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       return isAi || isNas;
     }
 
-    final displayInfos = evDisambiguateTracks(
+    final displayInfos = disambiguateTracks(
       [for (final (tr, _) in allEntries) tr],
       baseTitleOf: (track) {
         final st = stateById[track.id];
         if (isCustomNamed(track, st)) return track.name;
-        return evTrackLanguage(track.language, track.name).title;
+        return trackLanguage(track.language, track.name).title;
       },
       formatKeyOf: (track) {
         final codec = normalizeSubtitleFormat(track.format ?? '');
@@ -386,7 +386,7 @@ class _EvSubtitleTabState extends State<EvSubtitleTab> with TickerProviderStateM
       ),
     ];
 
-    void addTrack(PlaybackTrack track, SubtitleTrackState? st, EvTrackDisplayInfo info) {
+    void addTrack(PlaybackTrack track, SubtitleTrackState? st, TrackTitle info) {
       final id = track.id, src = track.source;
       final isAi = src == PlaybackTrackSource.ai || st?.origin == SubtitleOrigin.ai;
       final isNas = !isAi && (src == PlaybackTrackSource.nas || src == PlaybackTrackSource.online || st?.origin == SubtitleOrigin.nas || st?.origin == SubtitleOrigin.online);

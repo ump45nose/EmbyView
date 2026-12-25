@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
+import 'package:moonfin/embyview/logic/login/ev_login_models.dart';
 import 'package:moonfin/embyview/logic/login/login_logic.dart';
 import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
-import 'package:moonfin/embyview/ui/login/ev_login_models.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
 import 'package:moonfin/embyview/ui/theme/ev_motion.dart';

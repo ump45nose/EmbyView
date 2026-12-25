@@ -219,6 +219,16 @@ class _Accounts implements EmbyViewAccounts {
 }
 
 void main() {
+  test('共用语言名保留语种别名、繁简提示和未知语言回退', () {
+    expect(trackLanguage('chi', '繁體'), (code: 'zh', title: '繁体中文', badge: '中'));
+    expect(trackLanguage('zh-Hans', '繁體').title, '简体中文');
+    expect(trackLanguage(null, '粤语').badge, '粤');
+    expect(trackLanguage('ger', '').title, '德语');
+    expect(trackLanguage(null, 'Japanese (Stereo)').title, '日语');
+    expect(trackLanguage('und', 'subtitle').title, '未标明语言');
+    expect(trackLanguage(null, '讲评 (AAC)').title, '讲评');
+  });
+
   late _Session session;
   late _Panel panel;
   late PlayerTracksLogic logic;

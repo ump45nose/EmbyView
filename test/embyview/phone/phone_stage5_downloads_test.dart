@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
@@ -16,7 +17,7 @@ import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_page.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_view.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/network/phone_wifi_ask_sheet.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_panels.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_page.dart';
@@ -79,17 +80,17 @@ class _FakeDownloadsPort extends ChangeNotifier implements PhoneDownloadsPort {
   void emit() => notifyListeners();
 
   @override
-  Future<String> download(PlayTarget target) async {
+  Future<DownloadResult> download(PlayTarget target) async {
     downloadedIds.add(target.itemId);
     callLog.add('download:${target.itemId}');
-    return '已加入下载';
+    return DownloadResult.queued;
   }
 
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) async {
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target) async {
     wifiQueuedIds.add(target.itemId);
     callLog.add('enqueueWhenWifi:${target.itemId}');
-    return '已加入下载 · 连上 Wi-Fi 再下';
+    return DownloadResult.waitingWifi;
   }
 
   @override
@@ -183,9 +184,9 @@ class _RecordingDownloadQueue implements PhoneDownloadQueue {
   final List<PlayTarget> enqueued = [];
 
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) async {
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target) async {
     enqueued.add(target);
-    return '已加入下载 · 等 Wi-Fi';
+    return DownloadResult.waitingWifi;
   }
 }
 

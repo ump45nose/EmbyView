@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/chapter_label.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
@@ -617,16 +619,12 @@ class _SheetEpisodeCardState extends State<_SheetEpisodeCard> {
     final prog = _progress(ep);
     if (widget.isCurrent) {
       if (dur != null && prog > 0 && prog < 0.99) {
-        final remMin = math.max(1, ((1.0 - prog) * dur.inMinutes).round());
-        return '剩 $remMin 分钟';
+        return remainingLabel(dur - ep.resumePosition!);
       }
       return '正在播放';
     }
     if (ep.played == true) return '已看';
-    if (dur != null && dur.inMinutes > 0) {
-      return '${dur.inMinutes} 分钟';
-    }
-    return '';
+    return runtimeLabel(dur) ?? '';
   }
 
   @override
@@ -845,7 +843,7 @@ class _SheetChapterCardState extends State<_SheetChapterCard> {
     final pal = EvPanelPalette.of(t);
     final cardR = s.rem(pal.drawerCardRadiusRem);
     final r = BorderRadius.circular(cardR);
-    final rawLabel = evFormatChapterLabel(widget.chapter.name, index: widget.index) ?? '第 ${widget.index + 1} 章';
+    final rawLabel = chapterLabel(widget.chapter.name, widget.index).title;
     final displayTitle = '${widget.index + 1} · $rawLabel';
     final timeStr = evFormatPlayerTime(widget.chapter.start);
     final hasThumb = widget.chapter.thumbnail != null && !_thumbFailed;

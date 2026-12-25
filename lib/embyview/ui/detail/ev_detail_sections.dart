@@ -6,7 +6,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_media_info.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
-import 'package:moonfin/embyview/ui/player/controls/ev_track_language.dart';
+import 'package:moonfin/embyview/logic/player/player_tracks_state.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 export 'ev_detail_media_info.dart' show EvDetailMediaInfoSection;
@@ -425,7 +425,7 @@ class _EvDetailFactsSectionState extends State<EvDetailFactsSection> {
     if (trimmedTitle.contains('双语') || lowerTitle.contains('bilingual') || lowerTitle.contains('dual')) {
       return '中英双语';
     }
-    final resolved = evTrackLanguage(rawLang, trimmedTitle);
+    final resolved = trackLanguage(rawLang, trimmedTitle);
     if (resolved.code == 'en') return '英语';
     if (resolved.code == 'zh') return resolved.title;
     if (resolved.code != null && resolved.title.isNotEmpty) return resolved.title;

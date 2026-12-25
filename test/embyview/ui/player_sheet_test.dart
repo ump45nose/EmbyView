@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
+import 'package:moonfin/embyview/ui/player/sheet/ev_player_bottom_sheet.dart';
 
 final Uint8List _kPngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -322,6 +323,41 @@ EmbyViewServices _sheetServices(EmbyViewData data) => EmbyViewServices(
 );
 
 void main() {
+  testWidgets('选集抽屉按实际剩余时间向上取整，其他集片长四舍五入', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_wrapPlayer(
+      child: Stack(children: [
+        EvPlayerBottomSheet(
+          open: true,
+          activeTab: 'episodes',
+          snapshot: const PlaybackSnapshot(
+            generation: 1,
+            target: PlayTarget(itemId: 'a'),
+            phase: PlaybackPhase.playing,
+          ),
+          episodes: const [
+            EpisodeCard(
+              card: MediaCard(id: 'a', kind: MediaKind.episode, title: '上', duration: Duration(minutes: 80, seconds: 1)),
+              episodeNumber: 1,
+              resumePosition: Duration(minutes: 20),
+            ),
+            EpisodeCard(
+              card: MediaCard(id: 'b', kind: MediaKind.episode, title: '下', duration: Duration(minutes: 24, seconds: 42)),
+              episodeNumber: 2,
+            ),
+          ],
+          onSelectTab: (_) {},
+          onClose: () {},
+          onSeekChapter: (_) {},
+        ),
+      ]),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('剩 1 小时 01 分'), findsOneWidget);
+    expect(find.text('25 分钟'), findsOneWidget);
+  });
+
   group('V3 Player Bottom Sheet & Person Overlay', () {
     testWidgets('sheet toggle, video reflow with 1rem radius, mutual exclusion with panel/stats, OSD stay-awake & Esc close', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));

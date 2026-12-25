@@ -15,9 +15,10 @@ import 'package:moonfin/embyview/contracts/preferences.dart'
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/entry.dart';
+import 'package:moonfin/embyview/logic/player/chapter_label.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_controls.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_gestures.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
@@ -3328,6 +3329,10 @@ void main() {
       final latin1Title = String.fromCharCodes(utf8.encode('序幕'));
       expect(sanitizeChapterName(latin1Title), '序幕');
       expect(formatChapterDrawerLabel(latin1Title, 0), '1 · 序幕');
+      expect(formatChapterDrawerLabel('Chapter 15', 1), '第 2 章');
+      expect(formatChapterDrawerLabel('Intro', 0), '1 · 片头');
+      expect(formatChapterDrawerLabel('Credits', 1), '2 · 片尾');
+      expect(formatChapterDrawerLabel('鐗囧ご', 2), '3 · 片头');
 
       // 通用占位名：Chapter 15 / Chapter 015 / CHAPTER:15 / 第15章 / 第 15 章 / 章节 15 / 15 / 空 / 纯问号 -> 只显示「第 15 章」
       for (final generic in const [
@@ -3366,6 +3371,8 @@ void main() {
       // 真实章节名保留（含半角问号正常句子，显示「N · 名字」）
       expect(formatChapterDrawerLabel('你是谁?你在哪?', 0), '1 · 你是谁?你在哪?');
       expect(formatChapterDrawerLabel('What?', 0), '1 · What?');
+      expect(formatChapterDrawerLabel('她是董璇?', 1), '2 · 她是董璇?');
+      expect(formatChapterDrawerLabel('你是誰?', 1), '2 · 你是誰?');
       expect(formatChapterDrawerLabel('Me? Us?', 0), '1 · Me? Us?');
       expect(formatChapterDrawerLabel('A? B?', 0), '1 · A? B?');
       expect(formatChapterDrawerLabel('我?You?', 0), '1 · 我?You?');

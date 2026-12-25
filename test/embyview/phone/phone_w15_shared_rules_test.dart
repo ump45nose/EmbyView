@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
@@ -13,7 +14,7 @@ import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_page.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_view.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_page.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_system_bridge.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_page.dart';
@@ -163,9 +164,11 @@ class _FakeDownloadsPort extends ChangeNotifier implements PhoneDownloadsPort {
   Future<void> retry(String itemId) async => retriedIds.add(itemId);
 
   @override
-  Future<String> download(PlayTarget target) async => 'ok';
+  Future<DownloadResult> download(PlayTarget target) async =>
+      DownloadResult.queued;
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) async => 'ok';
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target) async =>
+      DownloadResult.waitingWifi;
   @override
   Future<void> pause(String itemId) async {}
   @override

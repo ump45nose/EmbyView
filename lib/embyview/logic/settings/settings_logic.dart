@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../contracts/accounts.dart';
 import '../../contracts/common.dart';
+import '../../contracts/icon_catalog.dart';
 import '../../contracts/learning.dart';
 import '../../contracts/media.dart';
 import '../../contracts/preferences.dart';
@@ -16,8 +17,8 @@ import '../../contracts/shortcuts.dart';
 import '../../data/build_info.dart';
 import '../../data/diagnostics_exporter.dart';
 import '../../prefs/machine_preferences.dart';
-import '../../ui/icons/ev_icons.dart';
 import '../downloads/downloads_logic.dart';
+import '../home/home_state.dart';
 import 'settings_state.dart';
 
 export 'settings_state.dart';
@@ -608,10 +609,8 @@ final class SettingsLogic extends ChangeNotifier {
           } else {
             final first = [
               for (final r in home.recommendations) r.card,
-              ...?home.recentMovies?.items,
-              ...?home.series?.items,
-              ...?home.anime?.items,
-              ...?home.documentaries?.items,
+              for (final row in orderedHomeShelves(home))
+                if (row.kind != ZoneKind.collections) ...row.shelf.items,
             ].firstOrNull;
             itemId = first?.id ?? '';
             title = first?.title;

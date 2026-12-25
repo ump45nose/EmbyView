@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import '../../contracts/media.dart';
 import '../../contracts/playback.dart';
 
 /// Independent of widgets, native engines and platform key codes.
@@ -65,8 +64,8 @@ final class PlayerBarButtons {
 /// The caller passes the session's existing Anime4K capability decision.
 /// Lock belongs to the desktop surface, never to this button row.
 PlayerBarButtons playerBarButtons({
-  required MediaKind kind,
-  required bool hasNextEpisode,
+  required bool canSelectEpisodes,
+  required bool hasNextItem,
   required bool hasChapters,
   required bool hasPeople,
   required bool isAnime,
@@ -79,7 +78,7 @@ PlayerBarButtons playerBarButtons({
   const popup = PlayerBarButtonKind.popup;
   const drawer = PlayerBarButtonKind.drawer;
   final drawers = [
-    if (kind == MediaKind.episode || kind == MediaKind.series)
+    if (canSelectEpisodes)
       const PlayerBarButton(
         PlayerBarButtonId.episodes,
         drawer,
@@ -97,8 +96,7 @@ PlayerBarButtons playerBarButtons({
     left: [
       if (size != PlayerBarSize.phone)
         const PlayerBarButton(PlayerBarButtonId.playPause, action),
-      if (hasNextEpisode &&
-          (kind == MediaKind.episode || size == PlayerBarSize.phone))
+      if (hasNextItem)
         const PlayerBarButton(PlayerBarButtonId.nextEpisode, action),
       if (size != PlayerBarSize.phone)
         const PlayerBarButton(PlayerBarButtonId.information, action),

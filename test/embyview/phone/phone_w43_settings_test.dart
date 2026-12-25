@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/data/services/download_service.dart';
 import 'package:moonfin/data/services/sync_service.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart'
     show LocalPreferences, SubtitleAutoMode, ThemeMode;
@@ -22,7 +23,7 @@ import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_page.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/phone_host.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_page.dart';
 import 'package:moonfin/embyview/ui/phone/settings/phone_settings_subpages.dart';
@@ -735,8 +736,11 @@ void main() {
         const target = PlayTarget(itemId: 'movie-1');
         final r1 = await logic.download(target);
         final r2 = await logic.enqueueWhenWifi(target);
-        expect(r1, '当前用户没有下载权限');
-        expect(r2, '当前用户没有下载权限');
+        for (final result in [r1, r2]) {
+          expect(result.status, DownloadResultStatus.failed);
+          expect(result.message, '当前用户没有下载权限');
+          expect(result.isAdded, isFalse);
+        }
         expect(logic.hasStartedDownload, isFalse);
         expect(logic.showBackgroundDownloadBanner, isFalse);
         final sp = await SharedPreferences.getInstance();

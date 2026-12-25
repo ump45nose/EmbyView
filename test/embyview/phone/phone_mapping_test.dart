@@ -443,14 +443,6 @@ void main() {
         favorite: true,
         played: false,
         resumeLine: resumeCaption(seriesResume),
-        episodeResumeLineOf: (ep) => resumeCaption(
-          ResumeCard(
-            card: ep.card,
-            target: PlayTarget(itemId: ep.card.id),
-            position: ep.resumePosition ?? Duration.zero,
-            duration: ep.card.duration,
-          ),
-        ),
         actionError: '收藏保存失败',
         nextUpEpisodeId: 'ep5',
         nextUpDuration: const Duration(minutes: 48),

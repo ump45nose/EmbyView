@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' show Dialog, showDialog;
 import 'package:flutter/widgets.dart';
 
+import '../../contracts/downloads.dart';
 import '../../contracts/media.dart';
 import '../../contracts/services.dart';
 import '../../logic/detail/detail_logic.dart';
@@ -74,7 +75,7 @@ class EvVersionPicker {
     BuildContext context,
     EmbyViewServices? services,
     PlayTarget target,
-    Future<String> Function(PlayTarget) start, {
+    Future<DownloadResult> Function(PlayTarget) start, {
     DetailLogic? page,
   }) async {
     final selected = await choose(

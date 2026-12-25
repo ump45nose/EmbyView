@@ -6,7 +6,7 @@ import 'package:flutter/widgets.dart' hide ConnectionState;
 import '../../../contracts/accounts.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
-import '../../../logic/users/users_logic.dart';
+import '../../../logic/users/users_state.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';

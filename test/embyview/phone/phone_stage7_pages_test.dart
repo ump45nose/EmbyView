@@ -9,7 +9,7 @@ import 'package:moonfin/embyview/ui/phone/collection/phone_collection_page.dart'
 import 'package:moonfin/embyview/ui/phone/collection/phone_collection_view.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_page.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/person/phone_person_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/person/phone_person_page.dart';
 import 'package:moonfin/embyview/ui/phone/person/phone_person_view.dart';

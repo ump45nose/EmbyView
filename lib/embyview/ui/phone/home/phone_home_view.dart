@@ -275,10 +275,10 @@ class _PhoneHomeViewState extends State<PhoneHomeView>
     final target = hero.target ?? PlayTarget(itemId: hero.card.id);
     final selected = await _versions.choose(context, widget.services, target, download: true);
     if (!mounted || selected == null) return;
-    final msg = await downloads.download(selected);
-    final isAdded = msg.contains('已加入下载');
+    final result = await downloads.download(selected);
+    final isAdded = result.isAdded;
     _showToast(
-      msg,
+      result.message,
       actionLabel: isAdded && widget.onOpenDownloads != null ? '去查看' : null,
       onAction: isAdded && widget.onOpenDownloads != null
           ? () {
@@ -314,21 +314,19 @@ class _PhoneHomeViewState extends State<PhoneHomeView>
   }
 
   void _openShelf(HomeState s, String shelfId) {
-    final home = s.home;
-    if (home == null) return;
-    final candidates = [
-      (home.anime, 'nav_anime', '部'),
-      (home.recentMovies, 'nav_movie', '部'),
-      (home.series, 'nav_tv', '部'),
-      (home.documentaries, 'nav_doc', '部'),
-      (home.collections, 'nav_box', '个'),
-    ];
-    for (final (shelf, iconKey, unit) in candidates) {
-      if (shelf != null && (shelf.id == shelfId || shelf.more != null && iconKey.endsWith(shelfId))) {
-        if (shelf.more != null) {
-          widget.onOpenWallQuery?.call(shelf.more!, shelf.title, iconKey, unit);
-          return;
-        }
+    for (final (:kind, :shelf) in s.shelves) {
+      final (iconKey, unit) = switch (kind) {
+        ZoneKind.movies => ('nav_movie', '部'),
+        ZoneKind.series => ('nav_tv', '部'),
+        ZoneKind.anime => ('nav_anime', '部'),
+        ZoneKind.documentaries => ('nav_doc', '部'),
+        ZoneKind.collections => ('nav_box', '个'),
+        ZoneKind.other => throw StateError('No home shelf for $kind'),
+      };
+      final more = shelf.more;
+      if (more != null && (shelf.id == shelfId || iconKey.endsWith(shelfId))) {
+        widget.onOpenWallQuery?.call(more, shelf.title, iconKey, unit);
+        return;
       }
     }
     _openZoneById(s, shelfId);

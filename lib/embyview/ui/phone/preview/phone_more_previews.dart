@@ -3,6 +3,7 @@ import 'dart:io' show File;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 
+import '../../../contracts/downloads.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/preferences.dart';
 import '../../icons/ev_icons.dart';
@@ -158,10 +159,14 @@ class _PreviewDownloadsPort extends ChangeNotifier
   bool get wifiOnly => true;
 
   @override
-  Future<String> download(PlayTarget target) async => '已加入下载';
+  Future<DownloadResult> download(PlayTarget target) async =>
+      DownloadResult.queued;
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) async =>
-      '已加入下载 · 连上 Wi-Fi 再下';
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target) async =>
+      const DownloadResult(
+        DownloadResultStatus.waitingWifi,
+        '已加入下载 · 连上 Wi-Fi 再下',
+      );
   @override
   Future<void> pause(String itemId) async {}
   @override

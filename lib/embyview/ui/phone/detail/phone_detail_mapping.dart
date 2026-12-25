@@ -250,7 +250,6 @@ PhoneDetailState mapPhoneDetailState({
   MediaDetail? sampleEpisodeDetail,
   List<MediaCard> similar = const [],
   String? resumeLine,
-  String Function(EpisodeCard)? episodeResumeLineOf,
   ({bool allWatched, String? progressLabel}) Function(SeasonSummary)?
       seasonProgressOf,
   String? actionError,

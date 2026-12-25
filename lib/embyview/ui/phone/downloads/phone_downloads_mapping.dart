@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../../../contracts/downloads.dart';
 import '../../../contracts/media.dart';
 import '../kit/phone_widgets.dart';
 import 'phone_downloads_page.dart';
@@ -118,8 +119,8 @@ abstract class PhoneDownloadsPort implements Listenable {
   int get removeWatchedHours;
   bool get wifiOnly;
 
-  Future<String> download(PlayTarget target);
-  Future<String> enqueueWhenWifi(PlayTarget target);
+  Future<DownloadResult> download(PlayTarget target);
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target);
   Future<void> pause(String itemId);
   Future<void> resume(String itemId);
   Future<void> retry(String itemId);

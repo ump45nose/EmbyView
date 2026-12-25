@@ -38,6 +38,7 @@ import 'downloads/download_source.dart';
 import 'downloads/download_platform.dart';
 import 'downloads/phone_transfer_hook.dart';
 import 'logic/downloads/downloads_logic.dart';
+import 'logic/downloads/phone_mobile_network.dart';
 import 'playback/phone_local_playback.dart';
 import '../playback/aether_backend.dart';
 import '../playback/media3_player_backend.dart';
@@ -92,7 +93,6 @@ import 'ui/phone/login/phone_login_view.dart';
 import 'ui/phone/phone_host.dart';
 import 'ui/phone/shell/phone_shell.dart';
 import 'ui/phone/phone_portrait_orientation.dart';
-import 'ui/phone/network/phone_mobile_network.dart';
 import 'ui/phone/player/phone_player_page.dart';
 import 'ui/phone/preview/phone_preview.dart';
 import 'ui/player/ev_player_page.dart';
@@ -106,7 +106,7 @@ import 'ui/wall/ev_wall_page.dart';
 import 'ui/zone/ev_zone_page.dart';
 
 export 'data/diagnostics_exporter.dart' show evExportDiagnosticsViaDialog;
-export 'ui/login/ev_login_models.dart' show EvLoginStep;
+export 'logic/login/ev_login_models.dart' show EvLoginStep;
 export 'ui/phone/preview/phone_preview.dart'
     show
         embyViewPhonePreviewPath,

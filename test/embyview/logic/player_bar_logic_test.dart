@@ -57,7 +57,7 @@ class _Session extends Fake implements PlaybackSession {
 }
 
 PlayerBarButtons table({
-  MediaKind kind = MediaKind.episode,
+  bool canSelectEpisodes = true,
   bool next = true,
   bool chapters = true,
   bool people = true,
@@ -66,8 +66,8 @@ PlayerBarButtons table({
   bool learning = false,
   PlayerBarSize size = PlayerBarSize.large,
 }) => playerBarButtons(
-  kind: kind,
-  hasNextEpisode: next,
+  canSelectEpisodes: canSelectEpisodes,
+  hasNextItem: next,
   hasChapters: chapters,
   hasPeople: people,
   isAnime: anime,
@@ -77,18 +77,14 @@ PlayerBarButtons table({
 );
 
 void main() {
-  test('phone next follows the queue for movies while desktop and TV keep their button table', () {
+  test('movie queues show next without episode selection on every screen', () {
     for (final size in PlayerBarSize.values) {
-      expect(
-        table(kind: MediaKind.movie, size: size).left.map((b) => b.id),
-        size == PlayerBarSize.phone
-            ? contains(PlayerBarButtonId.nextEpisode)
-            : isNot(contains(PlayerBarButtonId.nextEpisode)),
-      );
-      expect(
-        table(kind: MediaKind.movie, next: false, size: size).left.map((b) => b.id),
-        isNot(contains(PlayerBarButtonId.nextEpisode)),
-      );
+      for (final next in [false, true]) {
+        final ids = table(canSelectEpisodes: false, next: next, size: size)
+            .left.map((b) => b.id);
+        expect(ids, isNot(contains(PlayerBarButtonId.episodes)));
+        expect(ids.contains(PlayerBarButtonId.nextEpisode), next);
+      }
     }
   });
 
@@ -112,7 +108,7 @@ void main() {
           isNot(contains(PlayerBarButtonId.pictureInPicture)));
     }
     expect(playerBarButtons(
-      kind: MediaKind.movie, hasNextEpisode: false, hasChapters: false,
+      canSelectEpisodes: false, hasNextItem: false, hasChapters: false,
       hasPeople: false, isAnime: false, anime4kAvailable: false,
       size: PlayerBarSize.phone, learningMode: false,
       pictureInPictureSupported: false,
@@ -138,7 +134,7 @@ void main() {
     'button order, availability and interaction types match both size profiles',
     () {
       final movie = table(
-        kind: MediaKind.movie,
+        canSelectEpisodes: false,
         chapters: false,
         people: false,
         anime: false,
@@ -146,6 +142,7 @@ void main() {
       );
       expect(movie.left.map((b) => b.id), [
         PlayerBarButtonId.playPause,
+        PlayerBarButtonId.nextEpisode,
         PlayerBarButtonId.information,
         PlayerBarButtonId.learning,
       ]);
@@ -227,7 +224,7 @@ void main() {
     expect(t.right.every((b) => !b.showLabel), isTrue);
     expect(
       table(
-        kind: MediaKind.movie,
+        canSelectEpisodes: false,
         chapters: false,
         people: false,
         learning: true,
@@ -447,8 +444,8 @@ void main() {
 
   test('F9: pictureInPicture button omitted when pictureInPictureSupported is false', () {
     final supported = playerBarButtons(
-      kind: MediaKind.movie,
-      hasNextEpisode: false,
+      canSelectEpisodes: false,
+      hasNextItem: false,
       hasChapters: false,
       hasPeople: false,
       isAnime: false,
@@ -458,8 +455,8 @@ void main() {
       pictureInPictureSupported: true,
     );
     final unsupported = playerBarButtons(
-      kind: MediaKind.movie,
-      hasNextEpisode: false,
+      canSelectEpisodes: false,
+      hasNextItem: false,
       hasChapters: false,
       hasPeople: false,
       isAnime: false,

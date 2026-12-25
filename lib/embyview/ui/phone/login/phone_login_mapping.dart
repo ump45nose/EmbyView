@@ -1,6 +1,6 @@
 import '../../../contracts/accounts.dart';
 import '../../../contracts/preferences.dart';
-import '../../login/ev_login_models.dart';
+import '../../../logic/login/ev_login_models.dart';
 import 'phone_login_page.dart';
 
 /// Pure presentation entry representing one editable row in the ordered address list.
