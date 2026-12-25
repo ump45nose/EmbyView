@@ -206,8 +206,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
       final latest = _session.snapshot;
       if (!latest.canSkipIntro ||
           latest.introRange!.start != state.playback.introRange!.start ||
-          (latest.creditsPrompt == CreditsPromptState.countingDown &&
-              latest.nextEpisode != null)) {
+          latest.creditsCountingDown) {
         return;
       }
       unawaited(skipIntro());

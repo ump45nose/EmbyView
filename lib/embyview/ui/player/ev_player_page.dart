@@ -271,7 +271,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   bool get _learningEnabled => _learnState?.enabled ?? false;
   bool get _notebookOpen => !_leavingPlayer && (_learnState?.notebookOpen ?? false);
 
-  bool get _creditsActive => _snap.creditsPrompt == CreditsPromptState.countingDown && _snap.nextEpisode != null;
+  bool get _creditsActive => _snap.creditsCountingDown;
   bool get _failed => _snap.phase == PlaybackPhase.failed;
   bool get _isOpeningDone => _openingDone && !widget.holdOpening && !_failed;
   bool get _sheetActive => _sheetOpen && !_creditsActive && !_failed && !_screenLocked;
@@ -1074,8 +1074,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _discardPersonVisit();
     }
     final itemChanged = next.target.itemId != prev.target.itemId;
-    final wasCredits = prev.creditsPrompt == CreditsPromptState.countingDown && prev.nextEpisode != null;
-    final nowCredits = next.creditsPrompt == CreditsPromptState.countingDown && next.nextEpisode != null;
+    final wasCredits = prev.creditsCountingDown;
+    final nowCredits = next.creditsCountingDown;
     var closedPanel = false;
     setState(() {
       _snap = next;

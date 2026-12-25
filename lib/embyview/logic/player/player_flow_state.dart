@@ -115,7 +115,7 @@ final class PlayerFlowState {
       current: current,
       orderedEpisodes: [
         current,
-        if (playback.nextEpisode != null) playback.nextEpisode!,
+        ?playback.nextEpisode,
       ],
     );
   }
@@ -127,25 +127,26 @@ final class PlayerFlowState {
       detail?.card.seriesId;
   SeasonSummary? get currentSeason =>
       seasons.isEmpty ? null : seasons[seasonIndex];
-  bool get hasNextItem => playback.nextEpisode != null;
+  bool get hasNextItem => playback.hasNextItem;
 
   bool get canSelectEpisodes {
     final kind = playback.item?.kind ?? detail?.card.kind;
     if (kind == MediaKind.movie) return false;
     if (kind == MediaKind.episode || kind == MediaKind.series) return true;
-    // Keep the queue fallback only while the current item is still loading.
+    // 当前条目还没载入时看前后项；连播合集的前后项是电影，不算可选集。
     return (seriesId?.isNotEmpty ?? false) ||
         playback.target.episodeNumber != null ||
         seasons.isNotEmpty ||
-        (kind == null && (playback.previousEpisode != null || hasNextItem));
+        (kind == null &&
+            (playback.previousEpisode?.kind == MediaKind.episode ||
+                playback.nextEpisode?.kind == MediaKind.episode));
   }
 
   bool get hasPeople => people.isNotEmpty;
   bool get isOffline => connectionState == ConnectionState.disconnected;
   bool get creditsActive =>
       playback.phase != PlaybackPhase.failed &&
-      playback.creditsPrompt == CreditsPromptState.countingDown &&
-      hasNextItem;
+      playback.creditsCountingDown;
   bool get introPromptDismissed =>
       dismissedIntroStart != null &&
       dismissedIntroStart == playback.introRange?.start;

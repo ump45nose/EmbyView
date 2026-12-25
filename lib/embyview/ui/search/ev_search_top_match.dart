@@ -1,8 +1,7 @@
-import 'dart:math' as math;
-
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 /// Top-match spotlight banner mirroring `.topmatch` in `.spec/mockups/proto.css` / `proto.js`.
@@ -75,8 +74,7 @@ class EvSearchTopMatch extends StatelessWidget {
     if (card.year != null) add(Text('${card.year}', style: ts));
     if (card.genres.isNotEmpty) add(Text(card.genres.take(2).join(' / '), style: ts));
     if (card.kind == MediaKind.movie && (card.duration ?? Duration.zero) > Duration.zero) {
-      final m = math.max(1, card.duration!.inMinutes);
-      add(Text(m < 60 ? '$m 分' : '${m ~/ 60} 小时 ${m % 60} 分', style: ts));
+      add(Text(runtimeLabel(card.duration)!, style: ts));
     } else if (card.kind == MediaKind.series && (card.childCount ?? 0) > 0) {
       add(Text('${card.childCount} 季', style: ts));
     } else if (card.kind == MediaKind.collection && (card.childCount ?? 0) > 0) {

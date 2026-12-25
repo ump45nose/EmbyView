@@ -203,17 +203,17 @@ class Data implements EmbyViewData {
   Future<ZoneFacets> customZoneFacets() async => const ZoneFacets(
     genres: [FacetOption(value: 'classic', label: '经典')],
   );
+  HomeData homeData = const HomeData(
+    continueWatching: [
+      ResumeCard(
+        card: MediaCard(id: 'card', title: '影片', kind: MediaKind.movie),
+        target: PlayTarget(itemId: 'episode'),
+        position: Duration.zero,
+      ),
+    ],
+  );
   @override
-  Future<HomeData> home({required ShelfSort seriesSort}) async =>
-      const HomeData(
-        continueWatching: [
-          ResumeCard(
-            card: MediaCard(id: 'card', title: '影片', kind: MediaKind.movie),
-            target: PlayTarget(itemId: 'episode'),
-            position: Duration.zero,
-          ),
-        ],
-      );
+  Future<HomeData> home({required ShelfSort seriesSort}) async => homeData;
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -746,6 +746,42 @@ void main() {
       expect(logic.state.verifiedItemTitle, isNull);
       expect(logic.state.error, isNull);
     }
+  });
+
+  test('目录验证优先用电影，没有电影才退到别的条目', () async {
+    const show = HomeShelf(
+      id: 'tv',
+      title: '剧集',
+      items: [MediaCard(id: 'show', title: '某剧', kind: MediaKind.series)],
+    );
+    const zones = [
+      ZoneTile(
+        id: 'tv',
+        name: '剧集',
+        iconKey: 'nav_tv',
+        colorSlot: 0,
+        total: 1,
+        unit: '部剧',
+        kind: ZoneKind.series,
+      ),
+    ];
+    data.homeData = const HomeData(
+      zones: zones,
+      series: show,
+      recentMovies: HomeShelf(
+        id: 'movie',
+        title: '电影',
+        items: [MediaCard(id: 'film', title: '某片', kind: MediaKind.movie)],
+      ),
+    );
+    await logic.authorizeMediaFolder('/fake');
+    await logic.verifyMediaFolder();
+    expect(subs.verified, 'film');
+    expect(logic.state.verifiedItemTitle, '某片');
+
+    data.homeData = const HomeData(zones: zones, series: show);
+    await logic.verifyMediaFolder();
+    expect(subs.verified, 'show');
   });
 
   test(

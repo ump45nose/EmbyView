@@ -516,6 +516,16 @@ void main() {
     ));
     expect(logic.state.canSelectEpisodes, isTrue);
     expect(logic.state.hasNextItem, isFalse);
+
+    // 连播合集里的电影还没载入时，也不闪出「选集」。
+    session.push(const PlaybackSnapshot(
+      generation: 4,
+      target: PlayTarget(itemId: 'movie-a'),
+      phase: PlaybackPhase.opening,
+      nextEpisode: MediaCard(id: 'movie-b', kind: MediaKind.movie, title: 'Movie B'),
+    ));
+    expect(logic.state.hasNextItem, isTrue);
+    expect(logic.state.canSelectEpisodes, isFalse);
   });
 
   test('movie queue next uses the session for manual, credits and countdown actions', () async {

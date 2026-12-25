@@ -607,11 +607,17 @@ final class SettingsLogic extends ChangeNotifier {
             itemId = home.continueWatching.first.target.itemId;
             title = home.continueWatching.first.card.title;
           } else {
-            final first = [
+            final candidates = [
               for (final r in home.recommendations) r.card,
               for (final row in orderedHomeShelves(home))
                 if (row.kind != ZoneKind.collections) ...row.shelf.items,
-            ].firstOrNull;
+            ];
+            // 要验证的是影片所在目录：整部剧没有自己的视频文件，有电影就先用电影。
+            final first =
+                candidates
+                    .where((card) => card.kind == MediaKind.movie)
+                    .firstOrNull ??
+                candidates.firstOrNull;
             itemId = first?.id ?? '';
             title = first?.title;
           }

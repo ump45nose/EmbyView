@@ -37,7 +37,7 @@ void main() {
   });
 
   test('界面和页面逻辑统一使用 remainingLabel', () {
-    final remaining = RegExp(r'''剩\s*[^'"\n]+分钟''');
+    final remaining = RegExp(r'''剩\s*[^'"\n]*(?:分钟|小时)''');
     final offenders = <String>[];
     for (final file in [..._files('ui'), ..._files('logic')]) {
       final path = file.path;
@@ -51,6 +51,37 @@ void main() {
       }
     }
     expect(offenders, isEmpty, reason: '请用 remainingLabel 格式化剩余时间');
+  });
+
+  test('单片片长只由 runtimeLabel 写', () {
+    // 合集页把多部的分钟数相加（取不到时记 0），那是总和，不是单片片长。
+    final minutes = RegExp(
+      r'\bcard\.duration[!?]*\.in(?:Minutes|Seconds)\b(?!\s*:\s*0\))',
+    );
+    expect(
+      [
+        for (final file in [..._files('ui'), ..._files('logic')])
+          if (file.path != '$_root/logic/shared/playback_rules.dart' &&
+              !file.path.contains('/preview/') &&
+              !file.path.contains('/gallery/') &&
+              minutes.hasMatch(_code(file)))
+            file.path,
+      ],
+      isEmpty,
+      reason: '请用 runtimeLabel 写片长',
+    );
+  });
+
+  test('有没有下一项只看 hasNextItem', () {
+    final next = RegExp(r'\.nextEpisode\s*[!=]=\s*null');
+    expect(
+      [
+        for (final file in [..._files('ui'), ..._files('logic')])
+          if (next.hasMatch(_code(file))) file.path,
+      ],
+      isEmpty,
+      reason: '请用 PlaybackSnapshot.hasNextItem 或 creditsCountingDown',
+    );
   });
 
   test('界面按下载状态判断结果，不匹配提示文字', () {
@@ -68,7 +99,9 @@ void main() {
   });
 
   test('首页货架的先后只由 orderedHomeShelves 决定', () {
-    final shelf = RegExp(r'\.(?:recentMovies|documentaries)\b');
+    final shelf = RegExp(
+      r'(?:\.(?:recentMovies|documentaries)|\b(?:home|data)[!?]?\.(?:series|anime|collections))\b',
+    );
     final offenders = [
       for (final file in [..._files('ui'), ..._files('logic')])
         if (file.path != '$_root/logic/home/home_state.dart' &&
