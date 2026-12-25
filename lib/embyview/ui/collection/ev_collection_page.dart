@@ -6,6 +6,7 @@ import 'package:flutter/material.dart' show Colors, Tooltip;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/collection/collection_logic.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/quicklook/ev_quicklook.dart';
 
@@ -871,10 +872,10 @@ class _EvCollectionFilmCardState extends State<_EvCollectionFilmCard> {
     final card = widget.item.card;
     final radius = BorderRadius.circular(s.rem(t.radius));
     final progress = widget.item.resumeFraction;
-    final mins = card.duration?.inMinutes ?? 0;
+    final runtime = runtimeLabel(card.duration);
     final meta = [
       if (card.year != null) '${card.year}',
-      if (mins > 0) _EvCollectionPageState.formatHoursMinutes(mins),
+      ?runtime,
       if (card.score != null && card.score! > 0) '★ ${card.score!.toStringAsFixed(1)}',
     ].join(' · ');
 

@@ -23,7 +23,7 @@ import '../../../preference/user_preferences.dart';
 import '../../embyview.dart';
 import '../../prefs/server_address_preferences.dart';
 import '../../prefs/machine_preferences.dart';
-import 'ev_login_models.dart';
+import '../../logic/login/ev_login_models.dart';
 
 /// Real Moonfin-backed implementation of [EvLoginBackend] reusing existing
 /// LAN discovery, self-signed certificate trust, and Emby auth repositories.

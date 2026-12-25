@@ -10,10 +10,11 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_page.dart';
 import 'package:moonfin/embyview/ui/detail/ev_detail_sections.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/ui/downloads/ev_downloads_port.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 
 final Uint8List _kPngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
@@ -851,9 +852,9 @@ class _Downloads extends ChangeNotifier implements DownloadsLogic, EvDownloadsPo
   @override
   bool get offline => false;
   @override
-  Future<String> download(PlayTarget target) async {
+  Future<DownloadResult> download(PlayTarget target) async {
     added.add(target);
-    return '已加入下载';
+    return DownloadResult.queued;
   }
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

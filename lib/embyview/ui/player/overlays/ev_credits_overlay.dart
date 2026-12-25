@@ -111,7 +111,7 @@ class _EvCreditsOverlayState extends State<EvCreditsOverlay> {
   bool _fired = false;
   Timer? _tickTimer, _fireTimer;
 
-  bool get _isActive => widget.visible && widget.snapshot.nextEpisode != null;
+  bool get _isActive => widget.visible && widget.snapshot.hasNextItem;
 
   @override
   void initState() {
@@ -122,7 +122,7 @@ class _EvCreditsOverlayState extends State<EvCreditsOverlay> {
   @override
   void didUpdateWidget(EvCreditsOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final wasActive = oldWidget.visible && oldWidget.snapshot.nextEpisode != null;
+    final wasActive = oldWidget.visible && oldWidget.snapshot.hasNextItem;
     if (!_isActive) {
       _cancelTimers();
       _fired = false;

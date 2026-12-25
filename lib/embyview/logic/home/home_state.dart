@@ -2,6 +2,47 @@ import '../../contracts/accounts.dart';
 import '../../contracts/common.dart';
 import '../../contracts/media.dart';
 
+/// 按分区首次出现的顺序展示。旧数据中没有对应分区的货架按下表顺序补在末尾。
+List<({ZoneKind kind, HomeShelf shelf})> orderedHomeShelves(HomeData? home) {
+  if (home == null) return const [];
+  final byKind = {
+    ZoneKind.movies: home.recentMovies,
+    ZoneKind.series: home.series,
+    ZoneKind.anime: home.anime,
+    ZoneKind.documentaries: home.documentaries,
+    ZoneKind.collections: home.collections,
+  };
+  final kinds = {for (final zone in home.zones) zone.kind, ...byKind.keys};
+  return [
+    for (final kind in kinds)
+      if (byKind[kind] case final shelf? when shelf.items.isNotEmpty)
+        (kind: kind, shelf: shelf),
+  ];
+}
+
+/// 大图优先续看，其次推荐，最后取首排。推荐本身不占一排。
+List<HomeRecommendation> homeHeroItems({
+  required List<ResumeCard> continueWatching,
+  required List<HomeRecommendation> recommendations,
+  required Iterable<MediaCard> fallback,
+}) {
+  if (continueWatching.isNotEmpty) {
+    return [
+      for (final resume in continueWatching)
+        HomeRecommendation(
+          card: resume.card,
+          reason: RecommendationReason.continueWatching,
+          resume: resume,
+        ),
+    ];
+  }
+  if (recommendations.isNotEmpty) return recommendations;
+  return [
+    for (final card in fallback)
+      HomeRecommendation(card: card, reason: RecommendationReason.daily),
+  ];
+}
+
 const _keep = Object();
 
 final class HomeState {
@@ -22,6 +63,19 @@ final class HomeState {
   final ShelfSort seriesSort;
   final AccountSnapshot account;
   final List<ZoneTile> zones;
+
+  late final shelves = orderedHomeShelves(home);
+  late final heroItems = homeHeroItems(
+    continueWatching: home?.continueWatching ?? const [],
+    recommendations: home?.recommendations ?? const [],
+    fallback: shelves.firstOrNull?.shelf.items ?? const [],
+  );
+
+  // 大图可来自推荐，但焦点只落在实际显示的续看或第一排货架。
+  int get leadCount {
+    final resumes = home?.continueWatching.length ?? 0;
+    return resumes > 0 ? resumes : shelves.firstOrNull?.shelf.items.length ?? 0;
+  }
 
   bool get isConnectionFailure => error != null && connectionFailure(error!);
   bool get showingError => error != null && (home == null || emptyLibraries);

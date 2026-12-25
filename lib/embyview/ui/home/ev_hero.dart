@@ -465,7 +465,7 @@ class _EvHeroState extends State<EvHero> {
     if (card.kind == MediaKind.movie &&
         card.duration != null &&
         card.duration! > Duration.zero) {
-      add(Text(_formatDuration(card.duration!), style: ts));
+      add(Text(runtimeLabel(card.duration)!, style: ts));
     } else if (card.kind == MediaKind.series && (card.childCount ?? 0) > 0) {
       add(Text('${card.childCount} 季', style: ts));
     } else if (card.kind == MediaKind.collection && (card.childCount ?? 0) > 0) {
@@ -598,10 +598,5 @@ class _EvHeroState extends State<EvHero> {
         );
       },
     );
-  }
-
-  static String _formatDuration(Duration d) {
-    final mTotal = math.max(1, d.inMinutes), h = mTotal ~/ 60, m = mTotal % 60;
-    return h == 0 ? '$m 分钟' : (m == 0 ? '$h 小时' : '$h 小时 $m 分');
   }
 }

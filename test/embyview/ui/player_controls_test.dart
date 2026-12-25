@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/chapter_label.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
@@ -212,7 +213,11 @@ void main() {
       );
       expect(
         evFormatPauseRemainingLine(Duration.zero, now),
-        '剩 0 分钟 · 21:00 结束',
+        '即将看完 · 21:00 结束',
+      );
+      expect(
+        evFormatPauseRemainingLine(const Duration(hours: 1, seconds: 1), now),
+        '剩 1 小时 01 分 · 22:00 结束',
       );
 
       expect(
@@ -277,6 +282,13 @@ void main() {
       );
       expect(movieMeta.primary, '2024');
       expect(movieMeta.secondary, '166 分钟');
+      expect(
+        evPlayerEpisodeMeta(
+          const MediaCard(id: 'short', kind: MediaKind.movie, title: '短片', duration: Duration(seconds: 8)),
+          const PlayTarget(itemId: 'short'),
+        ).secondary,
+        '1 分钟',
+      );
 
       expect(evFormatPlaybackSpeed(0.5), '0.5×');
       expect(evFormatPlaybackSpeed(0.75), '0.75×');
@@ -1064,43 +1076,50 @@ void main() {
       expect(fullTip.message, '全屏 · F');
     });
 
-    test('evFormatChapterLabel localizes generic English chapter markers, repairs UTF-8-as-GBK mojibake, and keeps normal Chinese titles', () {
-      expect(evFormatChapterLabel('Chapter 1'), '第 1 章');
-      expect(evFormatChapterLabel('chapter 12'), '第 12 章');
-      expect(evFormatChapterLabel('Chapter 18'), '第 18 章');
-      expect(evFormatChapterLabel('Intro'), '片头');
-      expect(evFormatChapterLabel('Opening Credits'), '片头');
-      expect(evFormatChapterLabel('Credits'), '片尾');
-      expect(evFormatChapterLabel('Ending'), '片尾');
-      expect(evFormatChapterLabel('Prologue'), '序幕');
-      expect(evFormatChapterLabel('Epilogue'), '尾声');
-      expect(evFormatChapterLabel('Part 2'), '第 2 部分');
-      expect(evFormatChapterLabel('   ', index: 2), '第 3 章');
-      expect(evFormatChapterLabel(null), isNull);
+    test('章节编号一律按位置，真实名称修复乱码并翻译通用英文名', () {
+      for (final raw in ['Chapter 15', '第 15 章', '15', '绗?15 绔?', ' ', null]) {
+        expect(chapterLabel(raw, 1), (title: '第 2 章', numbered: true));
+      }
+      expect(chapterLabel(String.fromCharCodes(utf8.encode('暗夜')), 1),
+          (title: '暗夜', numbered: false));
+      expect(chapterLabel('Chapter 1', 0).title, '第 1 章');
+      expect(chapterLabel('chapter 12', 11).title, '第 12 章');
+      expect(chapterLabel('Chapter 18', 17).title, '第 18 章');
+      expect(chapterLabel('Intro', 0).title, '片头');
+      expect(chapterLabel('Opening Credits', 0).title, '片头');
+      expect(chapterLabel('Credits', 0).title, '片尾');
+      expect(chapterLabel('Ending', 0).title, '片尾');
+      expect(chapterLabel('Prologue', 0).title, '序幕');
+      expect(chapterLabel('Epilogue', 0).title, '尾声');
+      expect(chapterLabel('Part 2', 0).title, '第 2 部分');
+      expect(chapterLabel('   ', 2).title, '第 3 章');
+      expect(chapterLabel(null, 0).title, '第 1 章');
 
-      expect(evFormatChapterLabel('绗?18 绔?'), '第 18 章');
-      expect(evFormatChapterLabel('绗?1 绔?'), '第 1 章');
-      expect(evFormatChapterLabel('绗\uFFFD12 绔\uFFFD'), '第 12 章');
-      expect(evFormatChapterLabel('绗?3 闆?'), '第 3 集');
-      expect(evFormatChapterLabel('绗?2 骞?'), '第 2 幕');
+      expect(chapterLabel('绗?18 绔?', 17).title, '第 18 章');
+      expect(chapterLabel('绗?1 绔?', 0).title, '第 1 章');
+      expect(chapterLabel('绗\uFFFD12 绔\uFFFD', 11).title, '第 12 章');
+      expect(chapterLabel('绗?3 闆?', 0).title, '第 3 集');
+      expect(chapterLabel('绗?2 骞?', 0).title, '第 2 幕');
 
-      expect(evFormatChapterLabel('鐗囧ご'), '片头');
-      expect(evFormatChapterLabel('鐗囧熬'), '片尾');
-      expect(evFormatChapterLabel('搴忓箷'), '序幕');
-      expect(evFormatChapterLabel('灏惧０'), '尾声');
-      expect(evFormatChapterLabel('姝ｇ墖'), '正片');
+      expect(chapterLabel('鐗囧ご', 0).title, '片头');
+      expect(chapterLabel('鐗囧熬', 0).title, '片尾');
+      expect(chapterLabel('搴忓箷', 0).title, '序幕');
+      expect(chapterLabel('灏惧０', 0).title, '尾声');
+      expect(chapterLabel('姝ｇ墖', 0).title, '正片');
 
-      expect(evFormatChapterLabel('绗?未知绔?', index: 4), '第 5 章');
-      expect(evFormatChapterLabel('损坏\uFFFD标题', index: 0), '第 1 章');
+      expect(chapterLabel('绗?未知绔?', 4).title, '第 5 章');
+      expect(chapterLabel('损坏\uFFFD标题', 0).title, '第 1 章');
 
-      expect(evFormatChapterLabel('序幕'), '序幕');
-      expect(evFormatChapterLabel('片头'), '片头');
-      expect(evFormatChapterLabel('片尾'), '片尾');
-      expect(evFormatChapterLabel('城墙夜战'), '城墙夜战');
-      expect(evFormatChapterLabel('第 3 章：密室'), '第 3 章：密室');
-      expect(evFormatChapterLabel('什么是魔法？'), '什么是魔法？');
-      expect(evFormatChapterLabel('什么是魔法?'), '什么是魔法?');
-      expect(evFormatChapterLabel('Tokyo Rain'), 'Tokyo Rain');
+      expect(chapterLabel('序幕', 0).title, '序幕');
+      expect(chapterLabel('片头', 0).title, '片头');
+      expect(chapterLabel('片尾', 0).title, '片尾');
+      expect(chapterLabel('城墙夜战', 0).title, '城墙夜战');
+      expect(chapterLabel('第 3 章：密室', 0).title, '第 3 章：密室');
+      expect(chapterLabel('什么是魔法？', 0).title, '什么是魔法？');
+      expect(chapterLabel('什么是魔法?', 0).title, '什么是魔法?');
+      expect(chapterLabel('Tokyo Rain', 0).title, 'Tokyo Rain');
+      expect(chapterLabel('她是董璇?', 1).title, '她是董璇?');
+      expect(chapterLabel('Really??', 1).title, 'Really??');
     });
 
     testWidgets('shows drawer buttons conditionally and highlights speed when non-1.0×', (tester) async {

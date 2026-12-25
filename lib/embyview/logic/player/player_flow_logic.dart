@@ -206,8 +206,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
       final latest = _session.snapshot;
       if (!latest.canSkipIntro ||
           latest.introRange!.start != state.playback.introRange!.start ||
-          (latest.creditsPrompt == CreditsPromptState.countingDown &&
-              latest.nextEpisode != null)) {
+          latest.creditsCountingDown) {
         return;
       }
       unawaited(skipIntro());
@@ -290,7 +289,7 @@ final class PlayerFlowLogic extends ChangeNotifier {
 
   Future<void> playNext({int? creditsRun}) async {
     // The session owns queue neighbours, including movies in a collection.
-    if (state.playback.nextEpisode == null ||
+    if (!state.hasNextItem ||
         (creditsRun != null && !_canHandleCredits(creditsRun)) ||
         (state.creditsActive && state.creditsHandled)) {
       return;

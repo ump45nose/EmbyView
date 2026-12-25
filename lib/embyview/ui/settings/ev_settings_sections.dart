@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
+import 'package:moonfin/embyview/logic/users/users_logic.dart';
 import 'package:moonfin/embyview/subtitles/ai/subtitle_ai.dart' show isSubtitleTranslationMetered;
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/settings/ev_settings_widgets.dart';
@@ -284,19 +285,6 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
   }
 
   List<ServerAddressEntry> get _addresses => widget.addresses ?? const [];
-
-  String? _formatLastUsed(AccountProfile p) {
-    if (p.lastUsedLabel != null && p.lastUsedLabel!.trim().isNotEmpty) {
-      return p.lastUsedLabel!.trim();
-    }
-    final dt = p.lastUsedAt;
-    if (dt == null) return null;
-    final diff = DateTime.now().difference(dt);
-    if (diff.inDays <= 0) return '今天用过';
-    if (diff.inDays == 1) return '昨天用过';
-    if (diff.inDays < 30) return '${diff.inDays} 天前用过';
-    return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} 用过';
-  }
 
   void _startAddAddress() {
     setState(() {
@@ -677,7 +665,7 @@ class _EvAccountSettingsPaneState extends State<EvAccountSettingsPane> {
           final p = profiles[i];
           final isCurrent = cur?.id == p.id;
           final keyDesc = p.hasPassword == false ? '不用密码' : '密码存在$evKeyStore';
-          final lastUsed = _formatLastUsed(p);
+          final lastUsed = formatLastUsed(p);
           final sub = isCurrent
               ? '当前 · 可见 ${p.visibleLibraryCount ?? widget.visibleZoneCount} 个片库 · $keyDesc'
               : [keyDesc, ?lastUsed].join(' · ');

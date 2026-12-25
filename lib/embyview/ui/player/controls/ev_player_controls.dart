@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
+import 'package:moonfin/embyview/logic/player/player_flow_state.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_popovers.dart';
@@ -40,7 +41,6 @@ class EvPlayerControls extends StatefulWidget {
     this.activePanelTab,
     this.activeSheetTab,
     this.activePopover,
-    this.hasEpisodes = false,
     this.hasPeople = false,
     this.isAnime = false,
     this.pauseCardVisible = false,
@@ -87,7 +87,7 @@ class EvPlayerControls extends StatefulWidget {
   final PlaybackSnapshot snapshot;
   final CardArtwork? art;
   final AiRun? aiRun;
-  final bool flashAuroraTip, visible, panelOpen, sheetOpen, hasEpisodes, hasPeople, isAnime;
+  final bool flashAuroraTip, visible, panelOpen, sheetOpen, hasPeople, isAnime;
   final bool pauseCardVisible, infoOpen, screenLocked;
   final PlayerBarButtons? barButtons;
   final PlayerBarFocus barFocus;
@@ -205,15 +205,10 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
   PlayerBarButtons _resolveButtons(EvScale s, bool isLearning) {
     if (widget.barButtons != null) return widget.barButtons!;
     final snap = widget.snapshot;
-    final item = snap.item;
-    final isEp =
-        widget.hasEpisodes ||
-        item?.kind == MediaKind.episode ||
-        (item?.episodeNumber ?? snap.target.episodeNumber) != null;
-    final kind = isEp ? MediaKind.episode : (item?.kind ?? MediaKind.movie);
+    final flow = PlayerFlowState(playback: snap);
     return playerBarButtons(
-      kind: kind,
-      hasNextEpisode: snap.nextEpisode != null,
+      canSelectEpisodes: flow.canSelectEpisodes,
+      hasNextItem: flow.hasNextItem,
       hasChapters: snap.chapters.isNotEmpty,
       hasPeople: widget.hasPeople,
       isAnime: widget.isAnime,

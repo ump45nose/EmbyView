@@ -489,10 +489,51 @@ void main() {
     },
   );
 
+  test('episode selection survives offline playback and incomplete metadata', () {
+    final offline = logic.state.copyWith(
+      connectionState: ConnectionState.disconnected,
+      playback: const PlaybackSnapshot(
+        generation: 1,
+        target: PlayTarget(itemId: 'e0'),
+        item: _prev,
+        phase: PlaybackPhase.playing,
+      ),
+    );
+    expect(offline.canSelectEpisodes, isTrue);
+    expect(offline.hasNextItem, isFalse);
+
+    session.push(const PlaybackSnapshot(
+      generation: 2,
+      target: PlayTarget(itemId: 'e1', seriesId: 'series'),
+      phase: PlaybackPhase.opening,
+    ));
+    expect(logic.state.canSelectEpisodes, isTrue);
+    session.push(const PlaybackSnapshot(
+      generation: 3,
+      target: PlayTarget(itemId: 'e2'),
+      phase: PlaybackPhase.opening,
+      previousEpisode: _ep,
+    ));
+    expect(logic.state.canSelectEpisodes, isTrue);
+    expect(logic.state.hasNextItem, isFalse);
+
+    // 连播合集里的电影还没载入时，也不闪出「选集」。
+    session.push(const PlaybackSnapshot(
+      generation: 4,
+      target: PlayTarget(itemId: 'movie-a'),
+      phase: PlaybackPhase.opening,
+      nextEpisode: MediaCard(id: 'movie-b', kind: MediaKind.movie, title: 'Movie B'),
+    ));
+    expect(logic.state.hasNextItem, isTrue);
+    expect(logic.state.canSelectEpisodes, isFalse);
+  });
+
   test('movie queue next uses the session for manual, credits and countdown actions', () async {
     const first = MediaCard(id: 'movie-a', kind: MediaKind.movie, title: 'Movie A');
     const next = MediaCard(id: 'movie-b', kind: MediaKind.movie, title: 'Movie B');
     session.push(snap(card: first, next: next));
+    expect(logic.state.hasNextItem, isTrue);
+    expect(logic.state.canSelectEpisodes, isFalse);
     await logic.playNext();
     expect(session.nexts, 1);
     expect(session.finished, isTrue);
@@ -513,6 +554,8 @@ void main() {
     expect(session.nexts, 3);
 
     session.push(snap(generation: 3, card: next, next: null, credits: CreditsPromptState.countingDown));
+    expect(logic.state.hasNextItem, isFalse);
+    expect(logic.state.canSelectEpisodes, isFalse);
     expect(logic.state.creditsActive, isFalse);
     await logic.playNext();
     await logic.playNext(creditsRun: logic.state.creditsRun);

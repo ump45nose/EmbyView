@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_artwork.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
@@ -359,11 +360,11 @@ void main() {
       'continue watching card renders progress bar, remaining time, and watched badge',
       (tester) async {
         expect(
-          EvCard.formatRemaining(const Duration(minutes: 9)),
+          remainingLabel(const Duration(minutes: 9)),
           '剩 9 分钟',
         );
         expect(
-          EvCard.formatRemaining(const Duration(hours: 1, minutes: 15)),
+          remainingLabel(const Duration(hours: 1, minutes: 15)),
           '剩 1 小时 15 分',
         );
 

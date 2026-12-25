@@ -1705,14 +1705,6 @@ class _SeenBadge extends StatelessWidget {
   }
 }
 
-/// Runtime of a film, e.g. `1 小时 57 分` or `45 分钟`.
-String formatPhoneRuntime(Duration d) {
-  final total = math.max(1, (d.inSeconds / 60).round());
-  final h = total ~/ 60, m = total % 60;
-  if (h == 0) return '$m 分钟';
-  return m == 0 ? '$h 小时' : '$h 小时 $m 分';
-}
-
 /// Circular profile avatar: [image] when it is available, otherwise (none set,
 /// still loading or failed) a deterministic face doodle.
 class PhoneAvatar extends StatelessWidget {

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../contracts/accounts.dart';
 import '../../contracts/common.dart';
+import '../../contracts/icon_catalog.dart';
 import '../../contracts/learning.dart';
 import '../../contracts/media.dart';
 import '../../contracts/preferences.dart';
@@ -16,8 +17,8 @@ import '../../contracts/shortcuts.dart';
 import '../../data/build_info.dart';
 import '../../data/diagnostics_exporter.dart';
 import '../../prefs/machine_preferences.dart';
-import '../../ui/icons/ev_icons.dart';
 import '../downloads/downloads_logic.dart';
+import '../home/home_state.dart';
 import 'settings_state.dart';
 
 export 'settings_state.dart';
@@ -606,13 +607,17 @@ final class SettingsLogic extends ChangeNotifier {
             itemId = home.continueWatching.first.target.itemId;
             title = home.continueWatching.first.card.title;
           } else {
-            final first = [
+            final candidates = [
               for (final r in home.recommendations) r.card,
-              ...?home.recentMovies?.items,
-              ...?home.series?.items,
-              ...?home.anime?.items,
-              ...?home.documentaries?.items,
-            ].firstOrNull;
+              for (final row in orderedHomeShelves(home))
+                if (row.kind != ZoneKind.collections) ...row.shelf.items,
+            ];
+            // 要验证的是影片所在目录：整部剧没有自己的视频文件，有电影就先用电影。
+            final first =
+                candidates
+                    .where((card) => card.kind == MediaKind.movie)
+                    .firstOrNull ??
+                candidates.firstOrNull;
             itemId = first?.id ?? '';
             title = first?.title;
           }

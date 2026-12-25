@@ -406,6 +406,8 @@ void main() {
           id: 'ep5',
           kind: MediaKind.episode,
           title: '重操旧业',
+          seasonNumber: 3,
+          episodeNumber: 5,
           duration: Duration(minutes: 48),
         ),
         episodeNumber: 5,
@@ -441,14 +443,6 @@ void main() {
         favorite: true,
         played: false,
         resumeLine: resumeCaption(seriesResume),
-        episodeResumeLineOf: (ep) => resumeCaption(
-          ResumeCard(
-            card: ep.card,
-            target: PlayTarget(itemId: ep.card.id),
-            position: ep.resumePosition ?? Duration.zero,
-            duration: ep.card.duration,
-          ),
-        ),
         actionError: '收藏保存失败',
         nextUpEpisodeId: 'ep5',
         nextUpDuration: const Duration(minutes: 48),
@@ -505,7 +499,7 @@ void main() {
       );
 
       expect(mapped.isMovie, isTrue);
-      expect(mapped.metaLine, '★ 8.8 · 2010 · 动作 / 科幻 · 2 小时 28 分 · 剩 41 分钟');
+      expect(mapped.metaLine, '★ 8.8 · 2010 · 动作 / 科幻 · 148 分钟 · 剩 41 分钟');
       expect(mapped.contentRating, 'PG-13');
       expect(mapped.techTags, ['1080p', '5.1']);
       expect(mapped.primaryProgress, closeTo(107 / 148, 0.01));

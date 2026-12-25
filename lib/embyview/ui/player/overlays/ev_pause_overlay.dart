@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
 
@@ -89,10 +90,7 @@ class EvPauseOverlay extends StatelessWidget {
     final eyebrowSize = scale.font(0.875);
     final score = cardData?.score;
     final year = cardData?.year;
-    final dur = cardData?.duration ?? snapshot.duration;
-    final durMins = dur != null && dur > Duration.zero
-        ? math.max(1, (dur.inSeconds / 60).round())
-        : null;
+    final runtime = runtimeLabel(cardData?.duration ?? snapshot.duration);
     final rating = cardData?.rating?.trim();
     final specBadges = playbackSpecBadges(
       snapshot: snapshot,
@@ -102,7 +100,7 @@ class EvPauseOverlay extends StatelessWidget {
     final hasSpecMeta =
         (score != null && score > 0) ||
         year != null ||
-        durMins != null ||
+        runtime != null ||
         (rating != null && rating.isNotEmpty) ||
         specBadges.isNotEmpty;
 
@@ -206,10 +204,10 @@ class EvPauseOverlay extends StatelessWidget {
                         )
                         .copyWith(fontFeatures: _kTabular),
                   ),
-                if (year != null && durMins != null) _dot(),
-                if (durMins != null)
+                if (year != null && runtime != null) _dot(),
+                if (runtime != null)
                   Text(
-                    '$durMins 分钟',
+                    runtime,
                     style: theme
                         .bodyStyle(
                           scale.font(0.8125),
@@ -218,7 +216,7 @@ class EvPauseOverlay extends StatelessWidget {
                         .copyWith(fontFeatures: _kTabular),
                   ),
                 if (rating != null && rating.isNotEmpty) ...[
-                  if (year != null || durMins != null) _dot(),
+                  if (year != null || runtime != null) _dot(),
                   Text(
                     rating,
                     style: theme.bodyStyle(

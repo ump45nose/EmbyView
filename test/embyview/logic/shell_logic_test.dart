@@ -451,6 +451,21 @@ void main() {
     expect(logic.state.zones, isEmpty);
   });
 
+  test('屏保按首页货架顺序补图，缺少总时长时保留已看分钟', () {
+    final slides = ShellSaverLogic.buildSlides(HomeData(
+      zones: const [
+        ZoneTile(id: 'a', kind: ZoneKind.anime, name: '番剧', iconKey: 'film', colorSlot: 0, total: 1, unit: '部'),
+      ],
+      continueWatching: [
+        ResumeCard(card: card('watch'), target: const PlayTarget(itemId: 'watch'), position: const Duration(minutes: 7)),
+      ],
+      recentMovies: HomeShelf(id: 'm', title: '电影', items: [card('movie')]),
+      anime: HomeShelf(id: 'a', title: '番剧', items: [card('anime')]),
+    ));
+    expect(slides.map((s) => s.itemId), ['watch', 'anime', 'movie']);
+    expect(slides.first.displayCaption, endsWith('已看 7 分钟'));
+  });
+
   test('saver source priority, 24 cap, no missing artwork, cleaned layers and TV resume caption', () {
     final resumeCard = MediaCard(
       id: 'resume',

@@ -20,6 +20,7 @@ import 'package:moonfin/embyview/entry.dart'
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/ui/widgets/offline_banner.dart';
 import 'package:server_core/server_core.dart' show ServerType;
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
@@ -29,7 +30,7 @@ import 'package:moonfin/embyview/ui/phone/home/phone_home_page.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_view.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/phone_host.dart';
 import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
@@ -170,7 +171,7 @@ class _R4FakeData extends FakeData {
 class _FakeDownloadsLogic extends Fake
     with ChangeNotifier
     implements DownloadsLogic {
-  _FakeDownloadsLogic();
+  DownloadResult result = DownloadResult.queued;
 
   @override
   bool get offline => false;
@@ -179,11 +180,11 @@ class _FakeDownloadsLogic extends Fake
   List<PhoneDownloadedEntry> get active => const [];
 
   @override
-  Future<String> download(PlayTarget target) async => '已加入下载';
+  Future<DownloadResult> download(PlayTarget target) async => result;
 
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) async =>
-      '已加入下载 · 等 Wi-Fi';
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target) async =>
+      DownloadResult.waitingWifi;
 
   @override
   PhoneDownloadedEntry? statusFor(String itemId) => null;
@@ -559,7 +560,7 @@ void main() {
   });
 
   group('R4 W4.1 Item 4: Download added notice is clickable and jumps to Downloads', () {
-    testWidgets('tapping 「已加入下载」 notice on detail view invokes onOpenDownloads', (
+    testWidgets('detail download action follows status even if the wording changes', (
       tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -594,10 +595,30 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('ev_phone_detail_download')));
+      final download = find.byKey(const Key('ev_phone_detail_download'));
+      await tester.tap(download);
+      await tester.pump();
+      expect(find.text('已加入下载'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_phone_notice_pill')));
+      await tester.pump();
+      expect(openedDownloads, isTrue);
+      openedDownloads = false;
+
+      downloads.result = const DownloadResult.failed('无法确认是否已加入下载');
+      await tester.tap(download);
+      await tester.pump();
+      expect(find.text('无法确认是否已加入下载'), findsOneWidget);
+      expect(find.text('去查看'), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+
+      downloads.result = const DownloadResult(
+        DownloadResultStatus.waitingWifi,
+        '等待无线网络',
+      );
+      await tester.tap(download);
       await tester.pump();
       expect(find.byKey(const Key('ev_phone_notice_pill')), findsOneWidget);
-      expect(find.text('已加入下载'), findsOneWidget);
+      expect(find.text('等待无线网络'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('ev_phone_notice_pill')));
       await tester.pump();

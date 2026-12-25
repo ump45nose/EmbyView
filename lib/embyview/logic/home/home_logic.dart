@@ -217,11 +217,7 @@ final class HomeLogic extends ChangeNotifier {
       home.zones.isNotEmpty ||
       home.recommendations.isNotEmpty ||
       home.continueWatching.isNotEmpty ||
-      (home.recentMovies?.items.isNotEmpty ?? false) ||
-      (home.anime?.items.isNotEmpty ?? false) ||
-      (home.series?.items.isNotEmpty ?? false) ||
-      (home.collections?.items.isNotEmpty ?? false) ||
-      (home.documentaries?.items.isNotEmpty ?? false) ||
+      orderedHomeShelves(home).isNotEmpty ||
       (home.shortHighRated?.total ?? 0) > 0 ||
       (home.uhdDolbyVision?.total ?? 0) > 0 ||
       home.featuredGroups.any((g) => g.total > 0 || g.posters.isNotEmpty);

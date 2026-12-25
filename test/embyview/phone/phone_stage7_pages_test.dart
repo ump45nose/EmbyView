@@ -7,7 +7,9 @@ import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/phone/collection/phone_collection_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/collection/phone_collection_page.dart';
 import 'package:moonfin/embyview/ui/phone/collection/phone_collection_view.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/ui/phone/home/phone_home_page.dart';
+import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/embyview/ui/phone/person/phone_person_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/person/phone_person_page.dart';
 import 'package:moonfin/embyview/ui/phone/person/phone_person_view.dart';
@@ -903,7 +905,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final colCard = find.text('007 系列');
+      final home = tester.widget<PhoneHomePage>(find.byType(PhoneHomePage));
+      expect(home.state.hero?.card.id, 'col_007');
+      expect(find.text('007 系列'), findsNWidgets(2));
+      final colCard = find.descendant(
+        of: find.byType(PhonePoster),
+        matching: find.text('007 系列'),
+      );
+      expect(colCard, findsOneWidget);
       await tester.ensureVisible(colCard);
       await tester.tap(colCard);
       await tester.pumpAndSettle();

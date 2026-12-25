@@ -60,7 +60,7 @@ EmbyMediaServerClient _fakeClient({
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('defaultZonePreferences orders movies -> series -> anime -> documentaries -> collections -> other, preserving server order within same kind', () async {
+  test('defaultZonePreferences and navigation preserve Views order across kinds', () async {
     final views = <Map<String, dynamic>>[
       {'Id': 'other1', 'Name': '其他视频'},
       {'Id': 'box1', 'Name': '合集', 'CollectionType': 'boxsets'},
@@ -84,10 +84,9 @@ void main() {
     });
 
     final defaults = await data.defaultZonePreferences();
-    expect(
-      defaults.map((z) => z.id).toList(),
-      ['mov_b', 'mov_a', 'tv_b', 'tv_a', 'anime1', 'doc1', 'box1', 'other1'],
-    );
+    const order = ['other1', 'box1', 'doc1', 'anime1', 'tv_b', 'tv_a', 'mov_b', 'mov_a'];
+    expect(defaults.map((z) => z.id), order);
+    expect((await data.zones()).map((z) => z.id), order);
   });
 
   test('zones() populates ZoneKind for library and custom zones, and user-configured order is preserved', () async {
@@ -224,9 +223,9 @@ void main() {
     expect(dataA1.cachedZones(), isNull);
     final loadedA = await dataA1.zones();
     expect(loadedA.map((z) => (z.id, z.kind)).toList(), [
+      ('docA', ZoneKind.documentaries),
       ('movA', ZoneKind.movies),
       ('tvA', ZoneKind.series),
-      ('docA', ZoneKind.documentaries),
     ]);
     dataA1.dispose();
     clientA1.dispose();
@@ -262,9 +261,9 @@ void main() {
     final restored = dataA2.cachedZones();
     expect(restored, isNotNull);
     expect(restored!.map((z) => (z.id, z.kind)).toList(), [
+      ('docA', ZoneKind.documentaries),
       ('movA', ZoneKind.movies),
       ('tvA', ZoneKind.series),
-      ('docA', ZoneKind.documentaries),
     ]);
     expect(restored.every((z) => z.art == null && z.representative == null), isTrue);
 

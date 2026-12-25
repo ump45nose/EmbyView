@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
+import '../../../logic/shared/playback_rules.dart';
 import '../kit/phone_widgets.dart';
 import 'phone_collection_page.dart';
 
@@ -9,8 +10,6 @@ String _formatScore(double s) =>
     s == s.roundToDouble() ? s.toInt().toString() : s.toStringAsFixed(1);
 
 int _minutes(Duration d) => math.max(1, (d.inSeconds / 60).round());
-
-String _formatMinutes(Duration d) => '${_minutes(d)} 分钟';
 
 String _formatTotal(int minutes) {
   final h = minutes ~/ 60, m = minutes % 60;
@@ -101,8 +100,7 @@ PhoneCollectionState mapPhoneCollectionState({
         metaLine: [
           if (item.card.year != null && item.card.year! > 0)
             '${item.card.year}',
-          if (item.card.duration != null && item.card.duration! > Duration.zero)
-            _formatMinutes(item.card.duration!),
+          ?runtimeLabel(item.card.duration),
           if (item.card.score != null && item.card.score! > 0)
             '★ ${_formatScore(item.card.score!)}',
         ].join(' · '),

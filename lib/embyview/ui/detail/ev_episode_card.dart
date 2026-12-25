@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 
 const _kEaseOut = Cubic(0.2, 0.8, 0.2, 1.0);
@@ -146,19 +146,6 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
     widget.onTap?.call();
   }
 
-  String _subtitleLine(EpisodeCard ep, double? prog) {
-    final dur = ep.card.duration;
-    if (prog != null && dur != null && dur > Duration.zero) {
-      // Same rounding as the resume line above the episode row.
-      return EvCard.formatRemaining(dur - (ep.resumePosition ?? Duration.zero));
-    }
-    if (ep.played == true) return '已看';
-    if (dur != null && dur > Duration.zero) {
-      return '${math.max(1, dur.inMinutes)} 分钟';
-    }
-    return '';
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context);
@@ -166,7 +153,7 @@ class _EvEpisodeCardState extends State<EvEpisodeCard> {
     final p = EvEpisodeCard.resumeProgress(ep);
     final title = EvEpisodeCard.displayTitle(ep, seriesTitle: widget.seriesTitle);
     final ov = ep.card.overview?.trim() ?? '';
-    final sub = _subtitleLine(ep, p);
+    final sub = episodeCaption(ep);
     final showOverview = _hi && ov.isNotEmpty && (!_isUnwatchedSpoiler || _spoilerRevealed);
     final epNum = ep.episodeNumber;
 

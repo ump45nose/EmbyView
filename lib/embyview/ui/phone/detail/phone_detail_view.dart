@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../../../contracts/downloads.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/detail/detail_logic.dart';
 import '../../../logic/downloads/downloads_logic.dart';
+import '../../../logic/downloads/phone_mobile_network.dart';
 import '../../../logic/player/mobile_network_playback.dart';
-import '../../../logic/shared/playback_rules.dart';
 import '../../components/components.dart';
 import '../../detail/ev_version_picker.dart';
 import '../../icons/ev_icons.dart';
@@ -171,10 +172,10 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     });
   }
 
-  void _showDownloadNotice(String message) {
-    final isAdded = message.contains('已加入下载');
+  void _showDownloadNotice(DownloadResult result) {
+    final isAdded = result.isAdded;
     _showNotice(
-      message,
+      result.message,
       tone: isAdded ? PhoneNoticeTone.success : PhoneNoticeTone.info,
       icon: isAdded ? EvIcons.download : null,
       actionLabel: isAdded && widget.onOpenDownloads != null ? '去查看' : null,
@@ -212,7 +213,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           _showNotice('正在重试下载');
           return;
         case PhoneDownloadStatus.waitingWifi:
-          _showDownloadNotice('已加入下载 · 等 Wi-Fi');
+          _showDownloadNotice(DownloadResult.waitingWifi);
           return;
         case PhoneDownloadStatus.paused:
           await downloads.resume(itemId);
@@ -229,8 +230,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
     }
     final selected = await _versions.choose(context, widget.services, target, download: true, page: _logic);
     if (!mounted || selected == null) return;
-    final msg = await downloads.download(selected);
-    _showDownloadNotice(msg);
+    _showDownloadNotice(await downloads.download(selected));
   }
 
   Future<void> _deletePrimaryDownload() async {
@@ -386,8 +386,7 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
       _showNotice('下载服务未就绪');
       return;
     }
-    final message = await queue.enqueueWhenWifi(target);
-    _showDownloadNotice(message);
+    _showDownloadNotice(await queue.enqueueWhenWifi(target));
   }
 
   void _onTapEpisode(PhoneDetailEpisode ep) {
@@ -486,14 +485,6 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
           similar: s.similar,
           resumeLine: _logic.resumeLine,
           seasonProgressOf: _logic.seasonProgress,
-          episodeResumeLineOf: (ep) => resumeCaption(
-            ResumeCard(
-              card: ep.card,
-              target: PlayTarget(itemId: ep.card.id),
-              position: ep.resumePosition ?? Duration.zero,
-              duration: ep.card.duration,
-            ),
-          ),
           actionError: s.actionError,
           nextUpEpisodeId: nextEp?.card.id,
           nextUpDuration:

@@ -6,7 +6,9 @@ import 'package:flutter/material.dart' hide ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/playback/playback_events.dart';
+import 'package:moonfin/embyview/ui/phone/home/phone_home_mapping.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
 import 'package:moonfin/embyview/ui/home/ev_hero.dart';
 import 'package:moonfin/embyview/ui/home/ev_home_page.dart';
@@ -602,6 +604,85 @@ Widget _wrapHome(
 }
 
 void main() {
+  for (final boxFirst in [true, false]) {
+    testWidgets('两端按分区首次出现排货架，推荐不占首排焦点 (合集在前 $boxFirst)', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final data = _buildRichHomeData(ShelfSort.added);
+      final kinds = [
+        ZoneKind.other,
+        ZoneKind.series,
+        if (boxFirst) ZoneKind.collections,
+        ZoneKind.anime,
+        ZoneKind.collections,
+      ];
+      final home = HomeData(
+        zones: [
+          for (final (i, kind) in kinds.indexed)
+            ZoneTile(id: 'z$i', name: kind.name, kind: kind, iconKey: 'film', colorSlot: i, total: 1, unit: '部'),
+        ],
+        collections: data.collections,
+        anime: data.anime,
+        series: const HomeShelf(id: 'empty', title: '空', items: []),
+        recentMovies: data.recentMovies,
+        recommendations: boxFirst ? const [] : [data.recommendations.last],
+      );
+      final h = _createHarness(homeBuilder: (_) async => home);
+      addTearDown(h.dispose);
+      final phone = mapPhoneHomeState(
+        home: home,
+        loading: false,
+        error: null,
+        isConnectionFailure: false,
+        showingError: false,
+        emptyLibraries: false,
+        account: h.accounts.snapshot,
+        zones: home.zones,
+        triedAddressCount: 1,
+        resumeLineOf: resumeCaption,
+      );
+      final order = boxFirst ? ['col_1', 'an_1', 'rm_1'] : ['an_1', 'col_1', 'rm_1'];
+      expect(phone.shelves.map((s) => s.items.first.id), order);
+      final heroId = boxFirst ? 'col_1' : data.recommendations.last.card.id;
+      expect(phone.hero!.card.id, heroId);
+      if (!boxFirst) expect(phone.hero!.metaItems, contains('180 分钟'));
+
+      await tester.pumpWidget(_wrapHome(h));
+      await tester.pumpAndSettle();
+      final hero = tester.widget<EvHero>(find.byType(EvHero));
+      expect(hero.active!.card.id, heroId);
+      final first = tester.widget<EvShelf>(find.byType(EvShelf).first);
+      expect(first.items.first.id, order.first);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(first.cardFocusNodeBuilder!(0)!.hasFocus, isTrue);
+      if (!boxFirst) {
+        // 只有一条推荐，但首排有两张卡。返回首排时不能被推荐数量截断。
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(first.cardFocusNodeBuilder!(1)!.hasFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(first.cardFocusNodeBuilder!(1)!.hasFocus, isTrue);
+      }
+
+      final scroll = tester.widget<ScrollView>(find.byKey(const Key('ev_home_scroller'))).controller!;
+      final ids = <String>{};
+      for (var step = 0; step < 12; step++) {
+        ids.addAll(tester.widgetList<EvShelf>(find.byType(EvShelf)).map((s) => s.items.first.id));
+        if (scroll.position.extentAfter == 0) break;
+        scroll.jumpTo(scroll.offset + scroll.position.extentAfter.clamp(0, 350));
+        await tester.pump();
+      }
+      expect(ids.toList(), order);
+    });
+  }
+
   testWidgets('playback refresh invalidates the home cache without resetting scroll or showing a skeleton', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -809,8 +890,8 @@ void main() {
           Key('ev_home_section_recent'),
           Key('ev_home_section_series'),
           Key('ev_home_section_anime'),
-          Key('ev_home_section_collections'),
           Key('ev_home_section_docs'),
+          Key('ev_home_section_collections'),
         ];
         final expectedStyles = <Key, EvCardStyle>{
           Key('ev_home_section_continue'): EvCardStyle.landscape,

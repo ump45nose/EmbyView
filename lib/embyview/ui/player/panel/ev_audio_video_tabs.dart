@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/player/controls/ev_player_format.dart';
-import 'package:moonfin/embyview/ui/player/controls/ev_track_language.dart';
+import 'package:moonfin/embyview/logic/player/player_tracks_state.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 
 /// Audio track selection tab inside [EvPlayerPanel].
@@ -28,10 +28,10 @@ class EvAudioTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = EvTheme.of(context), s = EvScale.of(context), pal = EvPanelPalette.of(t);
     final tracks = snapshot.audioTracks;
-    final displayInfos = evDisambiguateTracks(
+    final displayInfos = disambiguateTracks(
       tracks,
       baseTitleOf: (tr) {
-        final lang = evTrackLanguage(tr.language, tr.name);
+        final lang = trackLanguage(tr.language, tr.name);
         if (lang.code != null && lang.title.isNotEmpty) return lang.title;
         return tr.name.trim().isNotEmpty ? tr.name.trim() : lang.title;
       },

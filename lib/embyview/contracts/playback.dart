@@ -367,7 +367,14 @@ class PlaybackSnapshot {
   final bool nativeSubtitlesSuppressed;
   final MediaCard? previousEpisode;
   final MediaCard? nextEpisode;
+
+  /// 有没有下一项（下一集，或连播合集的下一部）。所有端都看这里。
+  bool get hasNextItem => nextEpisode != null;
   final CreditsPromptState creditsPrompt;
+
+  /// 片尾倒计时正在走，并且确实有下一项可接。
+  bool get creditsCountingDown =>
+      creditsPrompt == CreditsPromptState.countingDown && hasNextItem;
   final Duration? creditsStart;
   final TimeRange? introRange;
   final AudioOutputSnapshot audioOutput;

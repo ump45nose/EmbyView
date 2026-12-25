@@ -71,14 +71,6 @@ class EvCard extends StatefulWidget {
   static double aspectRatioFor(EvCardStyle style) =>
       style == EvCardStyle.landscape ? 16.0 / 9.0 : 2.0 / 3.0;
 
-  /// Formats remaining time as 「剩 X 分钟」 or 「剩 X 小时 X 分」.
-  static String formatRemaining(Duration remaining) {
-    final totalMinutes = math.max(1, (math.max(0, remaining.inSeconds) / 60.0).ceil());
-    if (totalMinutes < 60) return '剩 $totalMinutes 分钟';
-    final h = totalMinutes ~/ 60, m = totalMinutes % 60;
-    return m == 0 ? '剩 $h 小时' : '剩 $h 小时 $m 分';
-  }
-
   /// Resume progress in `[0.0, 1.0]` when total duration is available.
   static double? resumeProgress(ResumeCard? resume) {
     if (resume == null) return null;

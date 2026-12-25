@@ -680,8 +680,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
     if (card.year != null) add(Text('${card.year}', style: ts));
     if (card.genres.isNotEmpty) add(Text(card.genres.take(2).join(' / '), style: ts));
     if ((card.kind == MediaKind.movie || card.kind == MediaKind.episode) && (card.duration ?? Duration.zero) > Duration.zero) {
-      final m = math.max(1, card.duration!.inMinutes);
-      add(Text(m < 60 ? '$m 分钟' : (m % 60 == 0 ? '${m ~/ 60} 小时' : '${m ~/ 60} 小时 ${m % 60} 分'), style: ts));
+      add(Text(playback_rules.runtimeLabel(card.duration)!, style: ts));
       if (card.kind == MediaKind.movie && playback_rules.hasResumeProgress(target.resume)) {
         final rem = playback_rules.resumeCaption(target.resume);
         if (rem.isNotEmpty) {

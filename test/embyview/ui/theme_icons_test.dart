@@ -347,6 +347,8 @@ void main() {
     });
 
     testWidgets('EvIcons contract aliases, evFormatCount, and EvButton keyboard activation work', (tester) async {
+      expect(EvIcons.byKey('missing-key'), EvIcons.film);
+      expect(EvIcons.byKey('no_wifi'), EvIcons.nowifi);
       expect(EvIcons.byKey('series').key, EvIcons.navTv.key);
       expect(EvIcons.byKey('tvshows').key, EvIcons.navTv.key);
       expect(EvIcons.byKey('movies').key, EvIcons.navMovie.key);

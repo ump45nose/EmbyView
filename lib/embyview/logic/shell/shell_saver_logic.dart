@@ -7,6 +7,7 @@ import '../../contracts/idle.dart';
 import '../../contracts/media.dart';
 import '../../contracts/services.dart';
 import '../home/home_logic.dart';
+import '../shared/playback_rules.dart';
 
 final class ShellSaverSlide {
   const ShellSaverSlide({
@@ -132,15 +133,7 @@ final class ShellSaverLogic extends ChangeNotifier {
           ? '已看 ${resume.position.inMinutes} 分钟'
           : '';
     }
-    final remaining = duration - resume.position;
-    if (remaining <= Duration.zero) return '即将看完';
-    final mins = (remaining.inSeconds / 60).ceil().clamp(1, 99999);
-    final h = mins ~/ 60, m = mins % 60;
-    return h == 0
-        ? '剩 $m 分钟'
-        : m == 0
-        ? '剩 $h 小时'
-        : '剩 $h 小时 ${m.toString().padLeft(2, '0')} 分';
+    return remainingLabel(duration - resume.position);
   }
 
   static List<ShellSaverSlide> buildSlides(HomeData home) {
@@ -187,14 +180,8 @@ final class ShellSaverLogic extends ChangeNotifier {
     for (final rec in home.recommendations) {
       add(rec.card);
     }
-    for (final shelf in [
-      home.recentMovies,
-      home.anime,
-      home.series,
-      home.documentaries,
-      home.collections,
-    ]) {
-      for (final card in shelf?.items ?? const <MediaCard>[]) {
+    for (final row in orderedHomeShelves(home)) {
+      for (final card in row.shelf.items) {
         add(card);
       }
       if (slides.length >= 24) break;

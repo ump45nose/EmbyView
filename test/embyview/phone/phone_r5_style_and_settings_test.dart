@@ -13,6 +13,7 @@ import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
 import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/logic/settings/settings_logic.dart';
+import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/phone/home/phone_home_page.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_metrics.dart';
@@ -1232,10 +1233,10 @@ void main() {
   });
 
   group('手机头像：顶栏、设置页头部、账号列表', () {
-    test('片长按小时写', () {
-      expect(formatPhoneRuntime(const Duration(minutes: 117)), '1 小时 57 分');
-      expect(formatPhoneRuntime(const Duration(minutes: 120)), '2 小时');
-      expect(formatPhoneRuntime(const Duration(minutes: 45)), '45 分钟');
+    test('片长统一按分钟写', () {
+      expect(runtimeLabel(const Duration(minutes: 117)), '117 分钟');
+      expect(runtimeLabel(const Duration(minutes: 120)), '120 分钟');
+      expect(runtimeLabel(const Duration(minutes: 45)), '45 分钟');
     });
 
     testWidgets('没有图、加载中、加载失败时画涂鸦脸，加载完换成头像', (tester) async {

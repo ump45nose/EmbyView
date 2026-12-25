@@ -18,13 +18,14 @@ import 'package:moonfin/data/services/download_service.dart';
 import 'package:moonfin/data/services/storage_path_service.dart';
 import 'package:moonfin/data/services/sync_service.dart';
 import 'package:moonfin/data/services/remove_watched_service.dart';
+import 'package:moonfin/embyview/contracts/downloads.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/downloads/phone_foreground.dart';
 import 'package:moonfin/embyview/downloads/phone_transfer_hook.dart';
 import 'package:moonfin/embyview/downloads/scoped_offline_repository.dart';
 import 'package:moonfin/embyview/downloads/segmented_transfer.dart';
 import 'package:moonfin/embyview/logic/downloads/downloads_logic.dart';
-import 'package:moonfin/embyview/ui/phone/network/phone_mobile_network.dart';
+import 'package:moonfin/embyview/logic/downloads/phone_mobile_network.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -364,6 +365,27 @@ void main() {
     expect(await logic.clearWatched(), 0);
   });
 
+  test('拒绝下载时保留原提示，不提供查看队列操作', () async {
+    final logic = DownloadsLogic(
+      client: client,
+      repository: repo,
+      service: _Service(),
+      transfer: _Transfer(),
+      prefs: prefs,
+      sync: _Sync(),
+      isAnime: (_) => false,
+      canDownload: () => false,
+    );
+    addTearDown(logic.dispose);
+    const target = PlayTarget(itemId: 'ep');
+    for (final request in [logic.download, logic.enqueueWhenWifi]) {
+      final result = await request(target);
+      expect(result.status, DownloadResultStatus.failed);
+      expect(result.message, '当前用户没有下载权限');
+      expect(result.isAdded, isFalse);
+    }
+  });
+
   test(
     'forced Wi-Fi queue waits on cellular even when global Wi-Fi-only is off',
     () async {
@@ -413,10 +435,11 @@ void main() {
         await network.events.close();
       });
       await logic.start();
-      expect(
-        await logic.enqueueWhenWifi(const PlayTarget(itemId: 'ep')),
-        contains('等 Wi-Fi'),
-      );
+      const target = PlayTarget(itemId: 'ep');
+      final waiting = await logic.enqueueWhenWifi(target);
+      expect(waiting.status, DownloadResultStatus.waitingWifi);
+      expect(waiting.message, '已加入下载 · 等 Wi-Fi');
+      expect(waiting.isAdded, isTrue);
       expect(logic.statusFor('ep')?.status, PhoneDownloadStatus.waitingWifi);
       verifyNever(
         () => service.downloadItem(
@@ -444,6 +467,10 @@ void main() {
         ),
       ).called(1);
 
+      final complete = await logic.download(target);
+      expect(complete.status, DownloadResultStatus.alreadyDownloaded);
+      expect(complete.message, '已下载');
+      expect(complete.isAdded, isFalse);
       when(() => service.deletePhoneJob('ep')).thenAnswer((_) async {
         await repo.deleteItem('ep');
         return true;
@@ -462,7 +489,10 @@ void main() {
         await repo.updateDownloadStatus('ep', 2);
       });
       wifi.add('ep');
-      expect(await logic.download(const PlayTarget(itemId: 'ep')), '已加入下载');
+      final queued = await logic.download(target);
+      expect(queued.status, DownloadResultStatus.queued);
+      expect(queued.message, '已加入下载');
+      expect(queued.isAdded, isTrue);
       await normalStarted.future.timeout(const Duration(seconds: 3));
       expect(wifi, isEmpty);
     },

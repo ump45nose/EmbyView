@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../../../contracts/downloads.dart';
 import '../../../contracts/media.dart';
 import '../../../logic/downloads/downloads_logic.dart';
+import '../../../logic/downloads/phone_mobile_network.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
-import '../network/phone_mobile_network.dart';
 import '../network/phone_wifi_ask_sheet.dart';
 import 'phone_downloads_mapping.dart';
 import 'phone_downloads_page.dart';
@@ -113,10 +114,10 @@ class DownloadsLogicPort implements PhoneDownloadsPort {
   bool get wifiOnly => logic.wifiOnly;
 
   @override
-  Future<String> download(PlayTarget target) => logic.download(target);
+  Future<DownloadResult> download(PlayTarget target) => logic.download(target);
 
   @override
-  Future<String> enqueueWhenWifi(PlayTarget target) =>
+  Future<DownloadResult> enqueueWhenWifi(PlayTarget target) =>
       logic.enqueueWhenWifi(target);
 
   @override

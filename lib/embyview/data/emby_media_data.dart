@@ -13,7 +13,7 @@ import '../../data/utils/bounded_concurrency.dart';
 
 import '../contracts/common.dart';
 import '../contracts/media.dart';
-import '../ui/icons/ev_icons.dart';
+import '../contracts/icon_catalog.dart';
 import 'backdrop_text_selector.dart';
 import 'media_mapper.dart';
 import 'title_index.dart';
@@ -712,23 +712,17 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
     _check();
     final views = await _views();
     _check();
-    final indexed = [for (var i = 0; i < views.length; i++) (index: i, view: views[i], kind: _zoneKindForView(views[i]))];
-    indexed.sort((a, b) {
-      final byKind = a.kind.index.compareTo(b.kind.index);
-      return byKind != 0 ? byKind : a.index.compareTo(b.index);
-    });
-    final ordered = [for (final item in indexed) item.view];
     return _displayZoneIcons([
-      for (var i = 0; i < ordered.length; i++)
+      for (final (i, view) in views.indexed)
         ZonePreference(
-          id: ordered[i]['Id'].toString(),
-          name: ordered[i]['Name'] as String? ?? '',
+          id: view['Id'].toString(),
+          name: view['Name'] as String? ?? '',
           iconKey: 'film',
           colorSlot: i % 6,
-          rule: ZoneRule.library(ordered[i]['Id'].toString()),
+          rule: ZoneRule.library(view['Id'].toString()),
           custom: false,
         ),
-    ], ordered);
+    ], views);
   }
 
   static bool _isLegacyDefaultZoneIcon(ZonePreference p) {

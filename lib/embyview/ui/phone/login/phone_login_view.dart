@@ -6,7 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/preferences.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/login/login_logic.dart';
-import '../../login/ev_login_models.dart';
+import '../../../logic/login/ev_login_models.dart';
 import 'phone_login_mapping.dart';
 import 'phone_login_page.dart';
 
