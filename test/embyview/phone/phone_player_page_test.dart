@@ -2165,7 +2165,7 @@ void main() {
     await session.close();
   });
 
-  testWidgets('W4.6 控件无圆底毛玻璃、弹层实底无毛玻璃，缓冲胶囊随毛玻璃开关切换', (
+  testWidgets('W4.6 控件无圆底毛玻璃、弹层实底无毛玻璃，播中缓冲没有卡片底', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(844, 390);
@@ -2217,13 +2217,13 @@ void main() {
       expect(size.height, greaterThanOrEqualTo(48.0));
     }
 
-    // 播中缓冲卡片带转圈和毛玻璃底
+    // 播中缓冲只有转圈和文字，没有卡片底
     await tester.pump(const Duration(milliseconds: 500));
     final loadingCard = find.byKey(const Key('phone_player_loading'));
     expect(loadingCard, findsOneWidget);
     expect(
       find.descendant(of: loadingCard, matching: find.byType(BackdropFilter)),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.descendant(
@@ -2519,13 +2519,25 @@ void main() {
         .byKey(const Key('phone_player_center_controls'))
         .evaluate()
         .isNotEmpty;
+    double centerOpacity() => tester
+        .widget<Opacity>(
+          find
+              .ancestor(
+                of: find.byKey(const Key('phone_player_controls_slot')),
+                matching: find.byType(Opacity),
+              )
+              .first,
+        )
+        .opacity;
     expect(loading, findsOneWidget);
 
     // 画面已出、播放器还没报「在播」：不盖卡片，按钮已是暂停样子。
     session.emit(snap(PlaybackPhase.opening));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
     expect(loading, findsNothing);
+    expect(centerOpacity(), 1, reason: '控件跟画面一起出来，不渐显');
+    await tester.pump(const Duration(milliseconds: 300));
     expect(
       tester
           .widget<PhonePlayerControlsOverlay>(
