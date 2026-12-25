@@ -162,6 +162,7 @@ class _EvHomePageState extends State<EvHomePage> {
           if (mounted &&
               TickerMode.valuesOf(context).enabled &&
               _activeForcedState == null) {
+            _restoreStageOnReturn(scope);
             _logic?.setVisible(true);
           }
         });
@@ -269,6 +270,20 @@ class _EvHomePageState extends State<EvHomePage> {
     } else {
       action();
     }
+  }
+
+  void _applyHeroStage(EvScope scope) => scope.stage
+    ..setMode(_activeHero != null ? EvStageMode.hero : EvStageMode.ambient)
+    ..setBaseBackdrop(_activeHero?.card.art.stage);
+
+  /// Data that arrives while another page covers home must not touch the shared
+  /// stage, so home puts its own backdrop back once it is visible again.
+  void _restoreStageOnReturn(EvScope scope) {
+    if (scope.shell.current is! EvHomeDestination) return;
+    _applyHeroStage(scope);
+    scope.stage
+      ..setAmbientColor(null)
+      ..setScrollProgress(_stageScrollProgress);
   }
 
   void _enterCalmStage(EvScope scope) {
@@ -393,9 +408,7 @@ class _EvHomePageState extends State<EvHomePage> {
         }
         if (scope.shell.current is EvHomeDestination &&
             TickerMode.valuesOf(context).enabled) {
-          scope.stage
-            ..setMode(nextHero != null ? EvStageMode.hero : EvStageMode.ambient)
-            ..setBaseBackdrop(nextHero?.card.art.stage);
+          _applyHeroStage(scope);
           if (nextHero != null) _scheduleInitialHeroFocus();
         }
         _syncBrowseBgm(scope);
@@ -436,16 +449,22 @@ class _EvHomePageState extends State<EvHomePage> {
     return pos.pixels < vh * 0.2;
   }
 
+  double get _stageScrollProgress {
+    if (!_scrollController.hasClients) return 0.0;
+    final pos = _scrollController.position;
+    final vh = pos.hasViewportDimension && pos.viewportDimension > 0
+        ? pos.viewportDimension
+        : 900.0;
+    return (pos.pixels / (vh * 0.5)).clamp(0.0, 1.0);
+  }
+
   void _onScroll() {
     final scope = _scope;
     if (scope == null || !_scrollController.hasClients) return;
     final pos = _scrollController.position;
     if (pos.pixels > 4.0 && _leadFocused) _setLeadFocused(false);
-    final vh = pos.hasViewportDimension && pos.viewportDimension > 0
-        ? pos.viewportDimension
-        : 900.0;
     scope.shell.setScrollOffset(pos.pixels);
-    scope.stage.setScrollProgress((pos.pixels / (vh * 0.5)).clamp(0.0, 1.0));
+    scope.stage.setScrollProgress(_stageScrollProgress);
     final heroVisible = _isHeroVisible;
     if (!heroVisible && _previewCard.value != null) _previewCard.value = null;
     if (!_wasHeroVisible && heroVisible) {

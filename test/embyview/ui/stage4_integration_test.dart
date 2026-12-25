@@ -256,6 +256,17 @@ class _LateFirstPageData extends _FakeData implements WallListing {
   }
 }
 
+class _LateZoneData extends _FakeData {
+  _LateZoneData(super.prefs);
+  final ready = Completer<void>();
+
+  @override
+  Future<ZoneData> zone(String zoneId) async {
+    await ready.future;
+    return super.zone(zoneId);
+  }
+}
+
 class _FakeData implements EmbyViewData {
   _FakeData(this.prefs, {this.owner = 'alice'});
   final EmbyViewPreferences prefs;
@@ -798,6 +809,90 @@ void main() {
         await entry!.close(); entry.dispose();
         await prefs.close(); await accounts.close(); await immersion.close();
       });
+    }
+  });
+
+  testWidgets('从「谁在看」进首页：首页在底下就加载好了，露出来时要有大图', (tester) async {
+    await _setViewport(tester);
+    final prefs = _FakePrefs();
+    final accounts = _FakeAccounts();
+    final immersion = _FakeImmersion();
+    final entry = await tester.runAsync(() async {
+      final created = EmbyViewEntry(
+        preferences: prefs, accounts: accounts,
+        createSession: (_) => EmbyViewSessionServices(
+          data: _FakeData(prefs), playback: _FakePlayback(), immersion: immersion, dispose: () async {},
+        ),
+      );
+      await created.ready;
+      return created;
+    });
+    installEmbyViewEntry(entry);
+    final router = GoRouter(
+      initialLocation: '$embyViewHomePath/users',
+      routes: buildEmbyViewRoutes(legacyHome: (_) => const Text('LEGACY')),
+    );
+
+    try {
+      await tester.pumpWidget(WidgetsApp.router(color: const Color(0xFF0A0A0D), routerConfig: router));
+      await _pumpFrames(tester, 200);
+      expect(find.byType(EvUsersPage), findsOneWidget);
+      expect(find.byType(EvHomePage, skipOffstage: false), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ev_users_profile_alice')));
+      await _pumpFrames(tester, 400);
+      await _pumpFrames(tester, 400);
+      expect(find.byType(EvUsersPage), findsNothing);
+      expect(tester.widget<Text>(find.byKey(const Key('ev_hero_wordmark'))).data, 'alice 首页主推');
+
+      final stage = EvScope.of(tester.element(find.byType(EvHomePage))).stage;
+      expect(stage.activeBackdropKey, contains('s4_bg_alice_hero'));
+      expect(stage.mode, EvStageMode.hero);
+      expect(stage.scrollProgress, 0.0);
+    } finally {
+      router.dispose();
+      installEmbyViewEntry(null);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await entry!.close(); entry.dispose();
+        await prefs.close(); await accounts.close(); await immersion.close();
+      });
+    }
+  });
+
+  testWidgets('分区还在加载就打开搜索，返回后分区要有大图', (tester) async {
+    await _setViewport(tester);
+    final prefs = _FakePrefs();
+    final accounts = _FakeAccounts();
+    final data = _LateZoneData(prefs);
+    final immersion = _FakeImmersion();
+    final services = EmbyViewServices(
+      preferences: prefs, accounts: accounts, sessionId: 'sess-late-zone',
+      data: data, playback: _FakePlayback(), immersion: immersion,
+    );
+    try {
+      await tester.pumpWidget(_appShell(buildStageFourTestShell(services: services)));
+      await _pumpFrames(tester, 200);
+      final scope = EvScope.of(tester.element(find.byType(EvHomePage)));
+      scope.shell.openZone('movie');
+      await _pumpFrames(tester, 400);
+      scope.shell.onOpenSearch!();
+      await _pumpFrames(tester, 200);
+      expect(find.byType(EvSearchPage), findsOneWidget);
+      data.ready.complete();
+      await _pumpFrames(tester, 200);
+      expect(scope.stage.mode, EvStageMode.ambient);
+
+      await tester.tap(find.byKey(const Key('ev_topbar_back')));
+      await _pumpFrames(tester, 400);
+      expect(find.byType(EvSearchPage), findsNothing);
+      expect(find.byType(EvZonePage), findsOneWidget);
+      expect(scope.stage.activeBackdropKey, contains('s4_bg_m1'));
+      expect(scope.stage.mode, EvStageMode.hero);
+      expect(scope.stage.scrollProgress, 0.0);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async { await prefs.close(); await accounts.close(); await immersion.close(); });
     }
   });
 
