@@ -339,10 +339,10 @@ void main() {
     expect(controller.isOpen, isFalse);
   });
 
-  test('wall grid metrics yield >= 6 columns at 1920px big screen and keep 6 columns at 1440px desktop', () {
+  test('wall grid metrics yield 5 columns at 1920px big screen and keep 6 columns at 1440px desktop', () {
     final bigScale = EvScale.fromSize(const Size(1920, 1080), sizeClass: EvSizeClass.big);
     final bigMetrics = EvWallGridMetrics.compute(viewportWidth: 1920, scale: bigScale, gridTopOffset: 0);
-    expect(bigMetrics.crossAxisCount, greaterThanOrEqualTo(6));
+    expect(bigMetrics.crossAxisCount, 5);
 
     final deskScale = EvScale.fromSize(const Size(1440, 900), sizeClass: EvSizeClass.desk);
     final deskMetrics = EvWallGridMetrics.compute(viewportWidth: 1440, scale: deskScale, gridTopOffset: 0);

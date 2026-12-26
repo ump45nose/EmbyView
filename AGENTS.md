@@ -11,7 +11,7 @@ EmbyView 是基于 Moonfin 3.1.1（GPL-3.0）的 Mac 优先 Emby 客户端。上
 - 播放用 fork 的 AetherEngine（跟上游正式版，加证书补丁和 Anime4K 对比）。一次播放一个播放会话对象，界面只发操作、订阅状态。切字幕轨不重开媒体；确需重开时先重新取 115 直连地址再回原位置。
 - 字幕由客户端直接读写 NAS 上片子的同目录，Emby 识别只尽力。AI 字幕：本机 whisper.cpp 听写（模型首次使用时下载到 Application Support，不打进安装包），翻译走单一 OpenAI 兼容接口（地址、模型、密钥在设置里填）。
 - 安卓电视端（共用界面大屏档 `EvSizeClass.big`）：
-  - **大屏画布、四档字号与双主题**：以 `1920×1080` 为逻辑画布，经 `EvScale` 使用 aux 28、body 32、label 36、title 48 四档，可见有效字号不低于 28du；共用大屏字号由 `test/embyview/ui/wall_page_test.dart`、`player_bar_a43_test.dart` 等测试覆盖。纸面主题落焦用深墨底 `#141413` 浅字 `#FAF9F5`。
+  - **大屏画布、四档字号与双主题**：以 `1920×1080` 为逻辑画布，经 `EvScale` 使用 aux 28、body 32、label 36、title 48 四档，可见有效字号不低于 28du；卡片跟着字一起放大，1920 宽下竖海报一排 5 张、横卡与剧集卡一排 3 张、海报墙 5 列，数值只写在 `EvScale` 的 `big*Rem`；共用大屏字号由 `test/embyview/ui/wall_page_test.dart`、`player_bar_a43_test.dart` 等测试覆盖。纸面主题落焦用深墨底 `#141413` 浅字 `#FAF9F5`。
   - **四边全屏直通播放器**：共用 `EvPlayerPage` 以 `transparentVideoSurface` 透出全屏视频；播放器零 `BackdropFilter` / `ImageFiltered`，片尾不缩窗，浮层用高不透明实底，字幕通过 `setSubtitleSafeInsets` 为侧栏和弹层让位。
   - **Sony Bravia 字体与双架构包**：Bravia 系统 `NotoSansCJK` 行高约 `1.28×`，横向卡片轨道固定高度须比模拟器多留约 `24du`；裸文本禁止 `◀` / `▶`，改用 `◄` / `►` 或矢量图标。模拟器为 `arm64-v8a`，Sony X90L 等电视为 32 位 `armeabi-v7a` 用户态，联调验收包统一加 `--target-platform android-arm,android-arm64`。
 - 版本号是 EmbyView 自己的（从 1.0.0 起），构建号只增不减，保证升级安装不倒退；「基于 Moonfin 3.1.1」写在关于页。

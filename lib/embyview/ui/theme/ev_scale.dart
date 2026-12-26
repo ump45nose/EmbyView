@@ -231,6 +231,13 @@ class EvScale {
     EvSizeClass.desk => 1.25,
   });
 
+  /// Big-screen base widths. Cards grow together with the enlarged type: a
+  /// 1920-wide row fits 5 posters or 3 landscape cards plus a 1/4 peek, and the
+  /// poster wall fits 5 columns.
+  static const double bigPosterRem = 8.5;
+  static const double bigLandscapeRem = 14.5;
+  static const double bigWallTileRem = 8.0;
+
   /// Canvas-fitted card width matching `proto.js layout()`: integer cards plus
   /// a 1/4 peek of the next card.
   double fitCardWidth(double baseRem) {
@@ -247,22 +254,23 @@ class EvScale {
     return (avail - n * gap) / (n + 0.25);
   }
 
-  /// Vertical poster card width (`6.5rem` big/phone, `11rem` desk).
+  /// Vertical poster card width (`8.5rem` big, `6.5rem` phone, `11rem` desk).
   double get posterCardWidth => fitCardWidth(switch (sizeClass) {
-    EvSizeClass.big || EvSizeClass.phone => 6.5,
+    EvSizeClass.big => bigPosterRem,
+    EvSizeClass.phone => 6.5,
     EvSizeClass.desk => 11.0,
   });
 
-  /// Landscape card width (`11rem` big, `15rem` phone, `19.5rem` desk).
+  /// Landscape card width (`14.5rem` big, `15rem` phone, `19.5rem` desk).
   double get landscapeCardWidth => fitCardWidth(switch (sizeClass) {
-    EvSizeClass.big => 11.0,
+    EvSizeClass.big => bigLandscapeRem,
     EvSizeClass.phone => 15.0,
     EvSizeClass.desk => 19.5,
   });
 
-  /// Episode card width (`11rem` big, `15rem` phone, `20rem` desk).
+  /// Episode card width (`14.5rem` big, `15rem` phone, `20rem` desk).
   double get episodeCardWidth => fitCardWidth(switch (sizeClass) {
-    EvSizeClass.big => 11.0,
+    EvSizeClass.big => bigLandscapeRem,
     EvSizeClass.phone => 15.0,
     EvSizeClass.desk => 20.0,
   });
@@ -274,9 +282,9 @@ class EvScale {
     EvSizeClass.desk => 7.5,
   });
 
-  /// Poster wall minimum grid column width (`6.25rem` big, `6.5rem` phone, `11.0rem` desk).
+  /// Poster wall minimum grid column width (`8rem` big, `6.5rem` phone, `11.0rem` desk).
   double get wallMinTileWidth => rem(switch (sizeClass) {
-    EvSizeClass.big => 6.25,
+    EvSizeClass.big => bigWallTileRem,
     EvSizeClass.phone => 6.5,
     EvSizeClass.desk => 11.0,
   });

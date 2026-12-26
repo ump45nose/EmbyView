@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/ui/gallery/ev_component_gallery_page.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/util/tv_ui_scale.dart';
 
 Widget _harness({
   required Widget child,
@@ -38,6 +39,43 @@ Widget _harness({
 }
 
 void main() {
+  testWidgets('scaled TV canvas: focusing a card cut off by the screen edge scrolls it into view', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(960, 540);
+    addTearDown(tester.view.reset);
+    final first = FocusNode(), second = FocusNode();
+    addTearDown(first.dispose);
+    addTearDown(second.dispose);
+    Widget card(FocusNode node, double height) => EvInteractive(
+          focusNode: node,
+          label: '海报',
+          onTap: () {},
+          builder: (_, _, _) => SizedBox(width: 200, height: height),
+        );
+    // Canvas is 1150x647: the second card ends at 720, off screen, while its
+    // on-screen edge (601) is still a smaller number than the canvas height.
+    await tester.pumpWidget(TvUiScale(
+      child: _harness(
+        sizeClass: EvSizeClass.big,
+        child: SingleChildScrollView(
+          child: Column(children: [
+            card(first, 340),
+            const SizedBox(height: 40),
+            card(second, 340),
+            const SizedBox(height: 900),
+          ]),
+        ),
+      ),
+    ));
+    first.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+
+    expect(second.hasPrimaryFocus, isTrue);
+    expect(second.rect.bottom, lessThanOrEqualTo(540));
+  });
+
   group('EvFocusModality (mouse hides focus ring, keyboard shows immediately)', () {
     testWidgets('hides focus ring on mouse move and shows on arrow key', (tester) async {
       final btnNode = FocusNode(debugLabel: 'btn');

@@ -23,7 +23,10 @@ abstract final class EvShelfLayout {
     EvCardStyle style, {
     EvSizeClass sizeClass = EvSizeClass.desk,
   }) => switch (sizeClass) {
-    EvSizeClass.big => style == EvCardStyle.landscape ? 11.0 : 6.5,
+    EvSizeClass.big =>
+      style == EvCardStyle.landscape
+          ? EvScale.bigLandscapeRem
+          : EvScale.bigPosterRem,
     EvSizeClass.phone => style == EvCardStyle.landscape ? 15.0 : 6.5,
     EvSizeClass.desk =>
       style == EvCardStyle.landscape ? landscapeBaseRem : posterBaseRem,

@@ -348,7 +348,7 @@ class _EvDetailEpisodesSectionState extends State<EvDetailEpisodesSection> {
               if (hasError)
                 _buildErrorCard(t, s, g, curSeason)
               else if (widget.loadingEpisodes && eps.isEmpty)
-                const EvShelfSkeleton(style: EvCardStyle.landscape, count: 5, baseRem: 17.0)
+                EvShelfSkeleton(style: EvCardStyle.landscape, count: 5, baseRem: s.isBig ? null : 17.0)
               else ...[
                 Stack(
                   clipBehavior: Clip.none,

@@ -321,15 +321,20 @@ class EvSpatialTraversalPolicy extends ReadingOrderTraversalPolicy {
           ? pos.viewportDimension
           : (scopeRect.height > 0 ? scopeRect.height : 900.0);
       final scrollPixels = pos.pixels;
-      final topInViewport = targetRect.top - scopeRect.top;
-      final bottomInViewport = targetRect.bottom - scopeRect.top;
+      // Focus rects are in screen units; a scaled TV canvas scrolls in its own.
+      final box = vScroll.context.findRenderObject();
+      final unit = box is RenderBox && box.hasSize
+          ? (box.globalToLocal(const Offset(0, 1)) - box.globalToLocal(Offset.zero)).dy
+          : 1.0;
+      final topInViewport = (targetRect.top - scopeRect.top) * unit;
+      final bottomInViewport = (targetRect.bottom - scopeRect.top) * unit;
       final topInDoc = scrollPixels + topInViewport;
       final isHeroPage = isHeroContext?.call(context) ?? false;
 
       if (dir == TraversalDirection.up &&
           scrollPixels > 0.5 &&
           topInDoc < vh &&
-          (isHeroPage || topInDoc + targetRect.height <= vh)) {
+          (isHeroPage || topInDoc + targetRect.height * unit <= vh)) {
         try {
           unawaited(
             pos.animateTo(
