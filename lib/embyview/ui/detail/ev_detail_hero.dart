@@ -233,7 +233,8 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     final isSeries = widget.detail.card.kind == MediaKind.series;
     final isBigMovie = isBig && widget.detail.card.kind == MediaKind.movie;
     final stripReserve = isBig
-        ? (isSeries ? s.rem(10.0) : (isBigMovie ? s.rem(9.25) : s.peek))
+        // Series: season tabs + one whole episode still stay on the first screen.
+        ? (isSeries ? s.rem(12.0) : (isBigMovie ? s.rem(9.25) : s.peek))
         : (isSeries ? s.rem(19.25) : s.rem(10.5));
     final heroH = math.max(s.rem(isBig ? 18.0 : 22.0), s.vh(100) - stripReserve);
     final compactH = s.size.height <= 860;
@@ -384,13 +385,22 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       enabled: widget.enableAnimations,
       child: _buildActions(t, s),
     );
+    final title = EvStaggerRise(
+      key: ValueKey('ev_detail_stagger_title_${card.id}'),
+      index: 0,
+      enabled: widget.enableAnimations,
+      child: _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
+    );
+    // Ultra-wide windows leave too little height for a two-line overview.
+    final tight = isBig && isSeries && availH < s.rem(16.5);
     final rows = <Widget>[
-      EvStaggerRise(
-        key: ValueKey('ev_detail_stagger_title_${card.id}'),
-        index: 0,
-        enabled: widget.enableAnimations,
-        child: _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
-      ),
+      if (isBig && isSeries)
+        // Laid out last: the title shrinks before it pushes the buttons out.
+        Flexible(
+          child: ConstrainedBox(constraints: BoxConstraints(maxWidth: textW), child: title),
+        )
+      else
+        title,
       if (showTagline)
         // Laid out last: the tagline gives way before it pushes the buttons out.
         Flexible(
@@ -435,7 +445,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
           key: ValueKey('ev_detail_stagger_overview_${card.id}'),
           index: 2,
           enabled: widget.enableAnimations,
-          child: _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: (isBig || compactH) ? 2 : 3),
+          child: _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: tight ? 1 : ((isBig || compactH) ? 2 : 3)),
         ),
       ],
       if (isSeries && resLine.isNotEmpty) ...[
@@ -666,17 +676,26 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     final isBig = s.isBig;
     final logo = card.art.logo;
     final maxW = s.rem(isBig ? 14.0 : 25.0);
-    Widget wm() => Text(
+    final wmStyle = t.displayStyle(
+      s.font(isBig ? 2.25 : (compactH ? 3.1 : 3.6)),
+      color: t.ink,
+      height: 1.06,
+    );
+    Widget wordmark(int maxLines) => Text(
       card.title,
       key: const Key('ev_detail_wordmark'),
-      maxLines: 2,
+      maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
-      style: t.displayStyle(
-        s.font(isBig ? 2.25 : (compactH ? 3.1 : 3.6)),
-        color: t.ink,
-        height: 1.06,
-      ),
+      style: wmStyle,
     );
+    // One whole line with an ellipsis beats a second line cut in half.
+    Widget wm() => isBig && card.kind == MediaKind.series
+        ? LayoutBuilder(
+            builder: (ctx, box) => wordmark(
+              box.maxHeight < MediaQuery.textScalerOf(ctx).scale(wmStyle.fontSize!) * wmStyle.height! * 2 ? 1 : 2,
+            ),
+          )
+        : wordmark(2);
     if (t.isPaper || logo == null || _failedLogoKey == logo.cacheKey) {
       return ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
