@@ -3494,6 +3494,71 @@ void main() {
       }
     });
 
+    for (final theme in [ThemeMode.cinema, ThemeMode.paper]) {
+      testWidgets('big-screen series title gives way before the play button leaves the tappable area ($theme)', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final card = MediaCard(
+          id: 's_dense',
+          title: '神奇的动物世界：来自亚马逊丛林深处的故事和传说与其他',
+          kind: MediaKind.series,
+          overview: '很长的剧集简介' * 50,
+          year: 2026,
+          score: 7.8,
+          rating: 'TV-MA',
+          genres: const ['科幻与奇幻', '动作与冒险', '战争与政治'],
+          quality: const MediaQuality(resolution: '4K', videoRange: '杜比视界', audioLabel: 'Atmos'),
+        );
+        final harness = _createHarness(
+          initialPrefs: LocalPreferences(
+            theme: theme,
+            uiSize: UiSizePreference.big,
+            detailTrailerDelay: null,
+            themeMusic: false,
+          ),
+          data: _FakeDetailData(details: {
+            's_dense': MediaDetail(
+              card: card,
+              episodeCount: 128,
+              resume: ResumeCard(
+                card: card,
+                target: const PlayTarget(itemId: 's_dense', startAt: Duration(minutes: 15)),
+                position: const Duration(minutes: 15),
+                duration: const Duration(minutes: 59),
+              ),
+            ),
+          }),
+        );
+        addTearDown(harness.dispose);
+        for (final size in const [Size(1280, 720), Size(1920, 1080), Size(3840, 2160), Size(2520, 1080)]) {
+          tester.view.physicalSize = size;
+          final played = <PlayTarget>[];
+          await tester.pumpWidget(_wrapDetail(
+            harness,
+            size: size,
+            child: EvDetailPage(
+              key: ValueKey(size),
+              itemId: 's_dense',
+              enableAnimations: false,
+              onPlayTarget: (target, _, _) => played.add(target),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: '$size');
+          final play = tester.getRect(find.byKey(const Key('ev_detail_play_btn')));
+          await tester.tapAt(play.center);
+          await tester.pump();
+          await tester.tapAt(Offset(play.center.dx, play.bottom - play.height / 6));
+          await tester.pump();
+          expect(played, hasLength(2), reason: '$size');
+          final title = tester.getRect(find.byKey(const Key('ev_detail_wordmark')));
+          expect(title.top, greaterThanOrEqualTo(0), reason: '$size');
+          expect(title.height, greaterThan(size.height / 20), reason: '$size');
+        }
+      });
+    }
+
     testWidgets(
       'R5 addendum 2: next-up badge sits bottom-left above progress bar, subtitle badge stays top-left, cast/collection titles omit counts, and episodes-to-similar spacing matches mockup',
       (tester) async {
