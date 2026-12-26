@@ -74,11 +74,12 @@ void main() {
       expect(big.iconButtonIconSize, closeTo(1.25 * big.remSize, 0.01));
       expect(big.playerBarButtonSize, closeTo(2.875 * big.remSize, 0.01));
       expect(big.playerBarIconSize, closeTo(1.5 * big.remSize, 0.01));
-      expect(big.wallMinTileWidth, closeTo(6.25 * big.remSize, 0.01));
+      expect(big.wallMinTileWidth, closeTo(8.0 * big.remSize, 0.01));
 
-      // Canvas-fitted card widths (~6 posters, ~4 landscapes across 1920w).
-      expect(big.posterCardWidth, inInclusiveRange(200, 290));
-      expect(big.landscapeCardWidth, inInclusiveRange(350, 460));
+      // Canvas-fitted card widths (5 posters, 3 landscapes + 1/4 peek across 1920w).
+      expect(big.posterCardWidth, closeTo(295, 1));
+      expect(big.landscapeCardWidth, closeTo(498, 1));
+      expect(big.episodeCardWidth, closeTo(498, 1));
       expect(big.personCardWidth, inInclusiveRange(150, 220));
     });
 

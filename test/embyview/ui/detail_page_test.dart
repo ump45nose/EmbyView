@@ -3322,7 +3322,7 @@ void main() {
         expect(similarTitleRect.center.dy / bigSize.height, closeTo(0.73, 0.03));
         expect(firstSimilarCard.top, lessThan(bigSize.height - 150));
 
-        // 2. Big-screen series @ 1920x1080 keeps 10.0rem stripReserve unchanged.
+        // 2. Big-screen series @ 1920x1080 reserves 12rem: season tabs + one whole episode still.
         await tester.pumpWidget(_wrapDetail(
           bigHarness,
           size: bigSize,
@@ -3331,7 +3331,7 @@ void main() {
         await tester.pumpAndSettle();
         final bigScale = EvScale.fromSize(bigSize, sizeClass: EvSizeClass.big, quietNav: true);
         final bigSeriesHero = tester.getRect(find.byKey(const Key('ev_detail_hero')));
-        expect(bigSeriesHero.height, closeTo(bigSize.height - bigScale.rem(10.0), 1.0));
+        expect(bigSeriesHero.height, closeTo(bigSize.height - bigScale.rem(12.0), 1.0));
 
         // 3. Desktop movie @ 1728x945 keeps 10.5rem stripReserve unchanged.
         const deskSize = Size(1728, 945);

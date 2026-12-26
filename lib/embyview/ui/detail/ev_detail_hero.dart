@@ -233,7 +233,8 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     final isSeries = widget.detail.card.kind == MediaKind.series;
     final isBigMovie = isBig && widget.detail.card.kind == MediaKind.movie;
     final stripReserve = isBig
-        ? (isSeries ? s.rem(10.0) : (isBigMovie ? s.rem(9.25) : s.peek))
+        // Series: season tabs + one whole episode still stay on the first screen.
+        ? (isSeries ? s.rem(12.0) : (isBigMovie ? s.rem(9.25) : s.peek))
         : (isSeries ? s.rem(19.25) : s.rem(10.5));
     final heroH = math.max(s.rem(isBig ? 18.0 : 22.0), s.vh(100) - stripReserve);
     final compactH = s.size.height <= 860;

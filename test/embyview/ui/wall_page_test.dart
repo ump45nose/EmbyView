@@ -1144,7 +1144,7 @@ void main() {
     );
 
     testWidgets(
-      'R5 wall geometry: desktop 1728x945 aligns header midline, first row at 106.4pt, stride 351pt, row 3 at ~808pt; big 1920x1080 fits 2 full rows',
+      'R5 wall geometry: desktop 1728x945 aligns header midline, first row at 106.4pt, stride 351pt, row 3 at ~808pt; big 1920x1080 shows 5 columns and over half of row 2',
       (tester) async {
         // 1. Desktop 1728x945
         const deskViewport = Size(1728, 945);
@@ -1216,10 +1216,11 @@ void main() {
         expect(bigSortRect.center.dy, closeTo(bigSearchRect.center.dy, 1.5));
 
         final bigRow0 = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_0')));
-        final bigRow1 = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_6')));
+        final bigRow1 = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_5')));
         expect(bigRow0.left, closeTo(180.94, 1.5));
         expect(bigRow0.top, closeTo(180.94, 2.0));
-        expect(bigRow1.bottom, lessThanOrEqualTo(bigViewport.height));
+        expect(bigRow1.left, closeTo(bigRow0.left, 1.0));
+        expect(bigViewport.height - bigRow1.top, greaterThan(bigRow1.height / 2));
         expect(tester.takeException(), isNull);
       },
     );
