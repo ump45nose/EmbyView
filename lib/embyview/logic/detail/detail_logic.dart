@@ -430,6 +430,10 @@ final class DetailLogic extends ChangeNotifier {
     await _loadSample(token);
   }
 
+  /// Home and other pages refresh watch progress from this, as after playback.
+  void _reportWatched(List<String> itemIds) =>
+      _services.playbackEvents?.reportWatchedChanged(WatchedChanged(itemIds));
+
   Future<void> toggleFavorite() => _toggle(favorite: true);
   Future<void> togglePlayed() => _toggle(favorite: false);
 
@@ -483,6 +487,7 @@ final class DetailLogic extends ChangeNotifier {
       );
       return;
     }
+    if (!favorite) _reportWatched([itemId]);
     if (!_current(token)) return;
     if (favorite) {
       ++_favoriteRevision;
@@ -512,6 +517,7 @@ final class DetailLogic extends ChangeNotifier {
     _emit(state.copyWith(episodeSavingIds: {...state.episodeSavingIds, id}));
     try {
       await data.setPlayed(id, next);
+      _reportWatched([id]);
       if (!_current(token)) return;
       final updated = EpisodeCard(
         card: original.card,

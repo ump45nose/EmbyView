@@ -14,8 +14,19 @@ class PlaybackEnded {
   );
 }
 
+/// An item's watched state was set by hand (标为已看 / 取消已看), outside
+/// playback. Pages showing watch progress refresh as they do after playback.
+class WatchedChanged {
+  const WatchedChanged(this.itemIds);
+  final List<String> itemIds;
+}
+
 abstract interface class PlaybackEvents {
   Stream<PlaybackEnded> get ended;
+  Stream<WatchedChanged> get watchedChanged;
+
+  /// Page logic calls this after a successful mark-watched write.
+  void reportWatchedChanged(WatchedChanged event);
 }
 
 enum PlaybackPhase {
