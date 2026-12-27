@@ -127,7 +127,9 @@ class EvTopBar extends StatelessWidget {
             Positioned.fill(child: windowDragBuilder!(context)),
           if (showBack && !scale.isBig)
             Positioned(
-              left: scale.rem(5.75),
+              // Every page with a back button uses the quiet gutter, so the
+              // button shares its left edge with the content below.
+              left: scale.quietGutter,
               top: scale.rem(0.875),
               child: EvOnImage(enabled: onImageChrome, child: _EvBackButton(onTap: onBack)),
             )

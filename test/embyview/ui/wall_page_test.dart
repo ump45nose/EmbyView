@@ -1178,7 +1178,7 @@ void main() {
         final titleRect = tester.getRect(find.byKey(const Key('ev_wall_title')));
         final sortRect = tester.getRect(find.byKey(const Key('ev_wall_sort_button')));
         final searchRect = tester.getRect(find.byKey(const Key('ev_topbar_search')));
-        expect(titleRect.left, closeTo(161.8, 1.0));
+        expect(titleRect.left, closeTo(155.4, 1.0));
         expect(titleRect.center.dy, closeTo(backRect.center.dy, 2.0));
         expect(sortRect.center.dy, closeTo(backRect.center.dy, 1.0));
         expect(sortRect.center.dy, closeTo(searchRect.center.dy, 1.0));
@@ -1187,6 +1187,7 @@ void main() {
         final row1Card = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_7')));
         final row2Card = tester.getRect(find.byKey(const ValueKey<String>('ev_wall_card_huge_14')));
         expect(row0Card.left, closeTo(91.54, 1.0));
+        expect(backRect.left, closeTo(row0Card.left, 0.5));
         expect(row0Card.top, closeTo(106.44, 1.5));
         expect(row1Card.top - row0Card.top, closeTo(351.0, 2.0));
         expect(row2Card.top, closeTo(808.4, 3.0));

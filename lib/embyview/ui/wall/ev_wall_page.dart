@@ -1199,7 +1199,8 @@ class _EvWallStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
     final gutter = scale.gutter;
-    final leftPad = showBack && !scale.isBig ? scale.rem(9.5) : gutter;
+    // Clear the 2.5rem back button that starts at the gutter, plus a 1.25rem gap.
+    final leftPad = showBack && !scale.isBig ? gutter + scale.rem(3.75) : gutter;
     final rightPad = scale.rem(scale.isBig ? 10.25 : 11.25);
     final expandedFont = scale.isBig ? scale.font(2.25) : scale.font(3.0);
     final stuckFont = scale.isBig ? scale.font(1.25) : scale.font(1.375);
