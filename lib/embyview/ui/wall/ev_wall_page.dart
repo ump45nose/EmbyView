@@ -44,7 +44,7 @@ class EvWallGridMetrics {
   /// - Desktop: `minmax(10.5rem, 1fr)`, `row-gap: 0.625rem`, `col-gap: 1.5rem`,
   ///   label allowance `2.475rem` (first-row top `106.4pt`, stride `351pt` @ 1728w).
   /// - Big screen: `minmax(8rem, 1fr)` (via [EvScale.wallMinTileWidth]),
-  ///   `row-gap: 0.5rem`, `col-gap: 1.0rem`, label allowance `2.65rem` (5 columns @ 1920w).
+  ///   `row-gap: 0.4rem`, `col-gap: 1.0rem`, label allowance `2.65rem` (5 columns @ 1920w).
   /// - Phone: `minmax(6.5rem, 1fr)` (unchanged).
   static EvWallGridMetrics compute({
     required double viewportWidth, required EvScale scale, required double gridTopOffset,

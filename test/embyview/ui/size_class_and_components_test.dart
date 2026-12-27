@@ -8,9 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/contracts/host.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/ui/components/components.dart';
+import 'package:moonfin/embyview/ui/shelf/ev_card.dart';
+import 'package:moonfin/embyview/ui/shelf/ev_shelf.dart';
 import 'package:moonfin/embyview/ui/theme/ev_primitives.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 import 'package:moonfin/embyview/ui/theme/ev_theme.dart';
+
+double _shelfCardWidth(EvScale s, EvCardStyle style) =>
+    EvShelfLayout.cardWidth(viewportWidth: s.size.width, scale: s, style: style);
 
 void main() {
   group('EvScale & EvSizeClass', () {
@@ -77,8 +82,8 @@ void main() {
       expect(big.wallMinTileWidth, closeTo(8.0 * big.remSize, 0.01));
 
       // Canvas-fitted card widths (5 posters, 3 landscapes + 1/4 peek across 1920w).
-      expect(big.posterCardWidth, closeTo(295, 1));
-      expect(big.landscapeCardWidth, closeTo(498, 1));
+      expect(_shelfCardWidth(big, EvCardStyle.poster), closeTo(295, 1));
+      expect(_shelfCardWidth(big, EvCardStyle.landscape), closeTo(498, 1));
       expect(big.episodeCardWidth, closeTo(498, 1));
       expect(big.personCardWidth, inInclusiveRange(150, 220));
     });
@@ -261,12 +266,12 @@ void main() {
       expect(phone.minTapHeight, 44.0);
       expect(phone.tapHeight(2.375), 44.0);
 
-      // Verify fitCardWidth against proto.js layout() formula for 390w phone:
+      // Verify card widths against proto.js layout() formula for 390w phone:
       // avail = 390 - 1.25 * 16 = 370, gap = 0.75 * 16 = 12
       // poster base 6.5 -> denom = 116 -> n = round(370/116 - 0.25) = 3 -> (370 - 36) / 3.25 = 102.77
-      expect(phone.posterCardWidth, closeTo((370.0 - 3 * 12.0) / 3.25, 0.1));
+      expect(_shelfCardWidth(phone, EvCardStyle.poster), closeTo((370.0 - 3 * 12.0) / 3.25, 0.1));
       // land/ep base 15 -> denom = 252 -> n = round(370/252 - 0.25) = 1 -> (370 - 12) / 1.25 = 286.4
-      expect(phone.landscapeCardWidth, closeTo((370.0 - 12.0) / 1.25, 0.1));
+      expect(_shelfCardWidth(phone, EvCardStyle.landscape), closeTo((370.0 - 12.0) / 1.25, 0.1));
       expect(phone.episodeCardWidth, closeTo((370.0 - 12.0) / 1.25, 0.1));
       // person base 4.5 -> denom = 84 -> n = round(370/84 - 0.25) = 4 -> (370 - 48) / 4.25 = 75.76
       expect(phone.personCardWidth, closeTo((370.0 - 4 * 12.0) / 4.25, 0.1));

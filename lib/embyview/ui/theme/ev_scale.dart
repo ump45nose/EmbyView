@@ -254,20 +254,6 @@ class EvScale {
     return (avail - n * gap) / (n + 0.25);
   }
 
-  /// Vertical poster card width (`8.5rem` big, `6.5rem` phone, `11rem` desk).
-  double get posterCardWidth => fitCardWidth(switch (sizeClass) {
-    EvSizeClass.big => bigPosterRem,
-    EvSizeClass.phone => 6.5,
-    EvSizeClass.desk => 11.0,
-  });
-
-  /// Landscape card width (`14.5rem` big, `15rem` phone, `19.5rem` desk).
-  double get landscapeCardWidth => fitCardWidth(switch (sizeClass) {
-    EvSizeClass.big => bigLandscapeRem,
-    EvSizeClass.phone => 15.0,
-    EvSizeClass.desk => 19.5,
-  });
-
   /// Episode card width (`14.5rem` big, `15rem` phone, `20rem` desk).
   double get episodeCardWidth => fitCardWidth(switch (sizeClass) {
     EvSizeClass.big => bigLandscapeRem,
