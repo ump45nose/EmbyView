@@ -359,6 +359,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     final d = widget.detail, card = d.card;
     final isBig = s.isBig;
     final isSeries = card.kind == MediaKind.series;
+    final isBigSeries = isBig && isSeries;
     final gap = s.rem(isBig ? 0.65 : (compactH ? 0.85 : 1.05));
     List<PersonCredit> byRole(List<String> keys, int cap) =>
         widget.people.where((p) => keys.contains(p.role.trim().toLowerCase()) && p.name.trim().isNotEmpty).take(cap).toList();
@@ -368,11 +369,11 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     final sepStyle = t.bodyStyle(s.font(0.9375), color: t.ink3, height: 1.5);
     final resLine = _resumeLine;
 
-    final showTagline = !(isBig && isSeries) && (d.tagline?.trim().isNotEmpty ?? false);
+    final showTagline = !isBigSeries && (d.tagline?.trim().isNotEmpty ?? false);
 
     // Dynamically cap logo height so it never overflows or clips at the top.
     final reservedBelowLogo = s.rem(isBig ? 10.5 : (compactH ? 13.0 : 14.5)) +
-        (isBig && isSeries && resLine.isNotEmpty ? s.rem(2.2) : 0.0) +
+        (isBigSeries && resLine.isNotEmpty ? s.rem(2.2) : 0.0) +
         (isBig && showTagline ? s.rem(2.1) : 0.0);
     final targetLogoH = s.rem(isBig ? 4.5 : (compactH ? 6.0 : 7.5));
     final logoMaxH = availH > 0
@@ -392,9 +393,9 @@ class _EvDetailHeroState extends State<EvDetailHero> {
       child: _buildTitleArt(t, s, card, compactH: compactH, maxH: logoMaxH),
     );
     // Ultra-wide windows leave too little height for a two-line overview.
-    final tight = isBig && isSeries && availH < s.rem(16.5);
+    final overviewLines = isBigSeries && availH < s.rem(16.5) ? 1 : (isBig || compactH ? 2 : 3);
     final rows = <Widget>[
-      if (isBig && isSeries)
+      if (isBigSeries)
         // Laid out last: the title shrinks before it pushes the buttons out.
         Flexible(
           child: ConstrainedBox(constraints: BoxConstraints(maxWidth: textW), child: title),
@@ -445,7 +446,7 @@ class _EvDetailHeroState extends State<EvDetailHero> {
           key: ValueKey('ev_detail_stagger_overview_${card.id}'),
           index: 2,
           enabled: widget.enableAnimations,
-          child: _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: tight ? 1 : ((isBig || compactH) ? 2 : 3)),
+          child: _buildOverview(ctx, t, s, card.overview!.trim(), maxLines: overviewLines),
         ),
       ],
       if (isSeries && resLine.isNotEmpty) ...[
@@ -691,9 +692,10 @@ class _EvDetailHeroState extends State<EvDetailHero> {
     // One whole line with an ellipsis beats a second line cut in half.
     Widget wm() => isBig && card.kind == MediaKind.series
         ? LayoutBuilder(
-            builder: (ctx, box) => wordmark(
-              box.maxHeight < MediaQuery.textScalerOf(ctx).scale(wmStyle.fontSize!) * wmStyle.height! * 2 ? 1 : 2,
-            ),
+            builder: (ctx, box) {
+              final lineH = MediaQuery.textScalerOf(ctx).scale(wmStyle.fontSize!) * wmStyle.height!;
+              return wordmark(box.maxHeight < lineH * 2 ? 1 : 2);
+            },
           )
         : wordmark(2);
     if (t.isPaper || logo == null || _failedLogoKey == logo.cacheKey) {
