@@ -2873,7 +2873,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       audioStreamIndex,
     );
     final repo = phoneRepository;
-    if (repo != null) queued.phoneLease = repo.beginJob(item.id, allowed: () => !queued.abandoned);
+    if (repo != null) {
+      queued.phoneLease = repo.beginJob(
+        item.id,
+        allowed: () => !queued.abandoned,
+        macRoot: PlatformDetection.isMacOS ? _storagePath.getOfflineRoot : null,
+      );
+    }
     _sources[item.id] = source;
     _pendingDownloadByItemId[item.id] = queued;
     _pendingDownloads.addLast(queued);
@@ -3186,8 +3192,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final subFolder = job != null ? p.relative(job.directory(downloadsDir).path, from: downloadsDir.path)
           : phonePlan == null ? _buildSubFolder(fullItem)
           : 'EmbyViewPhone/${Uri.encodeComponent(_serverId)}/${Uri.encodeComponent(item.id)}';
-      final fileName = phonePlan == null ? _buildFileName(fullItem, quality)
+      var fileName = phonePlan == null ? _buildFileName(fullItem, quality)
           : 'media.${phonePlan.container}';
+      // A legal final name can still overflow the filesystem limit when the
+      // whole-file engine appends the resume checkpoint suffix.
+      if (PlatformDetection.isMacOS && ownedOriginal && phonePlan == null &&
+          utf8.encode('$fileName.partial.resume.json').length > 255) {
+        fileName = 'media${p.extension(fileName)}';
+      }
       late final Directory dir;
       if (job == null && phonePlan == null && PlatformDetection.isAndroid && _storagePath.isUsingMediaStore) {
         savePath = await MediaStoreService.getDownloadPath(
@@ -3216,7 +3228,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (job == null && phoneAlreadyAssembled && previousPhone?.localFilePath != savePath) {
           phoneAlreadyAssembled = false;
         }
-        if (!phoneAlreadyAssembled && await stale.exists()) await stale.delete();
+        final macOriginal = PlatformDetection.isMacOS && job != null &&
+            ownedOriginal && phonePlan == null;
+        if (!macOriginal && !phoneAlreadyAssembled && await stale.exists()) await stale.delete();
         if (retained > 0 && oldPath != null) {
           await _phoneRepo!.mutateJob(() async {
             if (cancelToken.isCancelled) return;
@@ -3292,6 +3306,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
                       if (phonePlan == null) ...metadata,
                       if (phonePlan == null && (ownedOriginal || mediaSourceId != null))
                         evDownloadMediaSourceKey: sourceId,
+                      if (phonePlan == null && ownedOriginal && PlatformDetection.isMacOS)
+                        evMacNativeOriginalKey: true,
                       'EmbyViewDownloadQueued': true,
                       if (phoneWifiRequired.contains(item.id))
                         'EmbyViewDownloadWifi': true,
@@ -3318,8 +3334,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         ),
       );
       if (job?.previous case final previous?) {
-        await _cleanupPhoneGeneration(PhoneDownloadJob(job!.serverId, job.itemId,
-            previous.jobGeneration, previous));
+        await _cleanupPhoneGeneration(
+          PhoneDownloadJob(job!.serverId, job.itemId, previous.jobGeneration, previous),
+          preserveOriginals: PlatformDetection.isMacOS && _isPendingMacOriginal(previous),
+        );
       }
 
 
@@ -4845,9 +4863,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     } catch (_) {}
   }
 
-  Future<void> _cleanupPhoneGeneration(PhoneDownloadJob job) async {
+  Future<void> _cleanupPhoneGeneration(
+    PhoneDownloadJob job, {
+    bool preserveOriginals = false,
+  }) async {
     final repo = _phoneRepo;
     if (repo == null || await repo.isCurrent(job)) return;
+    if (preserveOriginals && job.previous?.localFilePath == null) return;
     try {
       final dir = job.directory(await _storagePath.getOfflineRoot());
       if (!await dir.exists()) return;
@@ -4856,6 +4878,16 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         .whereType<String>().toSet();
       await for (final entry in dir.list(recursive: true, followLinks: false)) {
         if (entry is File && !referenced.contains(entry.path)) {
+          if (PlatformDetection.isMacOS && isMacOriginalQuarantine(entry.path)) {
+            continue;
+          }
+          // A plugin may have published a movie before saving its path. Only
+          // discard known drafts at the top level of a replaced Mac job.
+          if (preserveOriginals && p.equals(entry.parent.path, dir.path) &&
+              !entry.path.endsWith('.partial') &&
+              !entry.path.endsWith('.partial.resume.json')) {
+            continue;
+          }
           try { await entry.delete(); } catch (_) {}
         }
       }
@@ -5005,24 +5037,136 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     );
   }
 
-  // Classify once when populating pendingMacMigrations. Queue recovery,
-  // direct downloads and retries all consult that same per-account hold.
-  bool _mayNeedMacPluginMigration(DownloadedItem row) {
-    if (row.downloadStatus > 1 ||
-        DownloadQuality.fromName(row.qualityPreset).isTranscoded ||
-        _pluginContexts.containsKey(row.itemId)) {
-      return false;
-    }
-    final raw = row.parsedMetadata;
-    if (raw[evSegmentedDownloadKey] == true) return false;
+  bool _isPendingMacOriginal(DownloadedItem row) =>
+      row.downloadStatus <= 1 &&
+      !DownloadQuality.fromName(row.qualityPreset).isTranscoded &&
+      !_pluginContexts.containsKey(row.itemId) &&
+      row.parsedMetadata[evSegmentedDownloadKey] != true;
 
-    // Both engines used job generations and source IDs. Only the whole-file
-    // engine persists the destination before transfer, even before the first
-    // checkpoint. Its source key is present even if the ID itself is null.
-    final owned = row.jobGeneration > 0 &&
-        row.localFilePath?.isNotEmpty == true &&
-        raw.containsKey(evDownloadMediaSourceKey);
-    return !owned;
+  // Discovery, queue recovery and manual retries must agree on ownership.
+  bool _mayNeedMacPluginMigration(DownloadedItem row) =>
+      _isPendingMacOriginal(row) && row.parsedMetadata[evMacNativeOriginalKey] != true;
+
+  Future<List<String>> _foreignMacPluginPaths() async {
+    final downloader = bgd.FileDownloader();
+    final paths = <String>[];
+    // Include final records and other groups, not only migration candidates.
+    for (final task in [
+      for (final record in await downloader.database.allRecords()) record.task,
+      ...await downloader.allTasks(allGroups: true),
+    ]) {
+      if (_phoneTaskMatchesSession(task)) continue;
+      if (_phoneTaskServerId(task) == null && phoneRepository!.userId == null &&
+          !task.metaData.contains(evMacOriginalOwnerKey)) {
+        continue;
+      }
+      final saved = _savePathForTask(task);
+      if (saved != null) paths.add(saved);
+      final target = await task.filePath();
+      if (target.isNotEmpty) paths.add(target);
+    }
+    return paths;
+  }
+
+  Future<void> _recoverMacOriginal(DownloadedItem row, {bool manual = false}) async {
+    final repo = phoneRepository!;
+    final plugin = repo.macMigrations[row.itemId]?.destinations(row.jobGeneration);
+    // No directory guessing: the job directory has no user component.
+    final paths = <String, int>{
+      if (row.localFilePath case final path? when path.isNotEmpty) path: 0,
+      ...?plugin,
+    };
+    if (paths.isEmpty) {
+      if (_mayNeedMacPluginMigration(row) || row.downloadStatus == 1 ||
+          row.parsedMetadata['EmbyViewDownloadQueued'] != true) {
+        await repo.recoverMacOriginal(row);
+      }
+      return;
+    }
+    final foreign = await _foreignMacPluginPaths();
+    final root = await _storagePath.getOfflineRoot();
+    // Hold the database transaction through validation and any rename. A
+    // manual retry repeats the ownership check, even for a marked job.
+    await repo.mutateJob(() async {
+      final taken = [...foreign, ...await repo.otherDownloadPaths(row)];
+      paths.removeWhere((path, _) => isMacOriginalQuarantine(path) ||
+          taken.any((other) => isSameMacOriginal(other, path)));
+      if (paths.isEmpty) {
+        await repo.recoverMacOriginal(row, clearPath: true);
+        return;
+      }
+      await _validateMacOriginal(repo, row, paths, root, manual: manual);
+    });
+  }
+
+  Future<void> _validateMacOriginal(
+    PhoneOfflineRepository repo,
+    DownloadedItem row,
+    Map<String, int> paths,
+    Directory root, {
+    required bool manual,
+  }) async {
+    final raw = row.parsedMetadata;
+    final item = withPreferredMediaSource(
+      AggregatedItem.fromOffline(row), raw[evDownloadMediaSourceKey] as String?,
+    );
+    // A .strm size may describe the pointer. Never infer completeness
+    // from a valid header alone, or borrow the size of another version.
+    final sourceId = raw[evDownloadMediaSourceKey];
+    final sources = item.mediaSources;
+    final source = sources.firstOrNull;
+    final sourceSize = source != null &&
+            (sourceId == null ? sources.length == 1 : source['Id'] == sourceId) &&
+            source['Container']?.toString().toLowerCase() != 'strm' &&
+            source['Path']?.toString().toLowerCase().endsWith('.strm') != true
+        ? int.tryParse('${source['Size']}') ?? 0
+        : 0;
+    final invalid = <String, FileStat>{};
+    var unreachable = false;
+    var failure = MacOriginalFileFailure.invalid;
+    for (final candidate in paths.entries) {
+      final file = File(candidate.key);
+      final type = await FileSystemEntity.type(file.path, followLinks: false);
+      if (type != FileSystemEntityType.file) {
+        final missing = type == FileSystemEntityType.notFound
+            ? await macFolderMissing(file.parent, file: file)
+            : null;
+        // A manual retry may give up on a folder that is truly gone, but not
+        // on one that is only unreadable, or while the download folder is.
+        unreachable |= missing != null &&
+            !(manual && missing && await macFolderMissing(root) == null);
+        continue;
+      }
+      final stat = await file.stat();
+      final expected = row.fileSizeBytes > 0 ? row.fileSizeBytes
+          : candidate.value > 0 ? candidate.value : sourceSize;
+      if (expected <= 0) {
+        failure = MacOriginalFileFailure.unknownSize;
+        invalid[file.path] = stat;
+        continue;
+      }
+      try {
+        if (stat.size != expected) {
+          throw StateError('Original size changed during recovery');
+        }
+        await _validateDownloadedFile(file, DownloadQuality.original, bytesReceived: 0);
+      } on StateError {
+        invalid[file.path] = stat;
+        continue;
+      }
+      await repo.recoverMacOriginal(row, completed: (path: file.path, size: stat.size));
+      return;
+    }
+    if (unreachable) throw MacOriginalFileFailure.unavailable;
+    if (invalid.isNotEmpty) {
+      if (!manual) throw failure;
+      if (invalid.keys.any((path) => !p.isWithin(root.path, path))) {
+        throw MacOriginalFileFailure.unavailable;
+      }
+      await repo.recoverMacOriginal(row, quarantine: invalid);
+    } else if (_mayNeedMacPluginMigration(row)) {
+      await repo.recoverMacOriginal(row, clearPath: !paths.containsKey(row.localFilePath));
+    }
   }
 
   Future<Map<String, DownloadedItem?>> _trackMacOriginals(
@@ -5034,12 +5178,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final live = await bgd.FileDownloader().allTasks(
       group: BackgroundDownloadCoordinator.mediaGroup,
     );
-    final unfinished = {
+    final byId = {
       for (final record in records)
-        if (!record.status.isFinalState) record.taskId: record,
+        if (!record.status.isFinalState || record.status == bgd.TaskStatus.complete)
+          record.taskId: record,
     };
+    final liveIds = live.map((task) => task.taskId).toSet();
     final candidates = {
-      for (final record in unfinished.values) record.taskId: record.task,
+      for (final record in byId.values) record.taskId: record.task,
       for (final task in live) task.taskId: task,
     };
     final originals = <String, DownloadedItem?>{};
@@ -5053,6 +5199,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       if (_phoneTaskServerId(task) != null) {
         if (!_phoneTaskMatchesSession(task)) continue;
       } else {
+        if (task.metaData.contains(evMacOriginalOwnerKey)) continue;
         // Before account metadata, require both the current server and
         // the desktop download root. Never claim a task by item id alone.
         final uri = Uri.tryParse(task.url);
@@ -5062,10 +5209,26 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           continue;
         }
       }
-      repo.macMigrations
-          .putIfAbsent(id, MacOriginalMigration.new)
-          .track(task, unfinished[task.taskId]);
-      originals[id] ??= (generation ?? 0) == row.jobGeneration ? row : null;
+      final record = byId[task.taskId];
+      final current = (generation ?? 0) == row.jobGeneration;
+      if (!current && record?.status == bgd.TaskStatus.complete &&
+          !liveIds.contains(task.taskId)) {
+        continue;
+      }
+      final path = p.normalize(_savePathForTask(task) ?? await task.filePath());
+      final job = PhoneDownloadJob(repo.serverId, id, generation ?? 0, row);
+      final inJobTree = p.isWithin(p.join(root.path, 'EmbyViewPhone'), path);
+      final owned = (_phoneTaskServerId(task) != null || repo.userId == null) &&
+          p.isWithin(root.path, path) &&
+          !p.isWithin(p.join(root.path, '.incoming'), path) &&
+          (!inJobTree || p.equals(p.dirname(path), job.directory(root).path));
+      repo.macMigrations.putIfAbsent(id, MacOriginalMigration.new).track(
+        task, record,
+        live: liveIds.contains(task.taskId),
+        generation: generation ?? 0,
+        destination: owned ? path : null,
+      );
+      originals[id] ??= current ? row : null;
     }
     return originals;
   }
@@ -5091,9 +5254,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       discover: () async {
         await _trackMacOriginals(await _mediaTaskRecords(), onlyId: id);
       },
-      retire: _coordinator!.retireMacOriginal,
-      requeue: () async {
-        if (row != null) await repo.requeuePluginOriginal(row);
+      retire: (task, record, {required allowDiscard}) =>
+          _coordinator!.retireMacOriginal(task, record, allowDiscard: allowDiscard),
+      recover: () async {
+        if (row != null) await _recoverMacOriginal(row, manual: manual);
       },
     );
     if (success) repo.macMigrations.remove(id);
@@ -5143,6 +5307,27 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             .discoveryFailed();
         continue;
       }
+      // A completed plugin worker may already have disappeared from its
+      // database. Recover the final file before generation skips or cleanup.
+      final repo = phoneRepository;
+      if (repo != null && PlatformDetection.isMacOS &&
+          (item.type == 'Movie' || item.type == 'Episode') &&
+          _isPendingMacOriginal(item)) {
+        if (repo.pendingMacMigrations.contains(item.itemId) ||
+            _activeDownloads[item.itemId]?.isInFlight == true) {
+          continue;
+        }
+        try {
+          await _recoverMacOriginal(item);
+        } catch (failure) {
+          // No worker remains. A file error does not count as a failed stop.
+          final migration = repo.macMigrations.putIfAbsent(item.itemId, MacOriginalMigration.new);
+          migration.error = failure is MacOriginalFileFailure
+              ? failure.message
+              : MacOriginalFileFailure.unavailable.message;
+        }
+        continue;
+      }
       // EmbyView: the installed segment coordinator recovers its own rows.
       // Without the hook, the legacy recovery must be completely unchanged.
       if (phoneTransferHook != null &&
@@ -5165,10 +5350,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           final qualityName = item.qualityPreset;
           final quality = DownloadQuality.fromName(qualityName);
           final isStatic = !quality.isTranscoded;
-          if (isStatic && phoneRepository != null && PlatformDetection.isMacOS &&
-              (item.type == 'Movie' || item.type == 'Episode')) {
-            await phoneRepository!.requeuePluginOriginal(item);
-          } else if (isStatic) {
+          if (isStatic) {
             await _offlineRepo.updateDownloadStatus(item.itemId, 0);
           } else {
             await _offlineRepo.updateDownloadStatus(

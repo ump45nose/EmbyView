@@ -6,6 +6,7 @@ import 'package:background_downloader/background_downloader.dart' as bgd;
 import 'package:path/path.dart' as p;
 
 import '../../../data/database/offline_database.dart';
+import '../../../util/platform_detection.dart';
 import '../../downloads/phone_transfer_hook.dart';
 import '../../downloads/segmented_transfer.dart';
 
@@ -24,17 +25,30 @@ Future<RetainedDownloadBytes> retainedDownloadBytes(
     if (!seen.add(p.normalize(path))) return 0;
     try {
       return await File(path).length();
-    } on PathNotFoundException {
-      // A publish can create the file between length() and an exists() retry.
+    } on FileSystemException {
+      // The disk may be off limits for now, and a publish can create the file between length() and an exists() retry.
       // Count the observed snapshot. The database commit triggers a refresh.
       return 0;
+    }
+  }
+
+  // The folder can be deleted right before the listing, or be off limits.
+  Future<List<File>> filesIn(Directory dir) async {
+    try {
+      return [
+        await for (final entry in dir.list(followLinks: false))
+          if (entry is File) entry,
+      ];
+    } on FileSystemException {
+      return const [];
     }
   }
 
   final video = File(path);
   final finalBytes = await size(path);
   final partialBytes = row.downloadStatus != 2 &&
-          row.parsedMetadata[evSegmentedDownloadKey] != true
+          row.parsedMetadata[evSegmentedDownloadKey] != true &&
+          (!PlatformDetection.isMacOS || utf8.encode('${p.basename(path)}.partial').length <= 255)
       ? await size('$path.partial')
       : 0;
   var storage = finalBytes + partialBytes;
@@ -45,8 +59,7 @@ Future<RetainedDownloadBytes> retainedDownloadBytes(
   final parts = SegmentedTransfer.partsFor(path);
   if (row.parsedMetadata[evSegmentedDownloadKey] == true &&
       await parts.exists()) {
-    await for (final file in parts.list(followLinks: false)) {
-      if (file is! File) continue;
+    for (final file in await filesIn(parts)) {
       final match = partName.firstMatch(p.basename(file.path));
       if (match == null) continue;
       final bytes = await size(file.path);
@@ -79,17 +92,14 @@ Future<RetainedDownloadBytes> retainedDownloadBytes(
       ranges[start] = math.max(ranges[start] ?? 0, bytes);
     }
   }
-  if (await video.parent.exists()) {
-    final subtitlePrefix = '${p.basenameWithoutExtension(path)}_sub_';
-    final assemblyPrefix = '${p.basename(path)}.assembling';
-    await for (final file in video.parent.list(followLinks: false)) {
-      if (file is! File) continue;
-      final name = p.basename(file.path);
-      if (name.startsWith(subtitlePrefix) ||
-          name == assemblyPrefix ||
-          name.startsWith('$assemblyPrefix.evpart-')) {
-        storage += await size(file.path);
-      }
+  final subtitlePrefix = '${p.basenameWithoutExtension(path)}_sub_';
+  final assemblyPrefix = '${p.basename(path)}.assembling';
+  for (final file in await filesIn(video.parent)) {
+    final name = p.basename(file.path);
+    if (name.startsWith(subtitlePrefix) ||
+        name == assemblyPrefix ||
+        name.startsWith('$assemblyPrefix.evpart-')) {
+      storage += await size(file.path);
     }
   }
   return (
