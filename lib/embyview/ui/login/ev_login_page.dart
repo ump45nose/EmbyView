@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:moonfin/embyview/logic/login/ev_login_models.dart';
 import 'package:moonfin/embyview/logic/login/login_logic.dart';
-import 'package:moonfin/embyview/platform_mode.dart';
 import 'package:moonfin/embyview/ui/focus/ev_spatial_policy.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_avatar_menu.dart';
@@ -41,7 +40,6 @@ class EvLoginPage extends StatefulWidget {
     this.initialPassword,
     this.initialCertChallenge,
     this.initialFailure,
-    this.initialRememberPassword = true,
     this.darkIcon = false,
     this.windowDragBuilder,
     this.onStepChanged,
@@ -59,7 +57,6 @@ class EvLoginPage extends StatefulWidget {
   final String? initialPassword;
   final EvCertChallenge? initialCertChallenge;
   final EvConnectFailure? initialFailure;
-  final bool initialRememberPassword;
   final bool darkIcon;
   final WidgetBuilder? windowDragBuilder;
   final ValueChanged<EvLoginStep>? onStepChanged;
@@ -80,6 +77,7 @@ class EvLoginPageState extends State<EvLoginPage>
   final _usernameFocus = FocusNode(debugLabel: 'ev_login_username');
   final _passwordCtrl = TextEditingController();
   final _passwordFocus = FocusNode(debugLabel: 'ev_login_password');
+  final _scrollCtrl = ScrollController();
   bool _collapseInitialPasswordSelection = false;
 
   AnimationController? _scanPingCtrl;
@@ -131,7 +129,6 @@ class EvLoginPageState extends State<EvLoginPage>
       initialSelectedUser: widget.initialSelectedUser,
       initialCertChallenge: initialCert,
       initialFailure: initialFailure,
-      initialRememberPassword: widget.initialRememberPassword,
       onSignedIn: () => widget.onSignedIn?.call(),
     );
     _prevState = _logic.state;
@@ -208,8 +205,9 @@ class EvLoginPageState extends State<EvLoginPage>
       }
     }
 
-    if (prev.authError != next.authError && next.authError == '请先输入用户名。') {
-      _usernameFocus.requestFocus();
+    if (prev.authError != next.authError && next.authError != null) {
+      if (next.authError == '请先输入用户名。') _usernameFocus.requestFocus();
+      _revealAuthErrorLater();
     }
   }
 
@@ -260,6 +258,7 @@ class EvLoginPageState extends State<EvLoginPage>
     _passwordFocus.removeListener(_handlePasswordFocusChange);
     _passwordCtrl.dispose();
     _passwordFocus.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
@@ -290,6 +289,26 @@ class EvLoginPageState extends State<EvLoginPage>
             _passwordCtrl.selection.extentOffset != len) {
           _passwordCtrl.selection = TextSelection.collapsed(offset: len);
         }
+      }
+    });
+  }
+
+  /// The error is the last thing on the page; on the big screen it can sit
+  /// below the fold, where a remote has nothing focusable to scroll to.
+  void _revealAuthErrorLater() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final end = _scrollCtrl.position.maxScrollExtent;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scrollCtrl.jumpTo(end);
+      } else {
+        unawaited(
+          _scrollCtrl.animateTo(
+            end,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+          ),
+        );
       }
     });
   }
@@ -332,6 +351,7 @@ class EvLoginPageState extends State<EvLoginPage>
           children: [
             LayoutBuilder(
               builder: (_, constraints) => SingleChildScrollView(
+                controller: _scrollCtrl,
                 padding: EdgeInsets.fromLTRB(
                   s.gutter,
                   s.rem(4.5),
@@ -795,13 +815,6 @@ class EvLoginPageState extends State<EvLoginPage>
             _buildManualLoginForm(t, s, state)
           else if (state.selectedUser != null)
             _buildPasswordBar(t, s, state, state.selectedUser!),
-          SizedBox(height: s.rem(0.875)),
-          _RememberCheckbox(
-            key: const Key('ev_login_remember_checkbox'),
-            checked: state.rememberPassword,
-            enabled: !busy,
-            onToggle: () => _logic.setRememberPassword(!state.rememberPassword),
-          ),
           if (state.authError != null) ...[
             SizedBox(height: s.rem(0.875)),
             Container(
@@ -1615,94 +1628,6 @@ class _LoginProfileTileState extends State<_LoginProfileTile> {
                   ],
                 ),
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RememberCheckbox extends StatefulWidget {
-  const _RememberCheckbox({
-    super.key,
-    required this.checked,
-    required this.enabled,
-    required this.onToggle,
-  });
-
-  final bool checked;
-  final bool enabled;
-  final VoidCallback onToggle;
-
-  @override
-  State<_RememberCheckbox> createState() => _RememberCheckboxState();
-}
-
-String get _rememberLabel => evThisDevice.contains('Mac')
-    ? '记住密码（存在这台 Mac 的钥匙串里）'
-    : '记住密码（存在$evThisDevice上）';
-
-class _RememberCheckboxState extends State<_RememberCheckbox> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EvTheme.of(context);
-    final s = EvScale.of(context);
-    return Semantics(
-      checked: widget.checked,
-      enabled: widget.enabled,
-      label: _rememberLabel,
-      child: Focus(
-        canRequestFocus: widget.enabled,
-        onFocusChange: (v) => setState(() => _focused = v),
-        onKeyEvent: (_, e) {
-          if (!widget.enabled || !evIsActivateKey(e)) {
-            return KeyEventResult.ignored;
-          }
-          widget.onToggle();
-          return KeyEventResult.handled;
-        },
-        child: MouseRegion(
-          cursor: widget.enabled
-              ? SystemMouseCursors.click
-              : SystemMouseCursors.basic,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.enabled ? widget.onToggle : null,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedContainer(
-                  duration: EvDurations.fast,
-                  width: s.rem(1.125),
-                  height: s.rem(1.125),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: widget.checked ? t.priBg : t.fill,
-                    borderRadius: BorderRadius.circular(s.rem(0.3125)),
-                    border: Border.all(
-                      color: _focused
-                          ? t.focusColor
-                          : (widget.checked ? t.priBg : t.line),
-                      width: _focused ? 1.5 : 1.0,
-                    ),
-                  ),
-                  child: widget.checked
-                      ? EvIcon(
-                          EvIcons.check,
-                          size: s.rem(0.75),
-                          color: t.priFg,
-                        )
-                      : null,
-                ),
-                SizedBox(width: s.rem(0.5)),
-                Text(
-                  _rememberLabel,
-                  style: t.bodyStyle(s.font(0.9375), color: t.ink3),
-                ),
-              ],
             ),
           ),
         ),

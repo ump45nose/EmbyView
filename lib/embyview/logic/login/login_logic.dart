@@ -13,13 +13,15 @@ export 'login_state.dart';
 
 /// Shared login steps. [state] exposes step, discovered servers, discovery/busy
 /// flags, address, connected server, users, selected user, manual login mode,
-/// certificate challenge, connection failure, auth error and remember-password.
+/// certificate challenge, connection failure and auth error. A successful login
+/// always keeps the user's token on this device; forgetting a user is the
+/// explicit sign-out / remove action.
 /// [LoginState.displayServerName] resolves the Mac server alias from preferences.
 /// [initialize] starts discovery and bootstraps a saved users/pass route;
 /// [discover], [connect], [retryConnection], [editAddress], [trustCertificate],
 /// [cancelCertificate], [switchServer] and [handleBack] navigate the flow.
-/// [activateUser], [activateOtherUser], [submitPassword] and
-/// [setRememberPassword] authenticate; onSignedIn signals successful completion.
+/// [activateUser], [activateOtherUser] and [submitPassword] authenticate;
+/// onSignedIn signals successful completion.
 /// Only the existing backend is needed before authentication; no account-scoped
 /// services are read here. Text editing (including clearing passwords on step changes), focus and
 /// navigation are presentation concerns. No playback refresh is needed.
@@ -38,7 +40,6 @@ final class LoginLogic extends ChangeNotifier {
     EvLoginUser? initialSelectedUser,
     EvCertChallenge? initialCertChallenge,
     EvConnectFailure? initialFailure,
-    bool initialRememberPassword = true,
     this.onSignedIn,
   }) : _hasInitialAddresses =
            initialAddresses != null || initialAddress != null,
@@ -71,7 +72,6 @@ final class LoginLogic extends ChangeNotifier {
                  : null),
          cert: initialCertChallenge,
          failure: initialFailure,
-         rememberPassword: initialRememberPassword,
        );
 
   final EvLoginBackend backend;
@@ -563,10 +563,6 @@ final class LoginLogic extends ChangeNotifier {
     );
   }
 
-  void setRememberPassword(bool value) {
-    if (!_blocked) _emit(state.copyWith(rememberPassword: value));
-  }
-
   Future<void> submitPassword({
     String username = '',
     required String password,
@@ -592,7 +588,6 @@ final class LoginLogic extends ChangeNotifier {
         server: server,
         username: name,
         password: password,
-        rememberPassword: state.rememberPassword,
       ),
       '登录失败，请检查用户名和密码。',
     );
@@ -609,7 +604,6 @@ final class LoginLogic extends ChangeNotifier {
         server: server,
         user: user,
         password: password,
-        rememberPassword: state.rememberPassword,
       ),
       '登录失败，请检查密码后重试。',
       user: user,

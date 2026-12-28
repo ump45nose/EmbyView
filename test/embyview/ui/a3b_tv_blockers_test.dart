@@ -91,20 +91,22 @@ class _FakeAccounts implements EmbyViewAccounts {
 
 class _RecordingLoginBackend extends EvDemoLoginBackend {
   final List<({String username, String password})> signInCalls = [];
+  bool rejectPassword = false;
 
   @override
   Future<void> signInWithUser({
     required EvConnectedServer server,
     required EvLoginUser user,
     String? password,
-    bool rememberPassword = true,
   }) async {
     signInCalls.add((username: user.name, password: password ?? ''));
+    if (rejectPassword) {
+      throw const EvAuthFailure('用户名或密码不正确', kind: EvAuthFailureKind.invalidCredentials);
+    }
     await super.signInWithUser(
       server: server,
       user: user,
       password: password,
-      rememberPassword: rememberPassword,
     );
   }
 }
@@ -281,17 +283,6 @@ void main() {
         );
         expect(submitNode.hasFocus, isTrue);
 
-        // Return to password input and test down arrow exit to remember checkbox.
-        editable.focusNode.requestFocus();
-        await tester.pump();
-        expect(editable.focusNode.hasFocus, isTrue);
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.pump();
-        final rememberNode = Focus.of(
-          tester.element(find.byKey(const Key('ev_login_remember_checkbox'))),
-        );
-        expect(rememberNode.hasFocus, isTrue);
-
         // Return to password input and press TV remote confirm (select) to submit directly.
         editable.focusNode.requestFocus();
         await tester.pump();
@@ -304,6 +295,65 @@ void main() {
         editable.onSubmitted?.call('secret');
         await tester.pump();
         expect(backend.signInCalls, hasLength(2));
+      },
+    );
+
+    testWidgets(
+      '1b. A rejected password on the big screen brings its error into view',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        const users = [
+          EvLoginUser(id: 'u1', name: 'sfw', hasPassword: true),
+          EvLoginUser(id: 'u2', name: '家人', hasPassword: true),
+          EvLoginUser(id: 'u3', name: '访客', hasPassword: false),
+        ];
+
+        for (final reduceMotion in [true, false]) {
+          await tester.pumpWidget(
+            MediaQuery(
+              key: ValueKey(reduceMotion),
+              data: MediaQueryData(
+                size: const Size(1920, 1080),
+                disableAnimations: reduceMotion,
+              ),
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: EvThemeScope(
+                  themeMode: ThemeMode.cinema,
+                  sizeClass: EvSizeClass.big,
+                  child: EvFocusRoot(
+                    child: EvLoginPage(
+                      backend: _RecordingLoginBackend()..rejectPassword = true,
+                      initialStep: EvLoginStep.pass,
+                      initialServer: const EvConnectedServer(
+                        id: 'srv-1',
+                        name: '客厅媒体库',
+                        address: 'http://nas.local:8096',
+                      ),
+                      initialUsers: users,
+                      initialSelectedUser: users.first,
+                      initialPassword: 'wrong',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.sendKeyEvent(LogicalKeyboardKey.select);
+          for (var i = 0; i < 6; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+
+          const screen = Rect.fromLTWH(0, 0, 1920, 1080);
+          for (final key in ['ev_login_auth_error', 'ev_login_password_bar']) {
+            final rect = tester.getRect(find.byKey(Key(key)));
+            expect(screen.contains(rect.topLeft), isTrue, reason: '$key $rect');
+            expect(screen.contains(rect.bottomRight), isTrue, reason: '$key $rect');
+          }
+        }
       },
     );
 
