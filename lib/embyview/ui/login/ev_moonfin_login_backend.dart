@@ -17,7 +17,6 @@ import '../../../auth/repositories/server_user_repository.dart';
 import '../../../auth/repositories/session_repository.dart';
 import '../../../auth/services/server_discovery_service.dart';
 import '../../../auth/store/authentication_preferences.dart';
-import '../../../auth/store/credential_store.dart';
 import '../../../data/services/media_server_client_factory.dart';
 import '../../../preference/user_preferences.dart';
 import '../../embyview.dart';
@@ -35,7 +34,6 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
     SessionRepository? sessions,
     MediaServerClientFactory? clients,
     AuthenticationPreferences? authPrefs,
-    CredentialStore? credentials,
     UserPreferences? userPrefs,
     ServerDiscoveryService? discovery,
     this.transitionSession,
@@ -45,11 +43,6 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
        _sessions = sessions ?? GetIt.instance<SessionRepository>(),
        _clients = clients ?? GetIt.instance<MediaServerClientFactory>(),
        _authPrefs = authPrefs ?? GetIt.instance<AuthenticationPreferences>(),
-       _credentials =
-           credentials ??
-           (GetIt.instance.isRegistered<CredentialStore>()
-               ? GetIt.instance<CredentialStore>()
-               : null),
        _userPrefs =
            userPrefs ??
            (GetIt.instance.isRegistered<UserPreferences>()
@@ -63,7 +56,6 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
   final SessionRepository _sessions;
   final MediaServerClientFactory _clients;
   final AuthenticationPreferences _authPrefs;
-  final CredentialStore? _credentials;
   final UserPreferences? _userPrefs;
   final ServerDiscoveryService _discovery;
 
@@ -342,28 +334,16 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
     required EvConnectedServer server,
     required EvLoginUser user,
     String? password,
-    bool rememberPassword = true,
   }) async {
     final storedServer = _servers.getServer(server.id);
     if (storedServer == null) {
       throw const EmbyViewFailure('服务器配置已失效，请重新连接。');
     }
 
-    if (password == null && !user.hasPassword) {
-      await _authenticateAndActivate(
-        storedServer,
-        username: user.name,
-        password: '',
-        rememberPassword: rememberPassword,
-      );
-      return;
-    }
-
     await _authenticateAndActivate(
       storedServer,
       username: user.name,
       password: password ?? '',
-      rememberPassword: rememberPassword,
     );
   }
 
@@ -372,7 +352,6 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
     required EvConnectedServer server,
     required String username,
     required String password,
-    bool rememberPassword = true,
   }) async {
     final storedServer = _servers.getServer(server.id);
     if (storedServer == null) {
@@ -382,15 +361,15 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
       storedServer,
       username: username,
       password: password,
-      rememberPassword: rememberPassword,
     );
   }
 
+  /// A successful login always keeps the user's token, so the user grid can
+  /// switch back without a password. Only 退出登录 / 移出本机 deletes it.
   Future<void> _authenticateAndActivate(
     Server server, {
     required String username,
     required String password,
-    required bool rememberPassword,
   }) async {
     final isolateAuthentication =
         transitionSession != null && _sessions.activeServerId == server.id;
@@ -450,7 +429,8 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
         serverId: server.id,
         userId: authenticated.userId,
         username: username,
-        password: rememberPassword ? password : null,
+        // Only for this login's Seerr sign-in; it is not stored.
+        password: password,
         validateToken: false,
       );
       if (!switched) {
@@ -463,14 +443,6 @@ class MoonfinEvLoginBackend implements EvLoginBackend {
       await transition(activate);
     } else {
       await activate();
-    }
-    if (!rememberPassword) {
-      final otherStoredUsers = _serverUsers
-          .getStoredServerUsers(server.id)
-          .where((u) => u.id != authenticated.userId);
-      if (otherStoredUsers.isEmpty) {
-        await _credentials?.deleteToken(server.id);
-      }
     }
   }
 

@@ -158,19 +158,16 @@ class _ScriptedLoginBackend implements EvLoginBackend {
     EvConnectedServer server,
     EvLoginUser user,
     String? password,
-    bool rememberPassword,
   )?
   signInUserHandler;
   final Future<void> Function(
     EvConnectedServer server,
     String username,
     String password,
-    bool rememberPassword,
   )?
   signInManualHandler;
 
   final List<String> connectedAddresses = [];
-  bool? lastRememberPassword;
   String? lastSignedInUsername;
 
   @override
@@ -220,12 +217,10 @@ class _ScriptedLoginBackend implements EvLoginBackend {
     required EvConnectedServer server,
     required EvLoginUser user,
     String? password,
-    bool rememberPassword = true,
   }) async {
-    lastRememberPassword = rememberPassword;
     lastSignedInUsername = user.name;
     if (signInUserHandler != null) {
-      await signInUserHandler!(server, user, password, rememberPassword);
+      await signInUserHandler!(server, user, password);
     }
   }
 
@@ -234,12 +229,10 @@ class _ScriptedLoginBackend implements EvLoginBackend {
     required EvConnectedServer server,
     required String username,
     required String password,
-    bool rememberPassword = true,
   }) async {
-    lastRememberPassword = rememberPassword;
     lastSignedInUsername = username;
     if (signInManualHandler != null) {
-      await signInManualHandler!(server, username, password, rememberPassword);
+      await signInManualHandler!(server, username, password);
     }
   }
 }
@@ -700,11 +693,11 @@ void main() {
       expect(find.text('家里的 Emby'), findsOneWidget);
     });
 
-    testWidgets('用户页：密码错误提示、不显示记住密码、手动登录固定记住', (tester) async {
+    testWidgets('用户页：密码错误提示、不显示记住密码、手动登录', (tester) async {
       _setPhoneViewport(tester);
       var signedIn = false;
       final backend = _ScriptedLoginBackend(
-        signInUserHandler: (_, _, pw, _) async {
+        signInUserHandler: (_, _, pw) async {
           if (pw != 'ok') {
             throw const EvAuthFailure(
               'raw auth failure',
@@ -749,7 +742,6 @@ void main() {
         findsNothing,
       );
       expect(find.text('记住密码'), findsNothing);
-      expect(backend.lastRememberPassword, isTrue);
       await tester.tap(find.byKey(const Key('ev_phone_login_other_user_btn')));
       await tester.pumpAndSettle();
 
@@ -766,7 +758,6 @@ void main() {
 
       expect(signedIn, isTrue);
       expect(backend.lastSignedInUsername, 'alice');
-      expect(backend.lastRememberPassword, isTrue);
     });
   });
 
