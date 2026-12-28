@@ -333,7 +333,7 @@ void main() {
 
   group('W8.5 subtitle offset with player controls', () {
     testWidgets(
-      'controls visible keeps bilingual subtitles above progress bar and below center play button',
+      'controls visible lifts bilingual subtitles clear of the bar without resizing them',
       (tester) async {
         tester.view.physicalSize = const Size(844, 390);
         tester.view.devicePixelRatio = 1.0;
@@ -352,7 +352,7 @@ void main() {
               children: [
                 PhonePlayerSubtitleLayer(
                   primaryText:
-                      'You are ever so thoughtful to share your special bonding ritual with us, but...',
+                      'How far do we have to go?',
                   secondaryText: '你真是太体贴了，愿意和我们分享这个特别的仪式，不过……',
                   controlsVisible: controlsVisible,
                 ),
@@ -406,6 +406,11 @@ void main() {
           subRectHidden.bottom,
           greaterThan(subRectVisible.bottom),
           reason: 'Subtitles should return lower when controls hide',
+        );
+        expect(
+          subRectHidden.size,
+          subRectVisible.size,
+          reason: 'Controls move the subtitles; they never scale or rewrap them',
         );
       },
     );

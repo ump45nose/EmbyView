@@ -133,6 +133,10 @@ internal class SecondarySubtitleOverlay(
         view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             renderCues()
         }
+        primaryView.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            val resized = r - l != or - ol || b - t != ob - ot
+            if (resized && bitmapCovered != CoveredEdges()) renderCues()
+        }
         applyStyle()
         view.setCues(emptyList())
     }
@@ -259,6 +263,15 @@ internal class SecondarySubtitleOverlay(
         if (primaryUsesTopFallback && !secondaryCues.isNullOrEmpty()) renderCues()
     }
 
+    // What covers the primary view while it shows picture subtitles full-frame.
+    private var bitmapCovered = CoveredEdges()
+
+    fun setBitmapCovered(covered: CoveredEdges) {
+        if (covered == bitmapCovered) return
+        bitmapCovered = covered
+        renderCues()
+    }
+
     fun updatePrimaryCues(cues: List<Cue>) {
         if (!primaryEnabled) return
         unmodifiedPrimaryCues = cues
@@ -358,7 +371,10 @@ internal class SecondarySubtitleOverlay(
         val referenceCues = if (hasCurrentText) primaryCues
             else resolvePrimaryCues(lastPrimaryCueGroup, width, height, primaryFontPx)
         resolvedPrimaryReference = referenceCues.firstOrNull { it.text != null }
-        primaryView.setCues(primaryCues)
+        val drawnCues = primaryCues.map {
+            placeBitmapCue(it, primaryView.width, primaryView.height, bitmapCovered)
+        }
+        primaryView.setCues(drawnCues)
         if (active.isEmpty()) {
             view.visibility = View.VISIBLE
             view.setCues(emptyList())
@@ -402,8 +418,18 @@ internal class SecondarySubtitleOverlay(
             ))
             return
         }
-        val collisionCues = if (unmodifiedPrimaryCues.isEmpty()) referenceCues else primaryCues
-        val primaryBoxes = collisionCues.map { estimatePrimaryBox(it, width, height, primaryFontPx) }
+        val primaryBoxes = if (unmodifiedPrimaryCues.isEmpty())
+            referenceCues.map { estimatePrimaryBox(it, width, height, primaryFontPx) }
+        else primaryCues.mapIndexed { index, cue ->
+            val drawn = drawnCues[index]
+            // A moved picture lives in the primary view, which is larger than this one.
+            if (drawn === cue) estimatePrimaryBox(cue, width, height, primaryFontPx)
+            else estimatePrimaryBox(drawn, primaryView.width, primaryView.height, primaryFontPx).let {
+                val dx = (primaryView.left - view.left).toFloat()
+                val dy = (primaryView.top - view.top).toFloat()
+                SubtitleBox(it.left + dx, it.top + dy, it.right + dx, it.bottom + dy)
+            }
+        }
         // Position secondary cues relative to the primary's current or last known
         // placement.
         val fixed = if (lastPrimaryCue == null) active.filter { it.line != Cue.DIMEN_UNSET } else emptyList()

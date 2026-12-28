@@ -4,10 +4,11 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/common.dart';
-import '../../icons/ev_icons.dart';
 import '../network/phone_cell_pill.dart';
+import '../player/phone_player_buttons.dart';
 import '../player/phone_player_controls.dart';
 import '../player/phone_player_gestures.dart';
+import '../player/phone_player_glyphs.dart';
 import '../player/phone_player_lookup.dart';
 import '../player/phone_player_panels.dart';
 import '../player/phone_player_subtitles.dart';
@@ -56,69 +57,71 @@ void registerW31PlayerPreviews() {
         fit: StackFit.expand,
         children: [
           _videoFrame(),
-          const PhonePlayerControlsOverlay(
+          PhonePlayerControlsOverlay(
             title: _kTitle,
             episodeMeta: 'S3E5 · 重操旧业',
             isPlaying: true,
-            position: Duration(minutes: 1, seconds: 10),
+            position: const Duration(minutes: 1, seconds: 10),
             duration: _kDuration,
-            bufferedUntil: Duration(minutes: 5, seconds: 30),
+            bufferedUntil: const Duration(minutes: 5, seconds: 30),
             leftButtons: [
               PhonePlayerBarButtonData(
-                key: Key('phone_player_next_episode_bar'),
-                icon: EvIcons.next,
-                semanticLabel: '下一集',
-              ),
-              PhonePlayerBarButtonData(
-                key: Key('phone_player_episodes'),
-                icon: EvIcons.eps,
-                label: 'S3E5',
+                key: const Key('phone_player_episodes'),
+                glyph: PhonePlayerGlyph.episodes,
                 semanticLabel: '选集',
               ),
               PhonePlayerBarButtonData(
-                key: Key('phone_player_chapters'),
-                icon: EvIcons.chapters,
-                label: '1/8',
+                key: const Key('phone_player_chapters'),
+                glyph: PhonePlayerGlyph.chapters,
                 semanticLabel: '章节',
               ),
               PhonePlayerBarButtonData(
-                key: Key('phone_player_people'),
-                icon: EvIcons.users,
+                key: const Key('phone_player_people'),
+                glyph: PhonePlayerGlyph.people,
                 semanticLabel: '人物',
               ),
               PhonePlayerBarButtonData(
-                key: Key('phone_player_learning'),
-                icon: EvIcons.learn,
+                key: const Key('phone_player_learning'),
+                glyph: PhonePlayerGlyph.learning,
                 semanticLabel: '外语学习',
               ),
             ],
             rightButtons: [
-              PhonePlayerBarButtonData(
+              const PhonePlayerBarButtonData(
                 key: Key('phone_player_speed'),
-                icon: EvIcons.speed,
-                label: '1.0×',
+                text: '1.0×',
                 semanticLabel: '倍速',
               ),
               PhonePlayerBarButtonData(
-                key: Key('phone_player_cc'),
-                icon: EvIcons.cc,
-                label: '中文',
+                key: const Key('phone_player_cc'),
+                glyph: PhonePlayerGlyph.subtitles,
                 semanticLabel: '字幕',
               ),
               PhonePlayerBarButtonData(
-                key: Key('phone_player_audio'),
-                icon: EvIcons.audio,
-                label: '英语 5.1',
+                key: const Key('phone_player_audio'),
+                glyph: PhonePlayerGlyph.audio,
                 semanticLabel: '音轨',
               ),
               PhonePlayerBarButtonData(
-                key: Key('phone_player_pip'),
-                icon: EvIcons.pipPhone,
-                semanticLabel: '画中画',
+                key: const Key('phone_player_next_episode_bar'),
+                glyph: PhonePlayerGlyph.next,
+                semanticLabel: '下一集',
               ),
             ],
+            pip: PhonePlayerBarButtonData(
+              key: const Key('phone_player_pip'),
+              glyph: PhonePlayerGlyph.pip,
+              semanticLabel: '画中画',
+            ),
             introRange: _kIntro,
+          ),
+          const PhonePlayerLock(locked: false, visible: true, onChanged: null),
+          const PhonePlayerFloatingPrompt(
+            controlsVisible: true,
             showSkipIntro: true,
+            showCreditsNext: false,
+            creditsSecondsLeft: 0,
+            creditsProgress: 0,
           ),
         ],
       ),
@@ -136,8 +139,6 @@ void registerW31PlayerPreviews() {
         children: [
           _videoFrame(),
           PhonePlayerSeekOverlay(
-            title: _kTitle,
-            episodeMeta: 'S3E5 · 重操旧业',
             targetPosition: const Duration(minutes: 24, seconds: 30),
             delta: const Duration(minutes: 8, seconds: 12),
             duration: _kDuration,

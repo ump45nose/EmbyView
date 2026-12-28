@@ -116,6 +116,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import org.moonfin.nativevideo.iec.Iec61937AudioOutputProvider
+import org.moonfin.nativevideo.subtitle.CoveredEdges
 import org.moonfin.nativevideo.subtitle.DeclaredSubtitle
 import org.moonfin.nativevideo.subtitle.DualSubtitleTrackSelector
 import org.moonfin.nativevideo.subtitle.SidecarSourceFactory
@@ -5326,6 +5327,25 @@ class Media3VideoView(
         get() = codecToMimeType(selectedSubtitleCodec) == MimeTypes.TEXT_SSA ||
             selectedTextTrackIsAss()
 
+    // Same reasoning as above: Media3 can pick a picture track on its own.
+    private val selectedSubtitleIsPicture: Boolean
+        get() = selectedSubtitleIsBitmap || selectedTextTrackHasMime {
+            it == MimeTypes.APPLICATION_PGS ||
+                it == MimeTypes.APPLICATION_VOBSUB ||
+                it == MimeTypes.APPLICATION_DVBSUBS
+        }
+
+    private fun selectedTextTrackHasMime(matches: (String) -> Boolean): Boolean =
+        player.currentTracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_TEXT && (0 until group.length).any { index ->
+                val format = group.getTrackFormat(index)
+                // Cues decoded on the loading thread keep their real type in codecs.
+                val mime = if (format.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) format.codecs
+                    else format.sampleMimeType
+                group.isTrackSelected(index) && mime != null && matches(mime)
+            }
+        }
+
     private fun selectedTextTrackIsAss(): Boolean {
         for (group in player.currentTracks.groups) {
             if (group.type != C.TRACK_TYPE_TEXT) {
@@ -5421,7 +5441,15 @@ class Media3VideoView(
             1f
         }
         secondarySubtitleOverlay.setTextScale(insetTextScale)
-        val primaryTextScale = if (selectedSubtitleIsAss) 1f else insetTextScale
+        val pictureSubtitle = !selectedSubtitleIsAss && selectedSubtitleIsPicture
+        secondarySubtitleOverlay.setBitmapCovered(
+            when {
+                !pictureSubtitle -> CoveredEdges()
+                sidePanelOpen -> CoveredEdges(safeLeftPx, safeTopPx, safeRightPx, safeBottomPx)
+                else -> CoveredEdges(top = safeTopPx, bottom = safeBottomPx)
+            },
+        )
+        val primaryTextScale = if (selectedSubtitleIsAss || pictureSubtitle) 1f else insetTextScale
         if (primaryTextScale != subtitleTextScale) {
             subtitleTextScale = primaryTextScale
             subtitleView.setFractionalTextSize(subtitleTextFraction * subtitleTextScale)
@@ -5495,10 +5523,11 @@ class Media3VideoView(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     gravity = if (hasSafeInsets) Gravity.TOP or Gravity.START else Gravity.CENTER,
-                    leftMargin = safeLeftPx,
-                    topMargin = safeTopPx,
-                    rightMargin = safeRightPx,
-                    bottomMargin = safeBottomPx,
+                    // Picture subtitles are moved cue by cue: a smaller view would shrink them.
+                    leftMargin = if (pictureSubtitle) 0 else safeLeftPx,
+                    topMargin = if (pictureSubtitle) 0 else safeTopPx,
+                    rightMargin = if (pictureSubtitle) 0 else safeRightPx,
+                    bottomMargin = if (pictureSubtitle) 0 else safeBottomPx,
                 )
             }
         }

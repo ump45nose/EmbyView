@@ -13,6 +13,7 @@ import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_page.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_motion.dart';
 import 'package:moonfin/embyview/ui/phone/kit/phone_widgets.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_controls.dart';
+import 'package:moonfin/embyview/ui/phone/player/phone_player_glyphs.dart';
 import 'package:moonfin/embyview/ui/phone/player/phone_player_panels.dart';
 import 'package:moonfin/embyview/ui/phone/shell/phone_shell.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
@@ -655,11 +656,11 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('Landscape player seekfx bubbles, center controls fade, and side panel slide', (
+    testWidgets('Landscape player seek buttons, center controls fade, and side panel slide', (
       tester,
     ) async {
-      var leftNonce = 0;
-      var rightNonce = 0;
+      var backSteps = 0;
+      var forwardSteps = 0;
       var showCenter = true;
       var showPanel = false;
 
@@ -677,12 +678,10 @@ void main() {
                     duration: const Duration(minutes: 45),
                     bufferedUntil: const Duration(minutes: 10),
                     showCenterControls: showCenter,
-                    onSeekBack10: () => setState(() => leftNonce++),
-                    onSeekForward10: () => setState(() => rightNonce++),
-                  ),
-                  PhonePlayerSeekFxOverlay(
-                    leftNonce: leftNonce,
-                    rightNonce: rightNonce,
+                    seekBackSteps: backSteps,
+                    seekForwardSteps: forwardSteps,
+                    onSeekBack10: () => setState(() => backSteps++),
+                    onSeekForward10: () => setState(() => forwardSteps++),
                   ),
                   if (showPanel)
                     const PhonePlayerLearningPanel(
@@ -720,21 +719,51 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap -10 -> seekfx left bubble animates and fades out after 700ms.
-      await tester.tap(find.byKey(const Key('phone_player_back10')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('-10 秒'), findsOneWidget);
-      await tester.pumpAndSettle();
-      expect(find.text('-10 秒'), findsNothing);
+      double arrowTurn(String key) => tester
+          .widget<PhonePlayerSeekGlyph>(
+            find.descendant(
+              of: find.byKey(Key(key)),
+              matching: find.byType(PhonePlayerSeekGlyph),
+            ),
+          )
+          .turn
+          .value;
 
-      // Tap +10 -> seekfx right bubble animates and fades out.
-      await tester.tap(find.byKey(const Key('phone_player_fwd10')));
+      // −10: the arrow swings, the total slides out to the left, more taps add
+      // up, and everything returns once they stop.
+      final back = find.byKey(const Key('phone_player_back10'));
+      await tester.tap(back);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('+10 秒'), findsOneWidget);
+      expect(find.text('−10'), findsOneWidget);
+      expect(arrowTurn('phone_player_back10'), greaterThan(0.8));
+      expect(arrowTurn('phone_player_fwd10'), 0);
+      await tester.tap(back);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('−20'), findsOneWidget);
+      expect(arrowTurn('phone_player_back10'), 0);
+      expect(
+        tester.getCenter(find.text('−20')).dx,
+        lessThan(tester.getCenter(back).dx - 50),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
       await tester.pumpAndSettle();
-      expect(find.text('+10 秒'), findsNothing);
+      expect(find.text('−20'), findsNothing);
+
+      // +10 starts from ten again, on its own side.
+      final forward = find.byKey(const Key('phone_player_fwd10'));
+      await tester.tap(forward);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('+10'), findsOneWidget);
+      expect(
+        tester.getCenter(find.text('+10')).dx,
+        greaterThan(tester.getCenter(forward).dx + 50),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.text('+10'), findsNothing);
 
       // Center controls fade out smoothly.
       await tester.tap(find.byKey(const Key('toggle_center')));

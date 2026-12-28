@@ -592,6 +592,10 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   bool _reloadExternal = false;
   Future<void> _subtitleOperations = Future.value();
   Duration? _reopenPosition;
+
+  /// Where the last seek is going, until the player's clock gets there.
+  Duration? _seekTarget;
+  final _sinceSeek = Stopwatch();
   Duration? _firstFrame;
   Duration? _creditsStart;
   TimeRange? _introRange;
@@ -871,6 +875,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       _sourceFps = null;
       _firstFrame = null;
       _reopenPosition = null;
+      _seekTarget = null;
       _navigationTime = Duration.zero;
       _engineOpen = null;
       _native = const NativePlaybackSnapshot();
@@ -1270,6 +1275,14 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     // Aether can emit an empty clock while its old item is being stopped,
     // including after a failed replacement. Keep the last resumable point.
     final position = state.position == Duration.zero ? _reopenPosition ?? state.position : state.position;
+    // The player's clock reports the old place for a moment after a seek. Shown
+    // as is, the bar would jump back and forth again.
+    final seekTarget = _seekTarget;
+    if (seekTarget != null &&
+        ((position - seekTarget).abs() < const Duration(seconds: 2) ||
+            _sinceSeek.elapsed > const Duration(seconds: 3))) {
+      _seekTarget = null;
+    }
     final duration = state.duration > Duration.zero ? state.duration : _item?.duration;
     final credits =
         _creditsStart ??
@@ -1305,7 +1318,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       item: _item,
       phase: phase,
       firstFrameLatency: _firstFrame,
-      position: position,
+      position: _seekTarget ?? position,
       duration: duration,
       bufferedUntil: state.buffer,
       downloadSpeedBytesPerSec:
@@ -1543,12 +1556,26 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         : end != null && position > end
         ? end
         : position;
-    await _manager.seekTo(clamped);
+    _seekTarget = clamped;
+    _sinceSeek
+      ..reset()
+      ..start();
+    _emit();
+    try {
+      await _manager.seekTo(clamped);
+    } catch (_) {
+      if (_seekTarget == clamped) _seekTarget = null;
+      rethrow;
+    }
     _emit();
   }
 
+  /// Counts from where a seek still under way is going, so that taps in a row
+  /// add up.
   @override
-  Future<void> seekBy(Duration delta) => seek(_snapshot.position + delta);
+  Future<void> seekBy(Duration delta) =>
+      seek((_seekTarget ?? _snapshot.position) + delta);
+
   @override
   Future<void> setVolume(double fraction) async {
     if (!_current) return;

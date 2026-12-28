@@ -7,7 +7,10 @@ import '../../../embyview.dart'
 import '../../../contracts/playback.dart';
 import '../../../contracts/subtitles.dart';
 import '../../player/overlays/ev_live_subtitle_layer.dart';
+import '../../theme/ev_motion.dart';
 import '../../theme/ev_theme.dart';
+import '../kit/phone_motion.dart';
+import 'phone_player_metrics.dart';
 
 /// Single source of truth for phone player subtitle safe insets (logical dp),
 /// shared by both Flutter [PhonePlayerSubtitleLayer] and native
@@ -18,7 +21,6 @@ import '../../theme/ev_theme.dart';
 /// cutout here would do that for the whole film.
 EdgeInsets resolvePhonePlayerSubtitleSafeInsets({
   required EdgeInsets mediaPadding,
-  double viewportWidth = 844.0,
   required bool controlsVisible,
   required bool panelOpen,
   required bool creditsOpen,
@@ -34,9 +36,6 @@ EdgeInsets resolvePhonePlayerSubtitleSafeInsets({
   final padL = math.max(0.0, mediaPadding.left);
   final padR = math.max(0.0, mediaPadding.right);
   final padB = math.max(0.0, mediaPadding.bottom);
-  final wideLandscape = viewportWidth >= 560.0;
-  final controlsBottom = math.max(10.0, padB + 4.0) + 98.0;
-
   if (lookupOpen) {
     return EdgeInsets.fromLTRB(
       forNative ? padL : math.max(20.0, padL + 12.0),
@@ -61,31 +60,34 @@ EdgeInsets resolvePhonePlayerSubtitleSafeInsets({
       forNative ? padB : math.max(22.0, padB + 14.0),
     );
   }
+  // The same on both sides, cutout or not: the lines belong to the picture and
+  // stay on its center.
+  final side = math.max(20.0, math.max(padL, padR) + 12.0);
   if (controlsVisible) {
+    // Sides stay as they are without controls: a narrower line would wrap
+    // differently, and the words would jump as well as rise.
     return EdgeInsets.fromLTRB(
-      wideLandscape
-          ? math.max(80.0, padL + 64.0)
-          : (forNative ? padL : math.max(20.0, padL + 12.0)),
+      forNative ? 0.0 : side,
       0.0,
-      wideLandscape
-          ? math.max(80.0, padR + 64.0)
-          : (forNative ? padR : math.max(20.0, padR + 12.0)),
-      controlsBottom,
+      forNative ? 0.0 : side,
+      PhonePlayerMetrics.bottomPadFor(padB) +
+          PhonePlayerMetrics.barHeight +
+          2.0,
     );
   }
   return forNative
       ? EdgeInsets.zero
       : EdgeInsets.fromLTRB(
-          math.max(20.0, padL + 12.0),
+          side,
           0.0,
-          math.max(20.0, padR + 12.0),
+          side,
           math.max(18.0, padB + 10.0),
         );
 }
 
 /// Subtitle text overlay for the phone landscape player.
-/// Primary line >= 20px, secondary line >= 17px; shifts left when a right panel
-/// or lookup card is open (matching `U3-tracks` and `U7-lookup`).
+/// The type size never changes with what else is on screen: controls lift the
+/// lines, a right panel or lookup card moves them left.
 class PhonePlayerSubtitleLayer extends StatelessWidget {
   const PhonePlayerSubtitleLayer({
     super.key,
@@ -216,22 +218,10 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
     if (!hasPrimary && !hasSecondary) return const SizedBox.shrink();
 
     final theme = EvTheme.of(context);
-    const shadows = [
-      Shadow(
-        offset: Offset(0, 1),
-        blurRadius: 3,
-        color: Color.fromRGBO(0, 0, 0, 0.80),
-      ),
-      Shadow(
-        blurRadius: 12,
-        color: Color.fromRGBO(0, 0, 0, 0.50),
-      ),
-    ];
+    const shadows = kPhonePlayerSubtitleShadow;
 
-    final primarySize = compactPip
-        ? 11.0
-        : (lookupOpen ? 22.0 : (panelOpen || creditsOpen ? 20.0 : 22.0));
-    final secondarySize = compactPip ? 9.5 : (lookupOpen ? 17.0 : 18.0);
+    final primarySize = compactPip ? 11.0 : 22.0;
+    final secondarySize = compactPip ? 9.5 : 18.0;
     final canTapWords = !compactPip && interactiveWords && onWordTap != null;
     final renderTokenized = !compactPip &&
         hasPrimary &&
@@ -363,7 +353,6 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
     final media = MediaQuery.of(context);
     final insets = resolvePhonePlayerSubtitleSafeInsets(
       mediaPadding: media.padding,
-      viewportWidth: media.size.width,
       controlsVisible: controlsVisible,
       panelOpen: panelOpen,
       creditsOpen: creditsOpen,
@@ -371,46 +360,15 @@ class PhonePlayerSubtitleLayer extends StatelessWidget {
       compactPip: compactPip,
       forNative: false,
     );
-    final leftInset = insets.left;
-    final rightInset = insets.right;
-    final bottomInset = insets.bottom;
-    final controlsBottom = bottomInset;
-
-    Widget subtitleChild = canTapWords ? content : IgnorePointer(child: content);
-    if (controlsVisible && !compactPip && !lookupOpen) {
-      // Keep subtitles above the bottom progress bar and below the centered
-      // 76px play/pause button (center - 38px) on every landscape height.
-      final centerButtonBottom = media.size.height / 2 - 38.0;
-      final maxSubtitleHeight = math.max(
-        36.0,
-        centerButtonBottom - controlsBottom - 8.0,
-      );
-      final inner = subtitleChild;
-      subtitleChild = LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth.isFinite
-              ? constraints.maxWidth
-              : math.max(0.0, media.size.width - leftInset - rightInset);
-          return ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: maxSubtitleHeight),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.bottomCenter,
-              child: SizedBox(width: width, child: inner),
-            ),
-          );
-        },
-      );
-    }
 
     return AnimatedPositioned(
       key: const Key('phone_player_subtitles'),
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      left: leftInset,
-      right: rightInset,
-      bottom: bottomInset,
-      child: subtitleChild,
+      duration: PhoneMotion.resolve(context, const Duration(milliseconds: 240)),
+      curve: EvCurves.osd,
+      left: insets.left,
+      right: insets.right,
+      bottom: insets.bottom,
+      child: canTapWords ? content : IgnorePointer(child: content),
     );
   }
 }

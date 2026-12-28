@@ -395,7 +395,11 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             super.onNewIntent(intent)
         }
         tvSurfaceHost?.prepareBrowsing()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // Not on phones: there the controls and subtitles over the video are part
+        // of this window, and an HDR window shows them at a fraction of their
+        // brightness and costs more to compose. The video has its own surface,
+        // which asks for HDR by itself.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isPhoneDevice) {
             runCatching { window.colorMode = ActivityInfo.COLOR_MODE_HDR }
         }
         // Android 14 and older keep a fullscreen landscape window clear of the
