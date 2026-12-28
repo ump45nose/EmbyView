@@ -695,6 +695,42 @@ void main() {
     expect(native.restores, 1);
   });
 
+  test('seek taps in a row add up while the player clock still reports the old place', () async {
+    final backend = _Backend(), client = _Client();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      preferences: () => const LocalPreferences(), preferenceChanges: const Stream.empty(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    await session.seek(const Duration(minutes: 4));
+    await pumpEventQueue();
+    backend.seeks.clear();
+
+    backend.emitPositions = false;
+    for (var i = 0; i < 3; i++) {
+      await session.seekBy(const Duration(seconds: 10));
+    }
+    expect(backend.seeks, const [
+      Duration(minutes: 4, seconds: 10),
+      Duration(minutes: 4, seconds: 20),
+      Duration(minutes: 4, seconds: 30),
+    ]);
+    // The old clock ticks once more: what is shown stays at the target.
+    backend.positions.add(const Duration(minutes: 4));
+    await pumpEventQueue();
+    expect(session.snapshot.position, const Duration(minutes: 4, seconds: 30));
+
+    // Arrived: the clock is followed again.
+    backend.positions.add(const Duration(minutes: 4, seconds: 30));
+    await pumpEventQueue();
+    backend.positions.add(const Duration(minutes: 4, seconds: 33));
+    await pumpEventQueue();
+    expect(session.snapshot.position, const Duration(minutes: 4, seconds: 33));
+  });
+
   test('chapter fallback is validated for this source and stale segment responses cannot reach the next episode', () async {
     final backend = _Backend(), client = _Client();
     final manager = PlaybackManager()..setBackend(backend);

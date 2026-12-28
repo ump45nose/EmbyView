@@ -9,7 +9,6 @@ import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
-import 'package:moonfin/embyview/ui/components/ev_player_bar_button.dart';
 import 'package:moonfin/embyview/ui/phone/detail/phone_detail_view.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_mapping.dart';
 import 'package:moonfin/embyview/ui/phone/downloads/phone_downloads_page.dart';
@@ -427,7 +426,7 @@ void main() {
     );
 
     testWidgets(
-      'PhonePlayerPage uses PlayerBarSize.phone & EvPlayerBarButton (44px) and blocks never even with once-grant',
+      'PhonePlayerPage uses PlayerBarSize.phone & 48dp buttons and blocks never even with once-grant',
       (tester) async {
         final prefs = _MemPrefs(
           const LocalPreferences(
@@ -483,11 +482,10 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.byType(EvPlayerBarButton), findsWidgets);
         expect(find.byKey(const Key('phone_player_pip')), findsOneWidget);
         expect(find.byKey(const Key('phone_player_bar_play_pause')), findsNothing);
         final pipSize = tester.getSize(find.byKey(const Key('phone_player_pip')));
-        expect(pipSize.height, 44.0);
+        expect(pipSize, const Size(48, 48));
 
         await prefs.update(
           prefs.current.copyWith(

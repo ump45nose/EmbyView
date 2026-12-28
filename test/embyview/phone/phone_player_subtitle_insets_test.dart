@@ -189,7 +189,6 @@ void main() {
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: EdgeInsets.zero,
-          viewportWidth: 844,
           controlsVisible: true,
           panelOpen: false,
           creditsOpen: false,
@@ -197,13 +196,12 @@ void main() {
           compactPip: false,
           forNative: true,
         ),
-        const EdgeInsets.fromLTRB(80, 0, 80, 108),
+        const EdgeInsets.only(bottom: 90),
       );
 
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: EdgeInsets.zero,
-          viewportWidth: 844,
           controlsVisible: false,
           panelOpen: false,
           creditsOpen: false,
@@ -217,7 +215,6 @@ void main() {
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: EdgeInsets.zero,
-          viewportWidth: 844,
           controlsVisible: false,
           panelOpen: true,
           creditsOpen: false,
@@ -231,7 +228,6 @@ void main() {
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: EdgeInsets.zero,
-          viewportWidth: 844,
           controlsVisible: false,
           panelOpen: false,
           creditsOpen: true,
@@ -245,7 +241,6 @@ void main() {
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: EdgeInsets.zero,
-          viewportWidth: 844,
           controlsVisible: false,
           panelOpen: false,
           creditsOpen: false,
@@ -259,7 +254,6 @@ void main() {
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: const EdgeInsets.fromLTRB(48, 0, 16, 20),
-          viewportWidth: 844,
           controlsVisible: true,
           panelOpen: false,
           creditsOpen: false,
@@ -276,7 +270,6 @@ void main() {
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: cutout,
-          viewportWidth: 914,
           controlsVisible: true,
           panelOpen: false,
           creditsOpen: false,
@@ -284,13 +277,12 @@ void main() {
           compactPip: false,
           forNative: true,
         ),
-        const EdgeInsets.fromLTRB(112, 0, 80, 122),
+        const EdgeInsets.only(bottom: 106),
       );
 
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: cutout,
-          viewportWidth: 914,
           controlsVisible: false,
           panelOpen: false,
           creditsOpen: false,
@@ -301,11 +293,9 @@ void main() {
         EdgeInsets.zero,
       );
 
-      // Portrait narrow width does not apply 80dp horizontal lock clearance.
       expect(
         resolvePhonePlayerSubtitleSafeInsets(
           mediaPadding: const EdgeInsets.only(top: 44, bottom: 34),
-          viewportWidth: 411,
           controlsVisible: true,
           panelOpen: false,
           creditsOpen: false,
@@ -313,8 +303,21 @@ void main() {
           compactPip: false,
           forNative: true,
         ),
-        const EdgeInsets.only(bottom: 136),
+        const EdgeInsets.only(bottom: 120),
       );
+
+      // 只有一边有挖孔，字幕也还在画面正中。
+      for (final controls in [true, false]) {
+        final own = resolvePhonePlayerSubtitleSafeInsets(
+          mediaPadding: cutout,
+          controlsVisible: controls,
+          panelOpen: false,
+          creditsOpen: false,
+          lookupOpen: false,
+          compactPip: false,
+        );
+        expect((own.left, own.right), (60, 60));
+      }
     });
   });
 
@@ -421,7 +424,7 @@ void main() {
         expect(env.session.insetCalls, isNotEmpty);
         expect(
           env.session.insetCalls.last,
-          const EdgeInsets.fromLTRB(80, 0, 80, 108),
+          const EdgeInsets.only(bottom: 90),
         );
 
         // Tap blank area to hide controls -> clears to EdgeInsets.zero once,
@@ -436,14 +439,14 @@ void main() {
         }
         expect(env.session.insetCalls.length, callsAfterHide);
 
-        // Tap again to show controls -> restores bottom: 108 once,
+        // Tap again to show controls -> restores bottom: 90 once,
         // with ZERO extra calls during the fade-in animation.
         await tester.tapAt(const Offset(422, 60));
         await tester.pump();
         final callsAfterShow = env.session.insetCalls.length;
         expect(
           env.session.insetCalls.last,
-          const EdgeInsets.fromLTRB(80, 0, 80, 108),
+          const EdgeInsets.only(bottom: 90),
         );
 
         for (var i = 0; i < 6; i++) {
@@ -464,7 +467,7 @@ void main() {
       final env = await mountPlayer(tester, initialControlsVisible: true);
       expect(
         env.session.insetCalls.last,
-        const EdgeInsets.fromLTRB(80, 0, 80, 108),
+        const EdgeInsets.only(bottom: 90),
       );
 
       // Open learning side panel -> insets switch to right: 344.
@@ -485,7 +488,7 @@ void main() {
       await tester.pump();
       expect(
         env.session.insetCalls.last,
-        const EdgeInsets.fromLTRB(80, 0, 80, 108),
+        const EdgeInsets.only(bottom: 90),
       );
 
       // Hide controls then trigger credits next-episode card -> right: 324.
@@ -523,7 +526,7 @@ void main() {
         );
         expect(
           env.session.insetCalls.last,
-          const EdgeInsets.fromLTRB(112, 0, 80, 108),
+          const EdgeInsets.only(bottom: 90),
         );
 
         // Enter PiP -> immediately clears to EdgeInsets.zero.
@@ -541,7 +544,7 @@ void main() {
         await tester.pump();
         expect(
           env.session.insetCalls.last,
-          const EdgeInsets.fromLTRB(112, 0, 80, 108),
+          const EdgeInsets.only(bottom: 90),
         );
 
         // Orientation change: landscape -> portrait (<520dp narrow) with top/bottom insets.
@@ -551,7 +554,7 @@ void main() {
           padding: EdgeInsets.only(top: 44, bottom: 34),
         );
         await tester.pump();
-        expect(env.session.insetCalls.last, const EdgeInsets.only(bottom: 136));
+        expect(env.session.insetCalls.last, const EdgeInsets.only(bottom: 120));
 
         // Switch back to landscape zero padding.
         tester.view.physicalSize = const Size(844, 390);
@@ -562,7 +565,7 @@ void main() {
         await tester.pump();
         expect(
           env.session.insetCalls.last,
-          const EdgeInsets.fromLTRB(80, 0, 80, 108),
+          const EdgeInsets.only(bottom: 90),
         );
 
         // Episode switch (same session, new generation opening) -> clears old insets to zero,
@@ -587,7 +590,7 @@ void main() {
         await tester.pump();
         expect(
           env.session.insetCalls.last,
-          const EdgeInsets.fromLTRB(80, 0, 80, 108),
+          const EdgeInsets.only(bottom: 90),
         );
 
         // Session replacement -> old session cleared to EdgeInsets.zero, new session synced.
@@ -599,7 +602,7 @@ void main() {
         expect(env.session.insetCalls.last, EdgeInsets.zero);
         expect(
           session2.insetCalls.last,
-          const EdgeInsets.fromLTRB(80, 0, 80, 108),
+          const EdgeInsets.only(bottom: 90),
         );
 
         // Exit / dispose -> clears active session to EdgeInsets.zero.

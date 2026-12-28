@@ -464,6 +464,59 @@ class SecondarySubtitleRenderingTest {
         assertTrue(displayedCues(f.secondary).isNotEmpty())
     }
 
+    private fun picture(line: Float, size: Float = 0.5f, height: Float = 0.1f) = Cue.Builder()
+        .setBitmap(Bitmap.createBitmap(640, 72, Bitmap.Config.ARGB_8888))
+        .setPosition(0.25f).setPositionAnchor(Cue.ANCHOR_TYPE_START)
+        .setLine(line, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_START)
+        .setSize(size).setBitmapHeight(height).build()
+
+    @Test
+    fun controlsLiftPictureSubtitlesWithoutResizingThem() {
+        val f = Scene().apply { primary.layout(0, 0, 1280, 720) }
+        val bottom = picture(line = 0.86f)
+        val top = picture(line = 0.05f)
+        f.overlay.updatePrimaryCues(listOf(bottom, top))
+        f.overlay.setBitmapCovered(CoveredEdges(bottom = 180))
+
+        val (lifted, untouched) = f.main
+        assertEquals(bottom.size, lifted.size, 1e-4f)
+        assertEquals(bottom.bitmapHeight, lifted.bitmapHeight, 1e-4f)
+        assertEquals(bottom.position, lifted.position, 1e-4f)
+        assertEquals(540f, (lifted.line + lifted.bitmapHeight) * 720, 0.5f)
+        assertEquals(top.line, untouched.line, 1e-4f)
+        assertEquals(top.size, untouched.size, 1e-4f)
+
+        f.overlay.setBitmapCovered(CoveredEdges())
+        assertEquals(listOf(bottom, top), f.main)
+    }
+
+    @Test
+    fun sidePanelMovesPictureSubtitlesAndShrinksOnlyWhatCannotFit() {
+        val f = Scene().apply { primary.layout(0, 0, 1280, 720) }
+        f.overlay.setBitmapCovered(CoveredEdges(right = 480))
+        f.overlay.updatePrimaryCues(listOf(picture(line = 0.8f)))
+        val fits = f.main.single()
+        assertEquals(0.5f, fits.size, 1e-4f)
+        assertTrue((fits.position + fits.size) * 1280 <= 800.5f)
+
+        f.overlay.updatePrimaryCues(listOf(picture(line = 0.8f, size = 0.75f)))
+        val wide = f.main.single()
+        assertEquals(800f, wide.size * 1280, 0.5f)
+        assertEquals(0.1f * wide.size / 0.75f, wide.bitmapHeight, 1e-4f)
+    }
+
+    @Test
+    fun secondaryStacksAboveALiftedPicture() {
+        val f = Scene().apply {
+            primary.layout(0, 0, 1280, 720)
+            secondary.layout(0, 0, 1280, 540)
+        }
+        f.overlay.setBitmapCovered(CoveredEdges(bottom = 180))
+        f.show(listOf(picture(line = 0.86f)))
+        val primaryTop = f.main.single().line * 720
+        assertTrue(f.caption.line * 540 < primaryTop)
+    }
+
     @Test
     fun centeredPrimaryAvoidsUpperAndLowerObstaclesThroughDialogueGaps() {
         for ((center, obstacle) in listOf(0.40f to 0.46f, 0.50f to 0.37f)) {

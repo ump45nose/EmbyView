@@ -25,9 +25,7 @@ import '../../../logic/learning/learning_logic.dart';
 import '../../../logic/player/mobile_network_playback.dart';
 import '../../../logic/player/player_bar_logic.dart';
 import '../../../logic/player/player_flow_logic.dart';
-import '../../../logic/player/player_flow_state.dart';
 import '../../../logic/player/player_tracks_logic.dart';
-import '../../icons/ev_icons.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../../shell/ev_player.dart';
 import '../../theme/ev_motion.dart';
@@ -40,9 +38,12 @@ import '../network/phone_wifi_ask_sheet.dart';
 import '../settings/phone_settings_view.dart';
 import '../shell/phone_shell.dart';
 import 'phone_clip_audio_player.dart';
+import 'phone_player_buttons.dart';
 import 'phone_player_controls.dart';
 import 'phone_player_gestures.dart';
+import 'phone_player_glyphs.dart';
 import 'phone_player_lookup.dart';
+import 'phone_player_metrics.dart';
 import 'phone_player_panels.dart';
 import 'phone_player_subtitles.dart';
 import 'phone_player_system_bridge.dart';
@@ -680,8 +681,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   bool _demoCreditsForced = false;
   Timer? _demoTimer;
   PhonePlayerGestureHudState _gestureHud = const PhonePlayerGestureHudState();
-  int _seekFxLeftNonce = 0;
-  int _seekFxRightNonce = 0;
+  int _seekBackSteps = 0;
+  int _seekForwardSteps = 0;
 
   // Scrubbing state
   bool _scrubbing = false;
@@ -1124,8 +1125,11 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
   bool get _effectiveIsPlaying =>
       _nativeNetworkWaiting ||
       _snap.phase == PlaybackPhase.playing ||
-      _snap.phase == PlaybackPhase.buffering ||
+      (_snap.phase == PlaybackPhase.buffering && !_bufferingPaused) ||
       _pictureUpWhileOpening;
+
+  /// A seek made while paused loads too, and is still paused.
+  bool _bufferingPaused = false;
 
   /// The first picture shows a moment before the player reports that it plays.
   bool get _pictureUpWhileOpening =>
@@ -1152,11 +1156,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
   void _togglePlaybackIntent() {
     if (_sessionClosedForWifiAsk || _networkWaitingReadPending) return;
-    if (_effectiveIsPlaying) {
-      unawaited(widget.session.pause());
-    } else {
-      unawaited(widget.session.resume());
-    }
+    final playing = _effectiveIsPlaying;
+    setState(() => _bufferingPaused = playing);
+    unawaited(playing ? widget.session.pause() : widget.session.resume());
   }
 
   bool _ensureMobilePlaybackPermitted() {
@@ -1664,6 +1666,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         (next.duration ?? Duration.zero).inMilliseconds <= 0;
     setState(() {
       _snap = next;
+      if (genChanged || next.phase != PlaybackPhase.buffering) {
+        _bufferingPaused = !genChanged && next.phase == PlaybackPhase.paused;
+      }
       _lastItemId = nextItemId;
       if (genChanged) {
         _networkWaiting = null;
@@ -2712,6 +2717,11 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     );
   }
 
+  double _osdOpacity(bool wanted) =>
+      (wanted ? EvCurves.osd : EvCurves.soft)
+          .transform(_osdCtrl.value)
+          .clamp(0.0, 1.0);
+
   String _titleText() {
     final item = _snap.item;
     if (item == null) return '正在播放';
@@ -2809,51 +2819,12 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     return parts.isEmpty ? null : parts.join(' · ');
   }
 
-  String _episodesButtonLabel() {
-    final item = _snap.item;
-    if (item != null &&
-        item.seasonNumber != null &&
-        item.episodeNumber != null) {
-      return 'S${item.seasonNumber}E${item.episodeNumber}';
-    }
-    if (item?.episodeNumber != null) return 'E${item!.episodeNumber}';
-    return '选集';
-  }
-
-  String? _chaptersButtonLabel(PlayerFlowState flowState) {
-    if (flowState.chapters.isEmpty) return null;
-    final idx =
-        flowState.activeChapterIndex >= 0 ? flowState.activeChapterIndex + 1 : 1;
-    return '$idx/${flowState.chapters.length}';
-  }
-
-  String _subtitleButtonLabel(PlayerTracksState st) {
-    if (st.subtitlesOff) return '关闭';
-    final sel = st.subtitleRows.where((r) => r.selected).firstOrNull;
-    if (sel == null) return '字幕';
-    return formatChineseSubtitleLanguage(sel.title.baseTitle);
-  }
-
-  String _audioButtonLabel(PlayerTracksState st) {
-    final sel = st.audioRows.where((r) => r.selected).firstOrNull;
-    if (sel == null) return '音轨';
-    final lang = formatChineseSubtitleLanguage(sel.title.baseTitle);
-    final layout = sel.track.layout?.trim();
-    if (layout != null && layout.isNotEmpty) return '$lang $layout';
-    return lang;
-  }
-
   List<PhonePlayerBarButtonData> _mapBarButtons(
     List<PlayerBarButton> source, {
-    required List<PlayerBarButton> folded,
-    required bool isPlaying,
-    required bool learningMode,
-    required PlayerBarButtonId? highlighted,
+    List<PlayerBarButton> folded = const [],
     required Set<PlayerBarButtonId> activeIds,
-    required PlayerFlowState flowState,
-    required PlayerTracksState tracksState,
-    required int vocabCount,
   }) {
+    final highlighted = _highlightedBarButton();
     final flat = <PlayerBarButton>[];
     for (final b in source) {
       if (b.id == PlayerBarButtonId.more && _moreExpanded) {
@@ -2866,8 +2837,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
       for (final btn in flat)
         PhonePlayerBarButtonData(
           key: switch (btn.id) {
-            PlayerBarButtonId.playPause =>
-              const Key('phone_player_bar_play_pause'),
             PlayerBarButtonId.nextEpisode =>
               const Key('phone_player_next_episode_bar'),
             PlayerBarButtonId.episodes => const Key('phone_player_episodes'),
@@ -2889,42 +2858,26 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
             PlayerBarButtonId.pictureInPicture => const Key('phone_player_pip'),
             _ => Key('phone_player_btn_${btn.id.name}'),
           },
-          icon: switch (btn.id) {
-            PlayerBarButtonId.playPause =>
-              isPlaying ? EvIcons.pause : EvIcons.play,
-            PlayerBarButtonId.nextEpisode => EvIcons.next,
-            PlayerBarButtonId.episodes => EvIcons.eps,
-            PlayerBarButtonId.chapters => EvIcons.chapters,
-            PlayerBarButtonId.people => EvIcons.users,
-            PlayerBarButtonId.more => EvIcons.more,
-            PlayerBarButtonId.learning => EvIcons.learn,
-            PlayerBarButtonId.learningAutoPause => EvIcons.pauseCue,
-            PlayerBarButtonId.learningMask => EvIcons.cc,
-            PlayerBarButtonId.learningPeek => EvIcons.eye,
-            PlayerBarButtonId.learningVocab => EvIcons.book,
-            PlayerBarButtonId.speed => EvIcons.speed,
-            PlayerBarButtonId.subtitles => EvIcons.cc,
-            PlayerBarButtonId.audio => EvIcons.audio,
-            PlayerBarButtonId.pictureInPicture => EvIcons.pipPhone,
-            _ => EvIcons.more,
-          },
-          label: btn.showLabel
-              ? switch (btn.id) {
-                  PlayerBarButtonId.episodes => _episodesButtonLabel(),
-                  PlayerBarButtonId.chapters =>
-                    _chaptersButtonLabel(flowState),
-                  PlayerBarButtonId.speed =>
-                    formatSpeedLabel(_snap.playbackSpeed),
-                  PlayerBarButtonId.subtitles =>
-                    _subtitleButtonLabel(tracksState),
-                  PlayerBarButtonId.audio => _audioButtonLabel(tracksState),
-                  PlayerBarButtonId.learningVocab =>
-                    vocabCount > 0 ? '$vocabCount' : null,
-                  _ => null,
-                }
+          text: btn.id == PlayerBarButtonId.speed
+              ? formatSpeedLabel(_snap.playbackSpeed)
               : null,
+          glyph: switch (btn.id) {
+            PlayerBarButtonId.speed => null,
+            PlayerBarButtonId.nextEpisode => PhonePlayerGlyph.next,
+            PlayerBarButtonId.episodes => PhonePlayerGlyph.episodes,
+            PlayerBarButtonId.chapters => PhonePlayerGlyph.chapters,
+            PlayerBarButtonId.people => PhonePlayerGlyph.people,
+            PlayerBarButtonId.learning => PhonePlayerGlyph.learning,
+            PlayerBarButtonId.learningAutoPause => PhonePlayerGlyph.autoPause,
+            PlayerBarButtonId.learningMask => PhonePlayerGlyph.mask,
+            PlayerBarButtonId.learningPeek => PhonePlayerGlyph.peek,
+            PlayerBarButtonId.learningVocab => PhonePlayerGlyph.vocab,
+            PlayerBarButtonId.subtitles => PhonePlayerGlyph.subtitles,
+            PlayerBarButtonId.audio => PhonePlayerGlyph.audio,
+            PlayerBarButtonId.pictureInPicture => PhonePlayerGlyph.pip,
+            _ => PhonePlayerGlyph.more,
+          },
           semanticLabel: switch (btn.id) {
-            PlayerBarButtonId.playPause => isPlaying ? '暂停' : '播放',
             PlayerBarButtonId.nextEpisode => '下一集',
             PlayerBarButtonId.episodes => '选集',
             PlayerBarButtonId.chapters => '章节',
@@ -2942,7 +2895,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
             PlayerBarButtonId.pictureInPicture => '画中画',
             _ => btn.id.name,
           },
-          primary: btn.id == PlayerBarButtonId.playPause,
           highlighted: highlighted == btn.id,
           active: activeIds.contains(btn.id),
           onTap: () => _handleBarButtonTap(btn),
@@ -3022,6 +2974,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     final backdrop = resolveBackdropProvider(widget.art) ??
         resolveBackdropProvider(_snap.item?.art) ??
         resolveBackdropProvider(flowState.detail?.card.art);
+    // A series logo squeezed in above the episode line is too small to read.
+    final barLogo = episodeMeta == null ? logo : null;
     final isFailed = !_sessionClosedForWifiAsk && _snap.phase == PlaybackPhase.failed;
     final isBuffering = !_sessionClosedForWifiAsk &&
         (_snap.phase == PlaybackPhase.preparing ||
@@ -3149,7 +3103,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
         ? EdgeInsets.zero
         : resolvePhonePlayerSubtitleSafeInsets(
             mediaPadding: media.padding,
-            viewportWidth: media.size.width,
             controlsVisible: controlsWanted,
             panelOpen: sidePanelOpen,
             creditsOpen: showCreditsNext,
@@ -3219,7 +3172,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     child: const Stack(
                       fit: StackFit.expand,
                       children: [
-                        ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.30)),
+                        ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.14)),
                         PhonePlayerScrim(opacity: 0.5),
                       ],
                     ),
@@ -3277,10 +3230,33 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     },
                     onHudChanged: (hud) {
                       _hardwareVolumeHudTimer?.cancel();
-                      setState(() => _gestureHud = hud);
+                      setState(() {
+                        if (hud.seekSerial != _gestureHud.seekSerial) {
+                          switch (hud.seekDeltaSeconds) {
+                            case final s? when s < 0:
+                              _seekBackSteps++;
+                            case _?:
+                              _seekForwardSteps++;
+                            case null:
+                          }
+                        }
+                        _gestureHud = hud;
+                      });
                     },
                   ),
                 ),
+
+              // The controls' scrim lies under the subtitles, so that bringing up
+              // the controls does not gray them.
+              Positioned.fill(
+                key: const Key('phone_player_scrim'),
+                child: AnimatedBuilder(
+                  animation: _osdCtrl,
+                  builder: (_, _) => _inPip || _osdCtrl.isDismissed
+                      ? const SizedBox.shrink()
+                      : PhonePlayerScrim(opacity: _osdOpacity(controlsWanted)),
+                ),
+              ),
 
               // 4. Subtitle text layer (above gesture layer & lookup scrim so
               // foreign words can be tapped directly; still shown compact in PiP)
@@ -3302,16 +3278,12 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
 
               // Everything below is hidden while in PiP window.
               if (!_inPip) ...[
-                // 5. Gesture HUD (double-tap arc, volume/brightness bar) + seekfx
+                // 5. Gesture HUD (double-tap ripple, volume/brightness bar)
                 if (!isFailed && !_scrubbing && !lookupOpen)
                   Positioned.fill(
-                    child: PhonePlayerGestureHud(state: _gestureHud),
-                  ),
-                if (!isFailed && !_scrubbing)
-                  Positioned.fill(
-                    child: PhonePlayerSeekFxOverlay(
-                      leftNonce: _seekFxLeftNonce,
-                      rightNonce: _seekFxRightNonce,
+                    child: PhonePlayerGestureHud(
+                      state: _gestureHud,
+                      showSeekLabel: !controlsWanted,
                     ),
                   ),
 
@@ -3323,7 +3295,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                   Positioned.fill(
                     child: PhonePlayerLoadingOverlay(
                       title: title,
-                      logo: logo,
+                      logo: barLogo,
                       bufferPercent: _bufferPercent(),
                       backdrop: backdrop,
                       showBackdrop: !_hasFirstFrame,
@@ -3353,11 +3325,8 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                                     key: ValueKey('phone_player_controls_hidden'),
                                   );
                                 }
-                                final curved = controlsWanted
-                                    ? EvCurves.osd.transform(_osdCtrl.value)
-                                    : EvCurves.soft.transform(_osdCtrl.value);
                                 return Opacity(
-                                  opacity: _scrubbing ? 0.0 : curved.clamp(0.0, 1.0),
+                                  opacity: _osdOpacity(controlsWanted),
                                   child: child,
                                 );
                               },
@@ -3365,66 +3334,76 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                                 key: const Key('phone_player_controls_slot'),
                                 child: PhonePlayerControlsOverlay(
                                   title: title,
-                                  logo: logo,
+                                  logo: barLogo,
                                   episodeMeta: episodeMeta,
                                   isPlaying: _effectiveIsPlaying,
                                   position: _snap.position,
                                   duration: duration,
                                   bufferedUntil: _snap.bufferedUntil,
+                                  entrance: _osdCtrl,
+                                  // The next episode ends the row on the right,
+                                  // under the thumb that will reach for it.
                                   leftButtons: _mapBarButtons(
-                                    barButtons.left,
+                                    [
+                                      for (final b in barButtons.left)
+                                        if (b.id != PlayerBarButtonId.nextEpisode)
+                                          b,
+                                    ],
                                     folded: barButtons.folded,
-                                    isPlaying: _effectiveIsPlaying,
-                                    learningMode: _learningUiMode,
-                                    highlighted: _highlightedBarButton(),
                                     activeIds: activeBarIds,
-                                    flowState: flowState,
-                                    tracksState: tracksState,
-                                    vocabCount: learningState.vocab.length,
                                   ),
                                   rightButtons: _mapBarButtons(
-                                    barButtons.right,
-                                    folded: const [],
-                                    isPlaying: _effectiveIsPlaying,
-                                    learningMode: _learningUiMode,
-                                    highlighted: _highlightedBarButton(),
+                                    [
+                                      for (final b in barButtons.right)
+                                        if (b.id !=
+                                            PlayerBarButtonId.pictureInPicture)
+                                          b,
+                                      for (final b in barButtons.left)
+                                        if (b.id == PlayerBarButtonId.nextEpisode)
+                                          b,
+                                    ],
                                     activeIds: activeBarIds,
-                                    flowState: flowState,
-                                    tracksState: tracksState,
-                                    vocabCount: learningState.vocab.length,
                                   ),
-                                  showCenterControls: !_learningUiMode &&
-                                      !_scrubbing &&
-                                      !panelOpen &&
+                                  pip: _mapBarButtons(
+                                    [
+                                      for (final b in barButtons.right)
+                                        if (b.id ==
+                                            PlayerBarButtonId.pictureInPicture)
+                                          b,
+                                    ],
+                                    activeIds: activeBarIds,
+                                  ).firstOrNull,
+                                  scrubbing: _scrubbing,
+                                  scrim: false,
+                                  seekBackSteps: _seekBackSteps,
+                                  seekForwardSteps: _seekForwardSteps,
+                                  showCenterControls: !panelOpen &&
                                       !showCreditsNext &&
                                       !_locked,
                                   loading: _loadingCardShown,
                                   chapters: flowState.chapters,
                                   introRange: _snap.introRange,
-                                  showSkipIntro: showSkipIntro,
                                   progressBarKey: _progressBarKey,
                                   now: _now(),
                                   onBack: _exitPlayer,
-                                  onLock: () => _toggleLock(true),
                                   onTogglePlayPause: () {
                                     _touchControls();
                                     _togglePlaybackIntent();
                                   },
                                   onSeekBack10: () {
                                     _touchControls();
-                                    setState(() => _seekFxLeftNonce++);
+                                    setState(() => _seekBackSteps++);
                                     unawaited(
                                       widget.session.seekBy(const Duration(seconds: -10)),
                                     );
                                   },
                                   onSeekForward10: () {
                                     _touchControls();
-                                    setState(() => _seekFxRightNonce++);
+                                    setState(() => _seekForwardSteps++);
                                     unawaited(
                                       widget.session.seekBy(const Duration(seconds: 10)),
                                     );
                                   },
-                                  onSkipIntro: () => unawaited(_flow.skipIntro()),
                                   onTapSeek: _handleTapSeek,
                                   onScrubStart: (pos) => _barScrubSerial = _beginScrub(pos),
                                   onScrubUpdate: (pos) =>
@@ -3440,11 +3419,12 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                           ),
                         ),
 
-                        // 7b. Floating skip-intro pill (when controls hidden) or credits next-episode card
-                        if (!_mobileGateOpen && !isFailed && !isBuffering && _hasFirstFrame)
+                        // 7b. Skip-intro pill or credits next-episode card
+                        if (!_mobileGateOpen && !isFailed && _hasFirstFrame)
                           PhonePlayerFloatingPrompt(
-                            showSkipIntro: !_controlsVisible && showSkipIntro,
-                            showCreditsNext: showCreditsNext,
+                            controlsVisible: controlsWanted,
+                            showSkipIntro: showSkipIntro,
+                            showCreditsNext: showCreditsNext && !isBuffering,
                             creditsSecondsLeft: creditsSecondsLeft,
                             creditsProgress: creditsProgress,
                             nextEpisode: flowState.playback.nextEpisode ??
@@ -3473,11 +3453,14 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                             },
                           ),
 
-                        // 9. Lock-screen unlock button
-                        if (_locked && !isFailed)
-                          PhonePlayerLockOverlay(
-                            visible: _lockHintVisible,
-                            onUnlock: () => _toggleLock(false),
+                        // 9. The lock, the same one open or closed
+                        if (!isFailed && _hasFirstFrame)
+                          PhonePlayerLock(
+                            locked: _locked,
+                            visible: _locked
+                                ? _lockHintVisible
+                                : controlsWanted && !_scrubbing,
+                            onChanged: _toggleLock,
                           ),
                       ],
                     ),
@@ -3488,9 +3471,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                 if (_scrubbing && !isFailed)
                   Positioned.fill(
                     child: PhonePlayerSeekOverlay(
-                      title: title,
-                      logo: logo,
-                      episodeMeta: episodeMeta,
+                      barInPlace: controlsWanted,
                       targetPosition: _scrubTarget,
                       delta: _scrubTarget - _scrubOrigin,
                       duration: duration,
@@ -3498,8 +3479,6 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                       chapters: flowState.chapters,
                       introRange: _snap.introRange,
                       thumbnail: _scrubThumb,
-                      now: _now(),
-                      onBack: _exitPlayer,
                     ),
                   ),
 
@@ -3510,7 +3489,9 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
                     top: 0,
                     left: 0,
                     right: 0,
-                    bottom: sidePanelOpen ? 0 : 64,
+                    bottom: sidePanelOpen
+                        ? 0
+                        : PhonePlayerMetrics.buttonRowTop(media.padding),
                     child: GestureDetector(
                       behavior: HitTestBehavior.translucent,
                       onTap: () {
