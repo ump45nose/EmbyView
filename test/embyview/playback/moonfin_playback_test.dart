@@ -18,6 +18,7 @@ import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
 import 'package:moonfin/embyview/contracts/subtitles.dart';
 import 'package:moonfin/embyview/playback/moonfin_playback.dart';
+import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_flow_logic.dart';
 import 'package:moonfin/embyview/playback/native_playback.dart';
 import 'package:moonfin/embyview/playback/playback_subtitle_input.dart';
@@ -650,6 +651,84 @@ void main() {
     await session.close();
     await done;
   });
+  test('arrow seeks never show the old position again, add up, and fall back when refused', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: _Client(), native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    final bar = PlayerBarLogic(session: session, onButton: (_) {}, onExit: () {},
+      buttons: PlayerBarButtons(left: const [], right: const []));
+    addTearDown(() async { await bar.dispose(); await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    await pumpEventQueue(times: 30);
+    Future<void> report(int ms) async { backend.positions.add(Duration(milliseconds: ms)); await pumpEventQueue(); }
+    Future<void> tapRight() async {
+      await bar.keyDown(PlayerBarKey.right);
+      await bar.keyUp(PlayerBarKey.right);
+      await pumpEventQueue();
+    }
+    await report(100000);
+    final shown = <int>[];
+    final sub = session.changes.listen((s) => shown.add(s.position.inMilliseconds));
+    addTearDown(sub.cancel);
+
+    // The engine still samples the old clock while the seeks are in flight.
+    await tapRight();
+    await report(100250);
+    await tapRight();
+    await report(110000);
+    await tapRight();
+    await report(110250);
+    expect(backend.seeks, const [Duration(seconds: 110), Duration(seconds: 120), Duration(seconds: 130)]);
+    await report(130000);
+    await report(130250);
+    expect(session.snapshot.position, const Duration(milliseconds: 130250));
+    expect(shown, orderedEquals([...shown]..sort()));
+
+    // Turning back before the engine caught up: neither the old position nor
+    // the replaced targets may show.
+    int position() => session.snapshot.position.inMilliseconds;
+    await report(200000);
+    await session.seekBy(const Duration(seconds: 10));
+    await session.seekBy(const Duration(seconds: 10));
+    await session.seekBy(const Duration(seconds: -10));
+    for (final stale in [200250, 220000, 220100]) {
+      await report(stale);
+      expect(position(), 210000);
+    }
+    await report(210100);
+    expect(position(), 210100);
+
+    // Asking for the same place again while it is still on its way.
+    await session.seek(const Duration(seconds: 300));
+    await session.seek(const Duration(seconds: 300));
+    await report(210350);
+    expect(position(), 300000);
+    await report(300000);
+
+    // Repeating a short line: the first sample may already be past the middle.
+    await report(300740);
+    await session.seek(const Duration(seconds: 300));
+    await report(300760);
+    expect(position(), 300000);
+    await Future<void>.delayed(const Duration(milliseconds: 420));
+    await report(300400);
+    expect(position(), 300400);
+
+    // A keyframe landing short of the target still counts as landed.
+    await session.seek(const Duration(seconds: 600));
+    await report(595000);
+    expect(session.snapshot.position, const Duration(seconds: 595));
+
+    // The player never moves: give the real position back.
+    await session.seek(const Duration(seconds: 1200));
+    await report(595250);
+    expect(session.snapshot.position, const Duration(seconds: 1200));
+    await Future<void>.delayed(const Duration(milliseconds: 3200));
+    expect(session.snapshot.position, const Duration(milliseconds: 595250));
+  });
+
   test('intro range is generation scoped and skip only seeks; frame preference follows the session', () async {
     final backend = _Backend()..emitPositions = true;
     final client = _Client();

@@ -593,9 +593,12 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   Future<void> _subtitleOperations = Future.value();
   Duration? _reopenPosition;
 
-  /// Where the last seek is going, until the player's clock gets there.
-  Duration? _seekTarget;
-  final _sinceSeek = Stopwatch();
+  /// The player keeps reporting old positions for a moment after a seek: where
+  /// it left, or the target of an earlier seek this one replaced. Show the
+  /// target until a report belongs to it rather than to any of those.
+  ({Duration to, Set<Duration> stale, Stopwatch since})? _seeking;
+  Timer? _seekingTimeout;
+  Duration _reported = Duration.zero;
   Duration? _firstFrame;
   Duration? _creditsStart;
   TimeRange? _introRange;
@@ -875,7 +878,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       _sourceFps = null;
       _firstFrame = null;
       _reopenPosition = null;
-      _seekTarget = null;
+      _clearSeeking();
       _navigationTime = Duration.zero;
       _engineOpen = null;
       _native = const NativePlaybackSnapshot();
@@ -953,6 +956,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     bool disablesSubtitles,
   ) {
     _raw = playbackItemData(item);
+    _clearSeeking();
     _creditsStart = null;
     _introRange = null;
     _sourceDuration = null;
@@ -1226,6 +1230,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   void _fail(String category, {Object? error}) {
     if (_closing || !_current || _failed) return;
     _failed = true;
+    _clearSeeking();
     if (_binding) unawaited(_owner.native.restoreDisplayMode().catchError((Object _) {}));
     final cause = _lastSourceFailure ??
         PlaybackFailureCause.fromError(PlaybackFailureStage.opening, error);
@@ -1259,6 +1264,23 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     _emit(failure: failure);
   }
 
+  void _clearSeeking() {
+    _seekingTimeout?.cancel();
+    _seekingTimeout = null;
+    _seeking = null;
+  }
+
+  bool _seekLanded(Duration to, Set<Duration> stale, Duration since) {
+    final speed = _manager.state.playbackSpeed;
+    // Playback runs on after landing, so a backward seek may already be past
+    // the midpoint when the first sample arrives.
+    final played = since * (speed > 0 ? speed : 1.0);
+    return stale.every((old) {
+      final middle = (old + to) ~/ 2;
+      return old < to ? _reported > middle : _reported < middle + played;
+    });
+  }
+
   void _emit({EmbyViewFailure? failure}) {
     if (!_current) return;
     final state = _manager.state;
@@ -1274,15 +1296,11 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     }
     // Aether can emit an empty clock while its old item is being stopped,
     // including after a failed replacement. Keep the last resumable point.
-    final position = state.position == Duration.zero ? _reopenPosition ?? state.position : state.position;
-    // The player's clock reports the old place for a moment after a seek. Shown
-    // as is, the bar would jump back and forth again.
-    final seekTarget = _seekTarget;
-    if (seekTarget != null &&
-        ((position - seekTarget).abs() < const Duration(seconds: 2) ||
-            _sinceSeek.elapsed > const Duration(seconds: 3))) {
-      _seekTarget = null;
+    _reported = state.position == Duration.zero ? _reopenPosition ?? state.position : state.position;
+    if (_seeking case (:final to, :final stale, :final since)? when _seekLanded(to, stale, since.elapsed)) {
+      _clearSeeking();
     }
+    final position = _seeking?.to ?? _reported;
     final duration = state.duration > Duration.zero ? state.duration : _item?.duration;
     final credits =
         _creditsStart ??
@@ -1295,7 +1313,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         !_creditsDismissed &&
         _next != null &&
         credits != null &&
-        position >= credits) {
+        _reported >= credits) {
       _creditsShown = true;
     }
     final phase = _failed
@@ -1318,7 +1336,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       item: _item,
       phase: phase,
       firstFrameLatency: _firstFrame,
-      position: _seekTarget ?? position,
+      position: position,
       duration: duration,
       bufferedUntil: state.buffer,
       downloadSpeedBytesPerSec:
@@ -1548,7 +1566,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   @override
   Future<void> seek(Duration position) async {
     if (!_current) return;
-    ++_transportRevision;
+    final revision = ++_transportRevision;
     _reopenPosition = null;
     final end = _snapshot.duration;
     final clamped = position < Duration.zero
@@ -1556,26 +1574,31 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         : end != null && position > end
         ? end
         : position;
-    _seekTarget = clamped;
-    _sinceSeek
-      ..reset()
-      ..start();
+    final replaced = _seeking;
+    _clearSeeking();
+    _seeking = (
+      to: clamped,
+      stale: {_reported, ...?replaced?.stale, ?replaced?.to}..remove(clamped),
+      since: Stopwatch()..start(),
+    );
+    // A refused seek never gets there; fall back to the real position.
+    _seekingTimeout = Timer(const Duration(seconds: 3), () {
+      _clearSeeking();
+      _emit();
+    });
     _emit();
     try {
       await _manager.seekTo(clamped);
     } catch (_) {
-      if (_seekTarget == clamped) _seekTarget = null;
+      if (revision == _transportRevision) _clearSeeking();
       rethrow;
+    } finally {
+      _emit();
     }
-    _emit();
   }
 
-  /// Counts from where a seek still under way is going, so that taps in a row
-  /// add up.
   @override
-  Future<void> seekBy(Duration delta) =>
-      seek((_seekTarget ?? _snapshot.position) + delta);
-
+  Future<void> seekBy(Duration delta) => seek(_snapshot.position + delta);
   @override
   Future<void> setVolume(double fraction) async {
     if (!_current) return;
@@ -2376,6 +2399,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     _lastSourceUri = null;
     _lastSourceRemote = false;
     _firstFrame = null;
+    _clearSeeking();
     _acceptNativeEvents = false;
     _resetSecondarySelection();
     _intent
@@ -2583,6 +2607,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   @override
   Future<void> close() => _close ??= () async {
     _intent.stop();
+    _clearSeeking();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
