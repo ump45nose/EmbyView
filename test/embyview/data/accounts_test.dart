@@ -427,6 +427,56 @@ void main() {
     await prefs.close();
   });
 
+  test('a probe that answers after the user moved to another server leaves that server alone', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await MachinePreferences.open();
+    final store = _Store();
+    store.serversById['other'] = Server(
+      id: 'other',
+      name: '另一台',
+      address: 'http://other.local:8096',
+      version: '4.10.2',
+      serverType: ServerType.emby,
+      dateAdded: DateTime(2026),
+    );
+    store.usersByServer['other'] = [
+      PrivateUser(id: 'b', name: 'b', serverId: 'other', accessToken: 'token-b', lastUsed: DateTime(2026)),
+    ];
+    final sessions = _Sessions();
+    final late = Completer<AddressProbeResult>();
+    final notices = <ConnectionNoticeEvent>[];
+    final accounts = MoonfinEmbyViewAccounts(
+      store: store,
+      sessions: sessions,
+      auth: _Auth(),
+      servers: store,
+      clients: store,
+      preferences: prefs,
+      chooseUserOnStartup: () => false,
+      beforeSessionChange: () async {},
+      probeAddress: (uri, _) async => uri.host == 'nas.local'
+          ? late.future
+          : const AddressProbeResult(reachable: true, latencyMs: 5),
+    );
+    final sub = accounts.connectionNotices.listen(notices.add);
+
+    final old = accounts.probeAndFailover();
+    sessions.activeServerId = 'other';
+    sessions.activeUserId = 'b';
+
+    // The new server gets its own probe instead of waiting on the old one.
+    expect(await accounts.probeAndFailover(), Uri.parse('http://other.local:8096'));
+    late.complete(const AddressProbeResult(reachable: false));
+    expect(await old, isNull);
+    await pumpEventQueue();
+    expect(accounts.snapshot.connection, ConnectionState.connected);
+    expect(notices, isEmpty);
+
+    await sub.cancel();
+    await accounts.close();
+    await prefs.close();
+  });
+
   test('autoSwitchServerAddress = false does not switch to secondary address', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await MachinePreferences.open();
