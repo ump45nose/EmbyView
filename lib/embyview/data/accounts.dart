@@ -93,6 +93,7 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
 
   Future<void> _pending = Future.value();
   Future<Uri?>? _inFlightProbe;
+  String? _inFlightProbeServerId;
   late AccountSnapshot _snapshot;
   String? _lastServerId;
   ConnectionState? _connectionOverride;
@@ -930,9 +931,11 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
     Duration timeout = const Duration(seconds: 5),
   }) {
     final existing = _inFlightProbe;
-    if (existing != null) return existing;
+    final serverId = _resolveServer()?.id;
+    if (existing != null && _inFlightProbeServerId == serverId) return existing;
     final future = _probeAndFailoverImpl(timeout: timeout);
     _inFlightProbe = future;
+    _inFlightProbeServerId = serverId;
     future.whenComplete(() {
       if (identical(_inFlightProbe, future)) _inFlightProbe = null;
     });
@@ -953,6 +956,9 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
     ];
 
     final wasOffline = _snapshot.connection == ConnectionState.disconnected;
+    // A late answer about the server the user has since left must not touch the
+    // new session's connection state or show it a notice.
+    bool left() => _resolveServer()?.id != server.id;
     var tried = 0;
 
     for (final candidate in candidates) {
@@ -965,6 +971,7 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
       } catch (_) {
         result = const AddressProbeResult(reachable: false);
       }
+      if (left()) return null;
       if (!result.reachable) continue;
 
       final switched = _urlKey(candidate.url) != _urlKey(currentEntry.url);
@@ -974,6 +981,7 @@ class MoonfinEmbyViewAccounts implements EmbyViewAccounts {
           uri.toString(),
           serverVersion: result.serverVersion,
         );
+        if (left()) return null;
       }
       _connectionOverride = ConnectionState.connected;
       _latencyMs = result.latencyMs;
