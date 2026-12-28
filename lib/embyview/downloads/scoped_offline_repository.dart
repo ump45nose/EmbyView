@@ -77,11 +77,23 @@ class PhoneOfflineRepository extends OfflineRepository {
         );
   }
 
-  Future<PhoneDownloadJob?> beginJob(String id, {bool Function()? allowed}) =>
+  Future<PhoneDownloadJob?> beginJob(
+    String id, {
+    bool Function()? allowed,
+    Future<Directory> Function()? macRoot,
+  }) =>
       db.transaction(() async {
         if (allowed?.call() == false) return null;
         final previous = await _rawItem(id);
-        final next = await generation(id) + 1;
+        var next = await generation(id) + 1;
+        // The directory layout predates user ownership. Skip occupied
+        // generations so even later cleanup stays away from another account.
+        if (macRoot != null) {
+          final root = await macRoot();
+          while (await PhoneDownloadJob(serverId, id, next, previous).directory(root).exists()) {
+            next++;
+          }
+        }
         if (allowed?.call() == false) return null;
         await _setEpoch(id, next);
         await (db.update(db.downloadedItems)..where((t) => _item(t, id))).write(
@@ -147,9 +159,34 @@ class PhoneOfflineRepository extends OfflineRepository {
     ));
   });
 
-  /// A legacy plugin row has no owned draft. Preserve its pause and Wi-Fi
-  /// policy, but give the next job no path or byte count to adopt.
-  Future<void> requeuePluginOriginal(DownloadedItem previous) =>
+  /// Paths held by any other download on this Mac. Accounts share one device
+  /// row per server and item, so whoever started this one, its own file and
+  /// draft stay with it; switching users must not restart the download.
+  Future<List<String>> otherDownloadPaths(DownloadedItem previous) async {
+    final paths = <String?>[];
+    for (final row in await allDeviceRows()) {
+      paths.addAll([row.posterPath, row.backdropPath, row.logoPath, row.thumbPath]);
+      if (row.serverId != serverId || row.itemId != previous.itemId) {
+        paths.add(row.localFilePath);
+      }
+    }
+    // Playback snapshots survive deletion of their device row.
+    for (final record in await db.select(db.phonePlaybackRecords).get()) {
+      if (record.serverId != serverId || record.itemId != previous.itemId) {
+        paths.add(_snapshot(record).localFilePath);
+      }
+    }
+    return [for (final path in paths) if (path != null && path.isNotEmpty) path];
+  }
+
+  /// Commit the engine handoff and any recovered completion together. Keep
+  /// the destination so an older whole-file job can still adopt its .partial.
+  Future<void> recoverMacOriginal(
+    DownloadedItem previous, {
+    ({String path, int size})? completed,
+    Map<String, FileStat> quarantine = const {},
+    bool clearPath = false,
+  }) =>
       db.transaction(() async {
         final row = await _rawItem(previous.itemId);
         if (row == null ||
@@ -158,15 +195,40 @@ class PhoneOfflineRepository extends OfflineRepository {
             row.localFilePath != previous.localFilePath) {
           return;
         }
-        final raw = rowToRawData(row)..['EmbyViewDownloadQueued'] = true;
+        // The worker has stopped. Check the generation and file again before
+        // moving anything, so a retry cannot quarantine a newer publication.
+        for (final entry in quarantine.entries) {
+          final file = File(entry.key);
+          final stat = file.statSync();
+          if (FileSystemEntity.typeSync(file.path, followLinks: false) != FileSystemEntityType.file ||
+              stat.changed != entry.value.changed || stat.size != entry.value.size) {
+            throw MacOriginalFileFailure.unavailable;
+          }
+          final isolated = p.join(
+            file.parent.path, 'invalid-${DateTime.now().microsecondsSinceEpoch}.quarantine',
+          );
+          if (FileSystemEntity.typeSync(isolated, followLinks: false) != FileSystemEntityType.notFound) {
+            throw MacOriginalFileFailure.unavailable;
+          }
+          file.renameSync(isolated);
+        }
+        final raw = rowToRawData(row)..[evMacNativeOriginalKey] = true;
+        if (completed == null) {
+          raw['EmbyViewDownloadQueued'] = true;
+        } else {
+          raw.remove('EmbyViewDownloadQueued');
+        }
         await _write(
           row.itemId,
           DownloadedItemsCompanion(
             metadataJson: Value(jsonEncode(raw)),
-            localFilePath: const Value(null),
-            fileSizeBytes: const Value(0),
-            downloadStatus: const Value(0),
-            downloadProgress: const Value(0),
+            localFilePath: !clearPath && completed == null && quarantine.isEmpty
+                ? const Value.absent()
+                : Value(completed?.path),
+            fileSizeBytes: Value(completed?.size ?? 0),
+            downloadStatus: Value(completed == null ? 0 : 2),
+            downloadProgress: Value(completed == null ? 0 : 1),
+            downloadedAt: completed == null ? const Value.absent() : Value(DateTime.now()),
           ),
         );
       });
