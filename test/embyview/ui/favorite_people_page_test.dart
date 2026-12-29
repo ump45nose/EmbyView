@@ -311,6 +311,21 @@ void main() {
     });
   }
 
+  testWidgets('已收藏的红心选中时还是红的，没收藏的跟着选中色走', (tester) async {
+    Future<Color?> heart(bool value) async {
+      await pump(
+        tester,
+        _Data(people: 0),
+        big: true,
+        page: Center(child: EvToggleIconButton.favorite(value: value, previewFocused: true)),
+      );
+      return tester.widget<EvHeartGlyph>(find.byType(EvHeartGlyph)).color;
+    }
+
+    expect(await heart(true), EvToggleIconButton.favoriteActiveColor);
+    expect(await heart(false), isNot(EvToggleIconButton.favoriteActiveColor));
+  });
+
   testWidgets('整个应用里走一遍：头像 → 人物页取消收藏 → 返回，头像排少一人、焦点在旁边', (tester) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1.0;
