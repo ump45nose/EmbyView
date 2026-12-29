@@ -4,6 +4,7 @@ library;
 export 'ev_chip.dart';
 export 'ev_component_glyphs.dart';
 export 'ev_download_button.dart';
+export 'ev_favorite_people_row.dart';
 export 'ev_featured_wall.dart';
 export 'ev_genre_item.dart';
 export 'ev_icon_button.dart';

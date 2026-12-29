@@ -1560,6 +1560,7 @@ class _EvPhoneHostState extends State<EvPhoneHost> {
       canSwitchZone: false,
       onOpenDetail: _openDetail,
       onOpenDetailCard: _openDetailCard,
+      onOpenPerson: (p) => _openPerson(p.id, name: p.name),
       onSelectTabId: _selectNavId,
       onModalSheetOpenChanged: _onWallSheetOpenChanged,
     );

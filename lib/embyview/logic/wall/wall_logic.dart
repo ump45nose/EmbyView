@@ -23,14 +23,18 @@ final class WallLogic extends ChangeNotifier {
 
   static const maxConcurrentPages = 3;
   static const maxCachedPages = 16;
+
+  /// Accounts whose last answer was "nobody", so the next visit does not flash
+  /// a placeholder row that then disappears.
+  static final Expando<bool> _knownWithoutPeople = Expando();
   final int pageSize;
   final EmbyViewData? _data;
   WallState _state;
   WallState get state => _state;
   WallListing? _listing;
   int _generation = 0, _facetsGeneration = 0;
-  int _quietTurn = 0;
-  bool _disposed = false, _hasFacets = false;
+  int _quietTurn = 0, _peopleGeneration = 0;
+  bool _disposed = false, _hasFacets = false, _hasPeople = false;
   final _queued = <int, Completer<void>>{};
   // Per-query deduplication is independent of physical request slots:
   // obsolete requests still consume capacity until their futures settle.
@@ -67,7 +71,7 @@ final class WallLogic extends ChangeNotifier {
   }
 
   Future<void> reload({bool reuseFacets = false}) =>
-      _reload(state.query, reuseFacets: reuseFacets);
+      _reload(state.query, reuseFacets: reuseFacets, reloadPeople: true);
 
   /// Re-reads the current listing and the cached pages near the viewport while
   /// the old ones stay on screen, then swaps them in one step. Used when a kept
@@ -77,6 +81,7 @@ final class WallLogic extends ChangeNotifier {
     final data = _data;
     if (_disposed || data == null || state.loading) return;
     if (_listing == null) return reload();
+    unawaited(refreshPeople());
     final query = state.query;
     if (query.sort == WallSort.random) return;
     final gen = _generation;
@@ -139,7 +144,57 @@ final class WallLogic extends ChangeNotifier {
     }
   }
 
-  Future<void> _reload(WallQuery query, {required bool reuseFacets}) async {
+  /// Re-reads the favorite people while the shown row stays on screen, e.g.
+  /// after returning from a person page. A failure leaves the row untouched.
+  Future<void> refreshPeople() async {
+    final data = _data;
+    if (_disposed ||
+        data == null ||
+        state.query.scope is! FavoritesWallScope ||
+        state.peopleLoading ||
+        !_hasPeople) {
+      return;
+    }
+    await _loadPeople(data, quiet: true);
+  }
+
+  Future<void> retryPeople() async {
+    final data = _data;
+    if (_disposed || data == null || state.peopleLoading) return;
+    _emit(state.copyWith(peopleLoading: true, peopleError: null));
+    await _loadPeople(data);
+  }
+
+  Future<void> _loadPeople(EmbyViewData data, {bool quiet = false}) async {
+    final gen = ++_peopleGeneration;
+    try {
+      final people = await data.favoritePeople();
+      if (_disposed || gen != _peopleGeneration) return;
+      _hasPeople = true;
+      _knownWithoutPeople[data] = people.isEmpty;
+      _emit(
+        state.copyWith(
+          people: List.unmodifiable(people),
+          peopleLoading: false,
+          peopleError: null,
+        ),
+      );
+    } catch (e) {
+      if (_disposed || gen != _peopleGeneration || quiet) return;
+      _emit(
+        state.copyWith(
+          peopleLoading: false,
+          peopleError: _failure(e, '收藏的人物加载失败，请重试'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _reload(
+    WallQuery query, {
+    required bool reuseFacets,
+    bool reloadPeople = false,
+  }) async {
     if (_disposed) return;
     final gen = ++_generation;
     _listing = null;
@@ -150,6 +205,18 @@ final class WallLogic extends ChangeNotifier {
     }
     final facetGen = _facetsGeneration;
     final data = _data;
+    // Sorting and filtering change the titles only, so the people stay.
+    final samePeople =
+        query.scope is FavoritesWallScope &&
+        state.query.scope is FavoritesWallScope;
+    final loadPeople =
+        query.scope is FavoritesWallScope &&
+        (data?.supportsFavoritePeople ?? false) &&
+        (reloadPeople || !samePeople);
+    if (!samePeople) {
+      ++_peopleGeneration;
+      _hasPeople = false;
+    }
     _emit(
       WallState(
         query: query,
@@ -157,6 +224,11 @@ final class WallLogic extends ChangeNotifier {
         facets: reuseFacets ? state.facets : const WallFacets(),
         facetsLoading: reuseFacets ? state.facetsLoading : data != null,
         facetsError: reuseFacets ? state.facetsError : null,
+        people: samePeople ? state.people : const [],
+        peopleLoading: loadPeople
+            ? _knownWithoutPeople[data!] != true
+            : samePeople && state.peopleLoading,
+        peopleError: samePeople && !loadPeople ? state.peopleError : null,
       ),
     );
     if (data == null || _disposed) return;
@@ -164,6 +236,7 @@ final class WallLogic extends ChangeNotifier {
       if (_current(gen)) _loadListing(data, query, gen),
       if (!reuseFacets && facetGen == _facetsGeneration)
         _loadFacets(data, query, facetGen),
+      if (loadPeople && !_disposed) _loadPeople(data),
     ]);
   }
 
@@ -445,6 +518,7 @@ final class WallLogic extends ChangeNotifier {
     _disposed = true;
     ++_generation;
     ++_facetsGeneration;
+    ++_peopleGeneration;
     _clearRequests();
     super.dispose();
   }

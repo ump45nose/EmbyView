@@ -2025,6 +2025,37 @@ class PhoneBottomFade extends StatelessWidget {
 /// Visual tone for [PhoneNoticePill].
 enum PhoneNoticeTone { info, warning, success }
 
+/// Explains near the bottom edge why an action such as saving a favorite failed.
+class PhoneActionErrorBanner extends StatelessWidget {
+  const PhoneActionErrorBanner({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = EvTheme.of(context);
+    final danger = PhoneColors.destructive(theme);
+    return PhoneGlass(
+      borderRadius: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          EvIcon(EvIcons.alert, size: 18, color: danger, active: false),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: PhoneText.body(theme, size: 14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Unified floating notice pill shown above the bottom tab bar for offline,
 /// mobile-network, connection-switched/recovered, and delete/action feedback.
 class PhoneNoticePill extends StatelessWidget {

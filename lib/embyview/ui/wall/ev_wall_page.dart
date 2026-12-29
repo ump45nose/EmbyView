@@ -103,6 +103,9 @@ class _EvWallPageState extends State<EvWallPage> {
   final FocusNode _sortFocusNode = FocusNode(debugLabel: 'ev_wall_sort_focus');
   final FocusNode _filterFocusNode = FocusNode(debugLabel: 'ev_wall_filter_focus');
   final FocusNode _errorRetryFocusNode = FocusNode(debugLabel: 'ev_wall_error_retry');
+  final FocusNode _peopleFocusNode = FocusNode(
+    debugLabel: 'ev_wall_people', canRequestFocus: false, skipTraversal: true,
+  );
   late ScrollController _scrollController;
   late bool _ownsScrollController;
 
@@ -128,6 +131,7 @@ class _EvWallPageState extends State<EvWallPage> {
   bool _stageSeeded = false;
   bool _hadCards = false;
   bool _enteredCards = false;
+  bool _wasVisible = true;
   bool _initialStaggerConsumed = false;
   final Set<String> _animatedCardIds = <String>{};
 
@@ -222,6 +226,17 @@ class _EvWallPageState extends State<EvWallPage> {
         if (mounted && evFocusAwaitsPage(context)) _focusFirstCard();
       });
     }
+    // Nothing but people to start from.
+    if (!_hadCards && state.info?.total == 0 && state.showsPeople && state.people.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && evFocusAwaitsPage(context)) _focusFirstCard();
+      });
+    }
+    if (_peopleFocusNode.hasFocus && !state.showsPeople) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _sortFocusNode.context != null) _sortFocusNode.requestFocus();
+      });
+    }
     if (!_stageSeeded && state.pages.isNotEmpty) {
       for (final page in state.pages.values) {
         for (final item in page) {
@@ -242,10 +257,16 @@ class _EvWallPageState extends State<EvWallPage> {
   /// go to the nearest card instead.
   bool _focusFirstCard() {
     if (!mounted || _enteredCards) return false;
+    final state = _logic?.state;
+    final onlyPeople = state != null && state.info?.total == 0 && state.showsPeople;
     for (final node in FocusScope.of(context).traversalDescendants) {
       if (!node.canRequestFocus || node.skipTraversal) continue;
       final card = node.context;
-      if (card?.findAncestorWidgetOfExactType<EvCard>() == null) continue;
+      if (onlyPeople
+          ? card?.findAncestorWidgetOfExactType<EvFavoritePeopleRow>() == null
+          : card?.findAncestorWidgetOfExactType<EvCard>() == null) {
+        continue;
+      }
       if (card!.findAncestorStateOfType<_EvWallPageState>() != this) continue;
       if (node.rect.top < 0) continue;
       _enteredCards = true;
@@ -267,6 +288,10 @@ class _EvWallPageState extends State<EvWallPage> {
       _scope!.shell.unregisterPrimaryActionFocus(this);
     }
     _scope = scope;
+    final visible = TickerMode.valuesOf(context).enabled;
+    // Someone may have been removed on the person page just closed.
+    if (visible && !_wasVisible && !servicesChanged) unawaited(_logic?.refreshPeople());
+    _wasVisible = visible;
     if (first || shellChanged) {
       scope.shell.registerPrimaryActionFocus(this, _focusFirstCard);
       scope.shell.registerWallScrollHooks(
@@ -384,6 +409,7 @@ class _EvWallPageState extends State<EvWallPage> {
     _sortFocusNode.dispose();
     _filterFocusNode.dispose();
     _errorRetryFocusNode.dispose();
+    _peopleFocusNode.dispose();
     _guardedStage?.removeListener(_enforceAmbientStage);
     _guardedStage = null;
     _shellMenuSignal?.removeListener(_handleShellMenuSignal);
@@ -510,6 +536,9 @@ class _EvWallPageState extends State<EvWallPage> {
     }
     if (state.facetsError != null) {
       unawaited(logic.retryFacets());
+    }
+    if (state.peopleError != null) {
+      unawaited(logic.retryPeople());
     }
     if (state.pageErrors.isNotEmpty) {
       final pages = state.pageErrors.keys.toList()..sort();
@@ -772,8 +801,14 @@ class _EvWallPageState extends State<EvWallPage> {
         final filterCount = activeWallFilterCount(query), applied = _appliedChips(state);
         final stickyExtent = scale.rem(scale.isBig ? 4.0 : 4.25);
         _headerFadeSpan = scale.rem(3.5);
-        final estApplied = scale.rem(applied.isEmpty ? (scale.isBig ? 1.25 : 2.0) : 4.75);
-        final bannerError = state.pageErrors.values.firstOrNull?.reason ?? state.facetsError?.reason;
+        final showsPeople = state.showsPeople;
+        // The people row brings its own room for the focus ring.
+        final emptyHeaderRem = showsPeople ? 0.25 : (scale.isBig ? 0.5 : 1.25);
+        final peopleHeight = showsPeople
+            ? EvFavoritePeopleMetrics.of(context, people: state.people).height
+            : 0.0;
+        final bannerError = state.pageErrors.values.firstOrNull?.reason ??
+            state.facetsError?.reason ?? state.peopleError?.reason;
         final showBack = !scale.isBig &&
             ((_scope?.shell.canPop ?? false) || (Navigator.maybeOf(context)?.canPop() ?? false));
 
@@ -802,7 +837,9 @@ class _EvWallPageState extends State<EvWallPage> {
               final metrics = EvWallGridMetrics.compute(
                 viewportWidth: vw,
                 scale: scale,
-                gridTopOffset: stickyExtent + (_measuredHeaderHeight ?? estApplied),
+                gridTopOffset: stickyExtent + peopleHeight + (applied.isEmpty
+                    ? scale.rem(emptyHeaderRem + 0.75)
+                    : (_measuredHeaderHeight ?? scale.rem(4.75))),
               );
               _lastMetrics = metrics;
               _lastLeadOffset = stickyExtent + scale.rem(0.75);
@@ -872,13 +909,29 @@ class _EvWallPageState extends State<EvWallPage> {
                                         ],
                                       ),
                                     )
-                                  : SizedBox(height: scale.rem(scale.isBig ? 0.5 : 1.25)),
+                                  : SizedBox(height: scale.rem(emptyHeaderRem)),
                             ),
                           ),
                         ),
+                        if (showsPeople)
+                          SliverToBoxAdapter(
+                            key: const Key('ev_wall_people'),
+                            child: Padding(
+                              // Ends at the content edge, clear of the A–Z bar.
+                              padding: EdgeInsets.only(right: gutter),
+                              child: Focus(
+                                focusNode: _peopleFocusNode,
+                                child: EvFavoritePeopleRow(
+                                  people: state.people,
+                                  loading: state.peopleLoading,
+                                  onOpen: (p) => _scope?.shell.onOpenPerson?.call(p.id, name: p.name),
+                                ),
+                              ),
+                            ),
+                          ),
                         if (state.loading && state.info == null) _buildGrid(logic, state, gutter, metrics, placeholderCount: math.min(24, metrics.crossAxisCount * 3))
                         else if (state.error != null) SliverToBoxAdapter(child: _buildErrorState(theme, scale, state.error!))
-                        else if (total == 0) SliverToBoxAdapter(child: _buildEmptyState(theme, scale, query, filterCount))
+                        else if (total == 0) SliverToBoxAdapter(child: _buildEmptyState(theme, scale, state, filterCount))
                         else _buildGrid(logic, state, gutter, metrics),
                         SliverToBoxAdapter(child: SizedBox(height: scale.rem(6.0))),
                       ],
@@ -1125,7 +1178,7 @@ class _EvWallPageState extends State<EvWallPage> {
     ),
   );
 
-  Widget _buildEmptyState(EvTheme theme, EvScale scale, WallQuery query, int filterCount) => Padding(
+  Widget _buildEmptyState(EvTheme theme, EvScale scale, WallState state, int filterCount) => Padding(
     key: const Key('ev_wall_empty_state'),
     padding: EdgeInsets.symmetric(vertical: scale.rem(5.0), horizontal: scale.gutter),
     child: Column(
@@ -1134,9 +1187,11 @@ class _EvWallPageState extends State<EvWallPage> {
         if (theme.isPaper) EvIcon(EvIcons.illEmpty, size: scale.rem(9.0), color: theme.ink2)
         else Opacity(opacity: 0.55, child: EvIcon(EvIcons.search, size: scale.rem(3.0), color: theme.ink2)),
         SizedBox(height: scale.rem(1.25)),
-        Text('没有符合条件的${_resolvedTitle(query)}', textAlign: TextAlign.center, style: theme.displayStyle(scale.font(1.625), color: theme.ink)),
-        SizedBox(height: scale.rem(0.5)),
-        Text(filterCount > 0 ? '试试放宽筛选条件' : '片库里暂时还没有内容', textAlign: TextAlign.center, style: theme.bodyStyle(scale.font(1.0), color: theme.ink3)),
+        Text(state.isUnfilteredFavorites ? '还没有收藏影片' : '没有符合条件的${_resolvedTitle(state.query)}', textAlign: TextAlign.center, style: theme.displayStyle(scale.font(1.625), color: theme.ink)),
+        if (!state.isUnfilteredFavorites) ...[
+          SizedBox(height: scale.rem(0.5)),
+          Text(filterCount > 0 ? '试试放宽筛选条件' : '片库里暂时还没有内容', textAlign: TextAlign.center, style: theme.bodyStyle(scale.font(1.0), color: theme.ink3)),
+        ],
         if (filterCount > 0) ...[
           SizedBox(height: scale.rem(1.5)),
           EvButton.ghost(key: const Key('ev_wall_clear_filters'), small: true, label: '清除全部筛选', onPressed: _resetFilters),

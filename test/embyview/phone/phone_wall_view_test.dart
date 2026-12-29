@@ -115,7 +115,7 @@ void main() {
     expect(page.state.activeLetter, 'M');
 
     // 用户自己向上拖回顶部后，恢复按可见区更新为 A
-    await tester.drag(find.byType(GridView), const Offset(0, 2000));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 2000));
     await tester.pumpAndSettle();
 
     page = tester.widget<PhoneWallPage>(find.byType(PhoneWallPage));
