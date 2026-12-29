@@ -35,6 +35,7 @@ import 'data/services/watch_next_service.dart';
 import 'di/providers.dart';
 import 'embyview/entry.dart';
 import 'embyview/mac_background.dart';
+import 'embyview/tv/android_tv_system_back.dart';
 import 'embyview/ui/shell/ev_menu_channel.dart';
 import 'embyview/ui/shell/ev_player.dart';
 import 'l10n/app_localizations.dart';
@@ -442,7 +443,10 @@ class _MoonfinAppState extends State<MoonfinApp> {
                     );
                   },
                 );
-                return kIsWeb ? PlaybackTabTitle(child: app) : app;
+                return AndroidTvSystemBackScope(
+                  enabled: isEmbyViewAndroidTv,
+                  child: kIsWeb ? PlaybackTabTitle(child: app) : app,
+                );
               },
             );
           },
@@ -767,9 +771,9 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
     }
     if (!appRouter.canPop()) {
       if (_isEmbyViewMode()) {
-        EvMenuChannel.instance.dispatchAction(
-          EvMenuAction.back,
-          source: EvMenuActionSource.keyboard,
+        dispatchEmbyViewSystemBack(
+          _currentRoutePath(),
+          goHome: () => appRouter.go(Destinations.home),
         );
         return true;
       }
