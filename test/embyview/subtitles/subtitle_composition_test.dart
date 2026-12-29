@@ -574,6 +574,7 @@ void main() {
     expect(f.panel.snapshot.ai?.state, AiRunState.failed);
     expect(f.panel.snapshot.tracks.single.trackId, live);
     expect(f.panel.snapshot.cues, hasLength(2));
+    expect(f.panel.snapshot.tracks.single.isComplete, isFalse);
     final partial = await f.store.scan(
       SubtitleMedia.fromPlayback(f.playback.subtitleSource, duration: const Duration(seconds: 16)),
     );
@@ -604,6 +605,7 @@ void main() {
     expect(originReads, 0);
     expect(transcriptions, 4);
     expect(f.playback.registered, hasLength(1));
+    expect(f.panel.snapshot.tracks.single.isComplete, isTrue);
     final complete = await f.store.scan(
       SubtitleMedia.fromPlayback(f.playback.subtitleSource, duration: const Duration(seconds: 16)),
     );

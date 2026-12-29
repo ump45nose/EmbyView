@@ -103,6 +103,7 @@ class SubtitleTrackState {
     required this.trackId,
     required this.origin,
     this.active = false,
+    this.isComplete = true,
     this.save = SubtitleSaveState.notRequired,
     this.index = SubtitleIndexState.unavailable,
     this.candidateId,
@@ -112,6 +113,10 @@ class SubtitleTrackState {
   final String trackId;
   final SubtitleOrigin origin;
   final bool active;
+
+  /// False while an AI subtitle is being generated or covers only part of the
+  /// media.
+  final bool isComplete;
   final SubtitleSaveState save;
   final SubtitleIndexState index;
   final String? candidateId;
