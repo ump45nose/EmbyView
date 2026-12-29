@@ -749,6 +749,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
   final _fences = EvFocusFenceRegistry();
   final List<({_S4Entry entry, _StageSnap? saved, FocusNode? savedFocus})> _s4Stack = [];
   final Map<int, SearchLogic> _searchLogics = <int, SearchLogic>{};
+  final Map<int, EvDetailReturnSlot> _detailReturns = <int, EvDetailReturnSlot>{};
   bool _shellMounted = true, _avatarMenuOpen = false, _avatarMenuClosing = false, _onboardingDismissedLocally = false;
   Rect? _avatarMenuAnchor;
   int _nextEntryId = 1, _zonesToken = 0;
@@ -1294,7 +1295,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     _quickLook.removeListener(_onHostOverlayChanged);
     _palette.removeListener(_onHostOverlayChanged);
     if (_ownsShell) _shell.dispose();
-    _disposeAllSearchLogics();
+    _disposeAllKeptLogics();
     _quickLook.dispose(); _palette.dispose(); _shellScope.dispose(); _s4Scope.dispose(); _s4MenuScope.dispose(); _s4TopBarSearchFocus.dispose();
     _clearExitingS4Snapshot();
     _s4ExitAnim.removeStatusListener(_onS4ExitAnimStatus);
@@ -1733,22 +1734,28 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     ),
   );
 
-  void _disposeSearchLogicFor(_S4Entry entry) {
+  void _disposeKeptLogicFor(_S4Entry entry) {
     if (entry is _S4Search) {
       _searchLogics.remove(entry.id)?.dispose();
+    } else if (entry is _S4Detail) {
+      _detailReturns.remove(entry.id)?.dispose();
     }
   }
 
-  void _disposeAllSearchLogics() {
+  void _disposeAllKeptLogics() {
     for (final logic in _searchLogics.values) {
       logic.dispose();
     }
     _searchLogics.clear();
+    for (final slot in _detailReturns.values) {
+      slot.dispose();
+    }
+    _detailReturns.clear();
   }
 
   void _clearStageFourStack() {
     _s4Stack.clear();
-    _disposeAllSearchLogics();
+    _disposeAllKeptLogics();
   }
 
   void _popStageFour() {
@@ -1763,7 +1770,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       _captureDetailExitSnapshot();
     }
     final popped = _s4Stack.removeLast(), backToShell = _s4Stack.isEmpty;
-    _disposeSearchLogicFor(popped.entry);
+    _disposeKeptLogicFor(popped.entry);
     if (backToShell) {
       _shellMounted = true;
       if (!(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
@@ -2160,6 +2167,7 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
       _S4Detail(:final id, :final itemId, :final openVersionPopover) => EvDetailPage(
         key: ValueKey('s4_detail_${id}_$itemId'), itemId: itemId,
         openVersionPopoverOnMount: openVersionPopover,
+        returnSlot: _detailReturns.putIfAbsent(id, EvDetailReturnSlot.new),
         onOpenItem: _openDetail, onOpenCollection: _openCollection,
         onOpenPerson: _openPerson, onOpenWall: _openWall,
         onOpenPlaySettings: () => _openSettings(section: EvSettingsSection.play)),

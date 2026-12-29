@@ -193,9 +193,21 @@ String evCrewRoleLabel(String rawRole) {
 /// Horizontal cast carousel reusing [EvShelf] layout & scrollbar (`.person`).
 /// Displays actors only, ordered with portraits first (stable) and placeholder silhouettes after.
 class EvDetailPeopleShelf extends StatelessWidget {
-  const EvDetailPeopleShelf({super.key, required this.people, this.onOpenPerson});
+  const EvDetailPeopleShelf({
+    super.key,
+    required this.people,
+    this.onOpenPerson,
+    this.controller,
+    this.focusPersonId,
+    this.personFocusNode,
+  });
   final List<PersonCredit> people;
   final ValueChanged<PersonCredit>? onOpenPerson;
+  final ScrollController? controller;
+
+  /// The tile of [focusPersonId] is reachable through [personFocusNode].
+  final String? focusPersonId;
+  final FocusNode? personFocusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -207,14 +219,18 @@ class EvDetailPeopleShelf extends StatelessWidget {
       for (final p in cast)
         if (p.avatar == null) p,
     ];
+    // One actor can be credited for several characters; a node fits one tile.
+    final focusIndex = ordered.indexWhere((p) => p.id == focusPersonId);
     return EvShelf(
       key: const Key('ev_detail_people_shelf'),
+      controller: controller,
       title: '演职员',
       itemCount: ordered.length,
       cardBaseRem: EvShelfLayout.personBaseRem,
       itemBuilder: (_, i) => _EvPersonTile(
         key: Key('ev_detail_person_${ordered[i].id}'),
         person: ordered[i],
+        focusNode: i == focusIndex ? personFocusNode : null,
         onTap: onOpenPerson != null ? () => onOpenPerson!(ordered[i]) : null,
       ),
     );
@@ -222,8 +238,9 @@ class EvDetailPeopleShelf extends StatelessWidget {
 }
 
 class _EvPersonTile extends StatefulWidget {
-  const _EvPersonTile({super.key, required this.person, this.onTap});
+  const _EvPersonTile({super.key, required this.person, this.focusNode, this.onTap});
   final PersonCredit person;
+  final FocusNode? focusNode;
   final VoidCallback? onTap;
   @override State<_EvPersonTile> createState() => _EvPersonTileState();
 }
@@ -252,6 +269,7 @@ class _EvPersonTileState extends State<_EvPersonTile> {
       button: clickable,
       label: sub.isNotEmpty ? '${p.name}，$sub' : p.name,
       child: Focus(
+        focusNode: widget.focusNode,
         canRequestFocus: clickable,
         onFocusChange: (v) => setState(() => _focused = v),
         onKeyEvent: (_, event) {

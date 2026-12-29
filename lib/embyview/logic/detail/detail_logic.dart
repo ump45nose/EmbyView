@@ -329,6 +329,15 @@ final class DetailLogic extends ChangeNotifier {
         )) {
       return;
     }
+    await _refresh(event);
+  }
+
+  /// Brings a page up to date in place after another page covered it.
+  Future<void> refresh() => _refresh(null);
+
+  Future<void> _refresh(PlaybackEnded? ended) async {
+    if (_disposed) return;
+    final detail = state.detail;
     if (detail == null ||
         (detail.card.kind == MediaKind.series &&
             state.loadingEpisodes &&
@@ -348,7 +357,7 @@ final class DetailLogic extends ChangeNotifier {
       // The player may have changed the version while this page was covered.
       // Preserve a newer selection made while the refresh was in flight.
       final remembered = selection == state.selectedVersionId &&
-              event.targets.any((target) => target.itemId == itemId)
+              (ended?.targets.any((target) => target.itemId == itemId) ?? false)
           ? updated.versions.where((v) => v.id == updated.rememberedVersionId).firstOrNull
           : null;
       _emit(

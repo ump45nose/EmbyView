@@ -34,6 +34,7 @@ class EvDetailPage extends StatefulWidget {
     this.onOpenExternalUrl,
     this.onOpenPlaySettings,
     this.onPlayTarget,
+    this.returnSlot,
   });
 
   final String itemId;
@@ -47,14 +48,31 @@ class EvDetailPage extends StatefulWidget {
   final VoidCallback? onOpenPlaySettings;
   final void Function(PlayTarget target, CardArtwork art, Rect? origin)? onPlayTarget;
 
+  /// Owned by the host, so it survives this page while another one covers it.
+  final EvDetailReturnSlot? returnSlot;
+
   @override
   State<EvDetailPage> createState() => _EvDetailPageState();
 }
 
+/// Where a detail page was left for a cast member's page: its loaded content,
+/// scroll offsets and the person opened, so Back lands on that same tile.
+class EvDetailReturnSlot {
+  ({DetailLogic logic, String personId, double offset, double castOffset})? _left;
+
+  void dispose() {
+    _left?.logic.dispose();
+    _left = null;
+  }
+}
+
 class _EvDetailPageState extends State<EvDetailPage> {
   final _versions = EvVersionPicker();
-  final _scroll = ScrollController();
+  late final ScrollController _scroll, _castScroll;
   final _playFocusNode = FocusNode(debugLabel: 'ev_detail_play');
+  final _castFocusNode = FocusNode(debugLabel: 'ev_detail_return_person');
+  DetailLogic? _returningLogic;
+  String? _returnPersonId;
   final _versionBtnKey = GlobalKey();
   final _subtitleBtnKey = GlobalKey();
   EvScope? _scope;
@@ -94,7 +112,12 @@ class _EvDetailPageState extends State<EvDetailPage> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_onScroll);
+    final slot = widget.returnSlot, left = slot?._left;
+    slot?._left = null;
+    _returningLogic = left?.logic;
+    _returnPersonId = left?.personId;
+    _scroll = ScrollController(initialScrollOffset: left?.offset ?? 0)..addListener(_onScroll);
+    _castScroll = ScrollController(initialScrollOffset: left?.castOffset ?? 0);
   }
 
   @override
@@ -133,6 +156,19 @@ class _EvDetailPageState extends State<EvDetailPage> {
     _logic?.removeListener(_onLogicChanged);
     _logic?.dispose();
     _resetUiForLoad(stopMedia: false);
+    final returning = _returningLogic;
+    _returningLogic = null;
+    if (returning != null) {
+      _logic = returning..addListener(_onLogicChanged);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !identical(_logic, returning)) return;
+        _onLogicChanged();
+        _onScroll();
+        unawaited(returning.refresh());
+        WidgetsBinding.instance.ensureVisualUpdate();
+      });
+      return;
+    }
     _logic = DetailLogic(services: services, itemId: widget.itemId)..addListener(_onLogicChanged);
     unawaited(_logic!.load());
   }
@@ -195,7 +231,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
               _scope?.shell.navLogic?.state.railMode.name == 'expanded') {
             return;
           }
-          _focusPrimaryPlay();
+          if (!_focusReturnPerson()) _focusPrimaryPlay();
         });
       }
       _scope?.stage
@@ -667,12 +703,27 @@ class _EvDetailPageState extends State<EvDetailPage> {
     return true;
   }
 
+  /// With a mouse the page just comes back scrolled; nothing lights up.
+  bool _focusReturnPerson() {
+    if (_returnPersonId == null ||
+        _castFocusNode.context == null ||
+        !_castFocusNode.canRequestFocus ||
+        !EvFocusModality.isKeyboardMode(context, listen: false)) {
+      return false;
+    }
+    _castFocusNode.requestFocus();
+    return true;
+  }
+
   @override
   void dispose() {
     _scope?.shell.unregisterPrimaryActionFocus(this);
     _playFocusNode.dispose();
+    _castFocusNode.dispose();
+    _castScroll.dispose();
     _logic?.removeListener(_onLogicChanged);
-    _logic?.dispose();
+    // A page left for a cast member hands its logic to the slot.
+    if (!identical(widget.returnSlot?._left?.logic, _logic)) _logic?.dispose();
     _logic = null;
     _attachedImmersion?.removeListener(_onImmersionChanged);
     _attachedImmersion = null;
@@ -744,6 +795,19 @@ class _EvDetailPageState extends State<EvDetailPage> {
       return;
     }
     _scope?.shell.onOpenPerson?.call(credit.id, name: credit.name, roleHint: credit.role, sourceItem: source);
+  }
+
+  void _openCastPerson(PersonCredit credit) {
+    final logic = _logic, slot = widget.returnSlot;
+    if (logic != null && slot != null && credit.id.isNotEmpty) {
+      slot._left = (
+        logic: logic,
+        personId: credit.id,
+        offset: _scroll.hasClients ? _scroll.offset : 0,
+        castOffset: _castScroll.hasClients ? _castScroll.offset : 0,
+      );
+    }
+    _openPerson(credit);
   }
 
   void _openWall(WallQuery query, {String? title}) {
@@ -1179,7 +1243,13 @@ class _EvDetailPageState extends State<EvDetailPage> {
               );
             },
           ),
-        EvDetailPeopleShelf(people: state.people, onOpenPerson: _openPerson),
+        EvDetailPeopleShelf(
+          people: state.people,
+          onOpenPerson: _openCastPerson,
+          controller: _castScroll,
+          focusPersonId: _returnPersonId,
+          personFocusNode: _castFocusNode,
+        ),
         EvDetailFactsSection(
           detail: d,
           people: state.people,
