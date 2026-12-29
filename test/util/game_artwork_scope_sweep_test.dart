@@ -1,11 +1,15 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/util/game_artwork_cache.dart';
 import 'package:moonfin/util/image_cache_index.dart';
 import 'package:moonfin/util/tv_image_cache_io.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+// Comes with flutter_cache_manager, which keeps its index in it on a Mac.
+// ignore: depend_on_referenced_packages
+import 'package:sqflite/sqflite.dart';
 
 /// Lets [clearImageDiskCache] see a controlled temporary directory.
 class _FakePathProvider extends PathProviderPlatform
@@ -22,7 +26,36 @@ class _FakePathProvider extends PathProviderPlatform
       '${root.path}/support';
 }
 
+/// The cache manager keeps its index in sqflite on a Mac and in a JSON file on
+/// Linux. A unit test has no sqflite plugin, so a Mac host needs an empty index
+/// here or every clear throws before it reaches the directories under test.
+void _useEmptySqfliteIndex(Directory root) {
+  const channel = MethodChannel('com.tekartik.sqflite');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    return switch (call.method) {
+      'getDatabasesPath' => root.path,
+      'openDatabase' => 1,
+      // The schema version the cache manager expects, so it creates nothing.
+      'query' when '${call.arguments['sql']}'.contains('user_version') => [
+        {'user_version': 3},
+      ],
+      'query' => <Object?>[],
+      'update' => 0,
+      _ => null,
+    };
+  });
+  databaseFactoryOrNull = databaseFactorySqflitePlugin;
+  addTearDown(() {
+    databaseFactoryOrNull = null;
+    messenger.setMockMethodCallHandler(channel, null);
+  });
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late Directory root;
   final now = DateTime(2026, 1, 1, 12);
 
@@ -139,6 +172,7 @@ void main() {
       final originalPathProvider = PathProviderPlatform.instance;
       PathProviderPlatform.instance = _FakePathProvider(root);
       addTearDown(() => PathProviderPlatform.instance = originalPathProvider);
+      _useEmptySqfliteIndex(root);
 
       // Live manager, as browsing a game system would create.
       gameArtworkCacheManagerForScope('library/Arcade');
