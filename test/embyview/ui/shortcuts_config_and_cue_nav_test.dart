@@ -357,6 +357,21 @@ void main() {
         ),
         isNull,
       );
+      // The list and the delete mark also work in the player.
+      expect(
+        const ShortcutBindings.defaults().findConflict(
+          ShortcutAction.markForDeletion,
+          ShortcutBinding.key(LogicalKeyboardKey.keyN),
+        ),
+        ShortcutAction.nextEpisode,
+      );
+      expect(
+        const ShortcutBindings.defaults().findConflict(
+          ShortcutAction.nextEpisode,
+          ShortcutBinding.key(LogicalKeyboardKey.backspace, meta: true),
+        ),
+        ShortcutAction.markForDeletion,
+      );
 
       // Clear conflict on replace
       final replaced = reopened.current.shortcuts.withBinding(

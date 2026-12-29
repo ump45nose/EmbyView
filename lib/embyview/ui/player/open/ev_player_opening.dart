@@ -346,7 +346,8 @@ class _EvPlayerOpeningOverlayState extends State<EvPlayerOpeningOverlay>
       child: AnimatedOpacity(
         key: const Key('ev_player_opening'),
         opacity: _hidden ? 0.0 : 1.0,
-        duration: const Duration(milliseconds: 800),
+        // It leaves gently but comes at once: the old picture is already gone.
+        duration: _hidden ? const Duration(milliseconds: 800) : Duration.zero,
         curve: EvCurves.soft,
         child: ColoredBox(
           color: _kBlack,

@@ -292,6 +292,7 @@ class _EvWallPageState extends State<EvWallPage> {
       _scope!.shell.unregisterWallScrollHooks(this);
       _scope!.shell.unregisterPrimaryActionFocus(this);
       _scope!.shell.unregisterPickList(this);
+      _scope!.shell.unregisterWall(this);
     }
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
@@ -301,6 +302,7 @@ class _EvWallPageState extends State<EvWallPage> {
     // Walls stay mounted behind other pages; only the one on screen answers.
     if (visible) {
       scope.shell.registerPickList(this, toggle: _togglePickList, mark: _markInPickList);
+      scope.shell.registerWall(this, () => _logic);
     } else {
       scope.shell.unregisterPickList(this);
     }
@@ -419,6 +421,7 @@ class _EvWallPageState extends State<EvWallPage> {
     _scope?.shell.unregisterWallScrollHooks(this);
     _scope?.shell.unregisterPrimaryActionFocus(this);
     _scope?.shell.unregisterPickList(this);
+    _scope?.shell.unregisterWall(this);
     _pickFocusNode.dispose();
     _sortFocusNode.dispose();
     _filterFocusNode.dispose();
@@ -1020,7 +1023,7 @@ class _EvWallPageState extends State<EvWallPage> {
                     right: scale.rem(1.125),
                     bottom: scale.rem(1.125),
                     width: math.min(scale.rem(25), vw * 0.6),
-                    child: _EvPickListPresence(
+                    child: EvPickListPresence(
                       child: _pickListOpen && total > 0
                           ? KeyedSubtree(
                               key: ObjectKey(state.info),
@@ -1028,8 +1031,8 @@ class _EvWallPageState extends State<EvWallPage> {
                                 key: _pickListKey,
                                 source: logic,
                                 initialIndex: _firstShownIndex(),
-                                onPlay: (card, target) => unawaited(
-                                  EvPlayer.open(context, target, art: card.art),
+                                onPlay: (card, target, _) => unawaited(
+                                  EvPlayer.open(context, target, art: card.art, wall: logic),
                                 ),
                                 onOpen: (card) => _openCard(card, Rect.zero),
                                 onClose: _closePickList,
@@ -1455,35 +1458,6 @@ class _WallCardPlaceholder extends StatelessWidget {
           child: DecoratedBox(decoration: BoxDecoration(color: theme.fill, borderRadius: BorderRadius.circular(scale.rem(0.3125)))),
         ),
       ],
-    );
-  }
-}
-
-/// Slides the pick list in from the right edge and back out.
-class _EvPickListPresence extends StatelessWidget {
-  const _EvPickListPresence({required this.child});
-
-  final Widget? child;
-
-  @override
-  Widget build(BuildContext context) {
-    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    return IgnorePointer(
-      ignoring: child == null,
-      child: AnimatedSwitcher(
-        duration: still ? Duration.zero : const Duration(milliseconds: 240),
-        reverseDuration: still ? Duration.zero : const Duration(milliseconds: 160),
-        switchInCurve: EvCurves.out,
-        switchOutCurve: EvCurves.soft,
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: Tween(begin: const Offset(0.12, 0), end: Offset.zero).animate(animation),
-            child: child,
-          ),
-        ),
-        child: child,
-      ),
     );
   }
 }

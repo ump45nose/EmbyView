@@ -540,7 +540,7 @@ void main() {
     expect(logic.state.canSelectEpisodes, isFalse);
     await logic.playNext();
     expect(session.nexts, 1);
-    expect(session.finished, isTrue);
+    expect(session.finished, isFalse, reason: 'a film skipped half way is not watched');
 
     session.push(snap(card: first, next: next, credits: CreditsPromptState.countingDown));
     final manualRun = logic.state.creditsRun;

@@ -87,6 +87,7 @@ class EvPlayerMenuDelegate {
     this.closePlayer,
     this.isFailed,
     this.markForDeletion,
+    this.togglePickList,
   });
 
   final VoidCallback togglePlayPause;
@@ -103,6 +104,7 @@ class EvPlayerMenuDelegate {
   final VoidCallback? closePlayer;
   final bool Function()? isFailed;
   final bool Function()? markForDeletion;
+  final bool Function()? togglePickList;
 
   bool dispatch(String action) {
     if (isFailed?.call() == true && action != EvMenuAction.toggleFullscreen) {

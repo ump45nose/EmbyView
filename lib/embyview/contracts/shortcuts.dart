@@ -384,13 +384,13 @@ final List<ShortcutActionSpec> evShortcutActionSpecs = List.unmodifiable([
   ShortcutActionSpec(
     action: ShortcutAction.previousEpisode,
     scope: ShortcutScope.playback,
-    label: '上一集',
+    label: '上一集 / 上一部',
     defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyN, shift: true),
   ),
   ShortcutActionSpec(
     action: ShortcutAction.nextEpisode,
     scope: ShortcutScope.playback,
-    label: '下一集',
+    label: '下一集 / 下一部',
     defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyN),
   ),
   ShortcutActionSpec(
@@ -545,7 +545,7 @@ final List<ShortcutActionSpec> evShortcutActionSpecs = List.unmodifiable([
     action: ShortcutAction.togglePickList,
     scope: ShortcutScope.browse,
     label: '片单',
-    subtitle: '在影视墙右侧列出片名，挑片时用',
+    subtitle: '在影视墙和播放时列出片名；播剧集时打开选集',
     defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyL, meta: true),
   ),
   ShortcutActionSpec(
@@ -631,13 +631,25 @@ class ShortcutBindings {
     return aPlayer && bPlayer;
   }
 
+  /// Browse actions the player answers to as well.
+  static const _alsoInPlayer = {
+    ShortcutAction.togglePickList,
+    ShortcutAction.markForDeletion,
+  };
+
+  static bool _actionsConflict(ShortcutAction a, ShortcutAction b) {
+    final aScope = shortcutActionSpec(a).scope, bScope = shortcutActionSpec(b).scope;
+    return scopesConflict(aScope, bScope) ||
+        (_alsoInPlayer.contains(a) && bScope != ShortcutScope.browse) ||
+        (_alsoInPlayer.contains(b) && aScope != ShortcutScope.browse);
+  }
+
   /// Returns another action in the same conflict domain currently bound to
   /// [candidate], or `null` if there is no conflict.
   ShortcutAction? findConflict(ShortcutAction action, ShortcutBinding candidate) {
-    final targetScope = shortcutActionSpec(action).scope;
     for (final spec in evShortcutActionSpecs) {
       if (spec.action == action) continue;
-      if (!scopesConflict(targetScope, spec.scope)) continue;
+      if (!_actionsConflict(action, spec.action)) continue;
       if (bindingFor(spec.action) == candidate) {
         return spec.action;
       }
@@ -709,10 +721,9 @@ class ShortcutBindings {
   }) {
     final next = Map<ShortcutAction, ShortcutBinding?>.of(overrides);
     if (clearConflicts && binding != null) {
-      final targetScope = shortcutActionSpec(action).scope;
       for (final spec in evShortcutActionSpecs) {
         if (spec.action == action) continue;
-        if (!scopesConflict(targetScope, spec.scope)) continue;
+        if (!_actionsConflict(action, spec.action)) continue;
         if (bindingFor(spec.action) == binding) {
           next[spec.action] = null;
         }

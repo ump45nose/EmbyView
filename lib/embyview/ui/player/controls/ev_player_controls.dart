@@ -125,7 +125,9 @@ class EvPlayerControls extends StatefulWidget {
   /// Canonical widget key for each [PlayerBarButtonId].
   static Key keyForButton(PlayerBarButtonId id) => switch (id) {
     PlayerBarButtonId.playPause => const Key('ev_player_play_pause'),
+    PlayerBarButtonId.previousEpisode => const Key('ev_player_previous'),
     PlayerBarButtonId.nextEpisode => const Key('ev_player_next'),
+    PlayerBarButtonId.titles => const Key('ev_player_titles'),
     PlayerBarButtonId.information => const Key('ev_player_info'),
     PlayerBarButtonId.episodes => const Key('ev_player_episodes'),
     PlayerBarButtonId.chapters => const Key('ev_player_chapters'),
@@ -438,6 +440,10 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
         widget.onTogglePlay?.call();
       case PlayerBarButtonId.nextEpisode:
         widget.onPlayNext?.call();
+      // Offered only by a host that activates the buttons itself.
+      case PlayerBarButtonId.previousEpisode:
+      case PlayerBarButtonId.titles:
+        break;
       case PlayerBarButtonId.information:
         widget.onToggleInfo?.call();
       case PlayerBarButtonId.episodes:
@@ -540,8 +546,17 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
         primary = true;
       case PlayerBarButtonId.nextEpisode:
         icon = EvIcons.next;
-        semanticLabel = '下一集';
-        tooltip = sc.tooltipDotKey('下一集', ShortcutAction.nextEpisode);
+        semanticLabel = snap.item?.kind == MediaKind.movie ? '下一部' : '下一集';
+        tooltip = sc.tooltipDotKey(semanticLabel, ShortcutAction.nextEpisode);
+      case PlayerBarButtonId.previousEpisode:
+        icon = EvIcons.prev;
+        semanticLabel = snap.item?.kind == MediaKind.movie ? '上一部' : '上一集';
+        tooltip = sc.tooltipDotKey(semanticLabel, ShortcutAction.previousEpisode);
+      case PlayerBarButtonId.titles:
+        icon = EvIcons.list;
+        semanticLabel = '片单';
+        tooltip = sc.tooltipDotKey('片单', ShortcutAction.togglePickList);
+        highlighted = widget.panelOpen && widget.activePanelTab == 'titles';
       case PlayerBarButtonId.information:
         icon = EvIcons.info;
         semanticLabel = '影片信息';
@@ -551,7 +566,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
         icon = EvIcons.eps;
         label = button.showLabel ? epCode : null;
         semanticLabel = '选集';
-        tooltip = '选集';
+        tooltip = sc.tooltipDotKey('选集', ShortcutAction.togglePickList);
         highlighted = widget.sheetOpen && widget.activeSheetTab == 'episodes';
       case PlayerBarButtonId.chapters:
         icon = EvIcons.chapters;

@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/player_titles_logic.dart';
 import 'package:moonfin/embyview/logic/shared/deletion_marks.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
+import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_download_speed_overlays.dart';
 import 'package:moonfin/embyview/ui/wall/ev_pick_list.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_page.dart';
@@ -22,6 +26,27 @@ class _Listing implements WallListing {
     final end = math.min(cards.length, offset + limit);
     return Page(items: cards.sublist(offset, end), total: cards.length, nextOffset: end < cards.length ? end : null);
   }
+}
+
+class _OrderedListing extends _Listing implements OrderedWallListing {
+  _OrderedListing(super.cards);
+  @override
+  int? indexOf(String itemId) {
+    final index = cards.indexWhere((card) => card.id == itemId);
+    return index < 0 ? null : index;
+  }
+}
+
+class _ZoneData extends _Data implements TitleWallSource {
+  _ZoneData(super.cards, {this.lookup});
+  final Future<void>? lookup;
+  @override
+  Future<WallQuery?> titleWallFor(String itemId) async {
+    await lookup;
+    return _query;
+  }
+  @override
+  Future<WallListing> openWall(WallQuery query) async => _OrderedListing(cards);
 }
 
 class _Data implements EmbyViewData, DeletionQueueSource {
@@ -59,14 +84,27 @@ class _Session implements PlaybackSession {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _LiveSession implements PlaybackSession {
+class _LiveSession implements PlaybackSession, PlaybackTitleControl {
   _LiveSession(MediaCard card) : snapshot = _of(card, 1);
-  static PlaybackSnapshot _of(MediaCard card, int generation) => PlaybackSnapshot(
+  final asked = <PlayTarget>[];
+  final gone = <String>{};
+  (String, List<String>)? queued;
+  bool holdTitles = false;
+  @override
+  Future<void> queueTitles(String itemId, List<String> ids) async => queued = (itemId, ids);
+  @override
+  Future<void> playTitle(PlayTarget target) async {
+    asked.add(target);
+    if (gone.contains(target.itemId)) throw const EmbyViewFailure('没有找到影片');
+    if (!holdTitles) show(_film(int.parse(target.itemId.substring(1))));
+  }
+
+  static PlaybackSnapshot _of(MediaCard card, int generation, {bool started = true}) => PlaybackSnapshot(
     generation: generation,
     target: PlayTarget(itemId: card.id),
     item: card,
     phase: PlaybackPhase.playing,
-    firstFrameLatency: Duration.zero,
+    firstFrameLatency: started ? Duration.zero : null,
     duration: const Duration(hours: 2),
   );
   final changesController = StreamController<PlaybackSnapshot>.broadcast(sync: true);
@@ -76,7 +114,8 @@ class _LiveSession implements PlaybackSession {
   Stream<PlaybackSnapshot> get changes => changesController.stream;
   @override
   Widget videoSurface({Key? key}) => ColoredBox(key: key, color: const Color(0xFF101014));
-  void show(MediaCard card) => changesController.add(snapshot = _of(card, snapshot.generation + 1));
+  void show(MediaCard card, {bool started = true}) =>
+      changesController.add(snapshot = _of(card, snapshot.generation + 1, started: started));
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       invocation.isMethod ? Future<void>.value() : super.noSuchMethod(invocation);
@@ -181,8 +220,10 @@ Future<({EvShellController shell, _Data data, _Playback playback})> _pump(
   return (shell: shell, data: data, playback: playback);
 }
 
-Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
+Future<void> _press(WidgetTester tester, LogicalKeyboardKey key, {bool shift = false}) async {
+  if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
   await tester.sendKeyEvent(key);
+  if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump();
@@ -213,6 +254,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     final target = app.playback.opened.single;
+    expect(EvPlayerTitles.maybeOf(tester.element(find.text('player', skipOffstage: false))), isNotNull);
     expect(target.itemId, 'm0');
     expect(target.queueItemIds.take(3), ['m0', 'm2', 'm3'], reason: 'marked titles are left out');
     expect(target.queueItemIds, hasLength(20));
@@ -304,6 +346,257 @@ void main() {
     expect(data.queued, {'m0', 'm3'});
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  group('in the player', () {
+    Future<({EvShellController shell, _Data data, _LiveSession session, PlayerTitlesLogic titles})> pumpPlayer(
+      WidgetTester tester, {
+      int playing = 100,
+      Future<void>? lookup,
+      ShortcutBindings shortcuts = const ShortcutBindings.defaults(),
+      CardArtwork? art,
+    }) async {
+      tester.view
+        ..physicalSize = _size
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final data = _ZoneData([for (var i = 0; i < 300; i++) _film(i)], lookup: lookup);
+      final services = EmbyViewServices(
+        preferences: _Preferences(), accounts: _Accounts(), sessionId: 's', data: data,
+      );
+      final session = _LiveSession(_film(playing));
+      final titles = PlayerTitlesLogic(services: services);
+      final shell = EvShellController(initial: const EvHomeDestination());
+      await tester.pumpWidget(
+        WidgetsApp(
+          color: const Color(0xFF000000),
+          pageRouteBuilder: <T>(settings, builder) =>
+              PageRouteBuilder<T>(settings: settings, pageBuilder: (c, _, _) => builder(c)),
+          home: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            child: EvDeletionScope(
+              marks: DeletionMarks.of(services),
+              child: EvPlayerTitles(
+                titles: titles,
+                child: EvPlayerPage(
+                  session: session,
+                  art: art,
+                  preferences: () => LocalPreferences(shortcuts: shortcuts),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      addTearDown(() async {
+        titles.dispose();
+        shell.dispose();
+        await session.changesController.close();
+      });
+      return (shell: shell, data: data, session: session, titles: titles);
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    }
+
+    testWidgets('N and ⇧N step through the zone of a film opened elsewhere', (tester) async {
+      final app = await pumpPlayer(tester);
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.session.asked.last.itemId, 'm101');
+      expect(app.session.queued?.$1, 'm101');
+      expect(app.session.queued?.$2.take(2), ['m102', 'm103']);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await _press(tester, LogicalKeyboardKey.keyN);
+      await _press(tester, LogicalKeyboardKey.keyN);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      expect(app.session.asked.map((t) => t.itemId), ['m101', 'm100', 'm99']);
+      // Presses while a title is still loading count from the one asked for.
+      app.session.holdTitles = true;
+      for (var i = 0; i < 3; i++) {
+        await _press(tester, LogicalKeyboardKey.keyN);
+      }
+      expect(app.session.asked.last.itemId, 'm102');
+      await close(tester);
+    });
+
+    testWidgets('the artwork the player opened with stays with that film', (tester) async {
+      const art = CardArtwork(poster: ArtworkPlan(fallbackTitle: '影片 100'));
+      final app = await pumpPlayer(tester, art: art);
+      CardArtwork? shown() => tester.widget<EvPlayerControls>(find.byType(EvPlayerControls)).art;
+      CardArtwork? opening() => tester.widget<EvPlayerOpeningOverlay>(find.byType(EvPlayerOpeningOverlay)).art;
+      expect((shown(), opening()), (art, art));
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.session.snapshot.item?.id, 'm101');
+      expect((shown(), opening()), (null, null), reason: 'the new film brings its own');
+      app.session.show(_film(100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((shown(), opening()), (art, art));
+      await close(tester);
+    });
+
+    testWidgets('a title that is gone from the server is stepped over', (tester) async {
+      final app = await pumpPlayer(tester);
+      app.session.gone.add('m101');
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(find.text('没有找到影片'), findsOneWidget);
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.session.asked.map((t) => t.itemId), ['m101', 'm102']);
+      await close(tester);
+    });
+
+    testWidgets('what plays by itself follows later marks and pages', (tester) async {
+      final app = await pumpPlayer(tester, playing: 98);
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.session.queued?.$2.first, 'm100');
+      unawaited(DeletionMarks.of(EmbyViewServices(
+        preferences: _Preferences(), accounts: _Accounts(), sessionId: 's', data: app.data,
+      ))!.toggle(_film(100)));
+      await tester.pump();
+      expect(app.session.queued?.$1, 'm99');
+      expect(app.session.queued?.$2.first, 'm101');
+      // The last title of a page goes on to the next page.
+      for (final end in [119, 179, 239]) {
+        app.session.show(_film(end - 1));
+        await tester.pump(const Duration(milliseconds: 100));
+        await _press(tester, LogicalKeyboardKey.keyN);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(app.session.queued?.$1, 'm$end');
+        expect(app.session.queued?.$2.first, 'm${end + 1}');
+        expect(app.session.queued?.$2, hasLength(19));
+      }
+      await close(tester);
+    });
+
+    testWidgets('there and straight back still plays the next one by itself', (tester) async {
+      final app = await pumpPlayer(tester);
+      await _press(tester, LogicalKeyboardKey.keyN);
+      await _press(tester, LogicalKeyboardKey.keyN, shift: true);
+      expect(app.session.queued?.$2.first, 'm101');
+      app.session.holdTitles = true;
+      // The other film took the queue over, with or without having shown.
+      for (final shown in [true, false]) {
+        await _press(tester, LogicalKeyboardKey.keyN);
+        if (shown) app.session.show(_film(101), started: false);
+        app.session.queued = null;
+        await _press(tester, LogicalKeyboardKey.keyN, shift: true);
+        if (shown) {
+          app.session
+            ..show(_film(100), started: false)
+            ..show(_film(100));
+        }
+        await tester.pump();
+        expect(app.session.queued?.$1, 'm100', reason: 'shown: $shown');
+        expect(app.session.queued?.$2.first, 'm101', reason: 'shown: $shown');
+      }
+      await close(tester);
+    });
+
+    testWidgets('choosing the running film takes back a switch still loading', (tester) async {
+      final app = await pumpPlayer(tester);
+      app.session.holdTitles = true;
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.titles.switching, isTrue);
+      expect(app.shell.handleMenuAction(EvMenuAction.pickList), isTrue);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(const ValueKey('ev_pick_m100')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(app.session.asked.map((t) => t.itemId), ['m101', 'm100']);
+      expect(app.titles.switching, isFalse);
+      await close(tester);
+    });
+
+    testWidgets('a key the player uses never marks for deletion', (tester) async {
+      final app = await pumpPlayer(
+        tester,
+        shortcuts: ShortcutBindings.fromOverrides({
+          ShortcutAction.markForDeletion: ShortcutBinding.key(LogicalKeyboardKey.keyN),
+        }),
+      );
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.data.queued, isEmpty);
+      expect(app.session.asked.single.itemId, 'm101');
+      await close(tester);
+    });
+
+    testWidgets('⌘L while the list is still loading opens it once it is there', (tester) async {
+      final lookup = Completer<void>();
+      await pumpPlayer(tester, lookup: lookup.future);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(find.text('正在载入片单'), findsOneWidget);
+      expect(find.byKey(const Key('ev_pick_list')), findsNothing);
+      lookup.complete();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_pick_list')), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('both buttons and the list button are on the bar; the ends have none', (tester) async {
+      final app = await pumpPlayer(tester, playing: 0);
+      expect(app.titles.previous, isNull);
+      expect(app.titles.next?.id, 'm1');
+      expect(app.shell.handleMenuAction(EvMenuAction.nextEpisode), isTrue);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: const Offset(300, 300));
+      await pointer.moveTo(const Offset(320, 320));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_player_previous')), findsOneWidget);
+      expect(find.byKey(const Key('ev_player_next')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ev_player_titles')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_pick_list')), findsOneWidget);
+      await pointer.removePointer();
+      await close(tester);
+    });
+
+    testWidgets('the list opens at the playing film, marks, and plays the chosen one in place', (tester) async {
+      final app = await pumpPlayer(tester);
+      // The keys themselves: under the player the shell does not hear them.
+      Future<void> command(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      }
+      Future<void> toggle() async {
+        await command(LogicalKeyboardKey.keyL);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+      }
+
+      await toggle();
+      final playing = find.byKey(const ValueKey('ev_pick_m100'));
+      expect(find.descendant(of: playing, matching: find.byKey(const ValueKey('ev_pick_playing'))), findsOneWidget);
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      await command(LogicalKeyboardKey.backspace);
+      await tester.pump();
+      expect(app.data.queued, {'m101'}, reason: 'the chosen title, not the playing one');
+      await _press(tester, LogicalKeyboardKey.enter);
+      expect(app.session.asked.single.itemId, 'm102');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('ev_pick_list')), findsNothing);
+      expect(app.titles.previous?.id, 'm100', reason: 'marked titles are stepped over');
+
+      await toggle();
+      await _press(tester, LogicalKeyboardKey.escape);
+      expect(find.byKey(const Key('ev_pick_list')), findsNothing);
+      expect(find.byType(EvPlayerPage), findsOneWidget);
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.session.asked.last.itemId, 'm103', reason: 'keys work again after closing');
+      await close(tester);
+    });
   });
 
   testWidgets('a short pause after a skip is not reported as buffering', (tester) async {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:playback_core/playback_core.dart';
@@ -527,7 +528,7 @@ class MoonfinPlaybackAdapter implements EmbyViewPlayback {
   }();
 }
 
-class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, PlaybackSubtitleInput {
+class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, PlaybackTitleControl, PlaybackSubtitleInput {
   MoonfinPlaybackSession._(this._owner, this._target)
     : _snapshot = PlaybackSnapshot(generation: 0, target: _target),
       _animeRequested = _owner.anime4k,
@@ -626,6 +627,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
   Future<void>? _adjacentLoad;
   int _adjacentEpoch = 0;
   Future<void>? _nextSwitch;
+  int _titleTurn = 0, _titleSwitches = 0, _queueTurn = 0;
   MediaQuality? _quality;
   late VideoZoomMode _zoomMode = _owner.preferences?.call().videoZoomMode ?? VideoZoomMode.fit;
   PlaybackStats? _stats;
@@ -667,6 +669,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
 
   Future<void> _runStart({Duration? startPosition}) async {
     _bind();
+    final titleTurn = _titleTurn;
     try {
       await _owner.subtitleMemory?.ensureLoaded();
       // EmbyView: choose local metadata before any online item/queue fetch.
@@ -685,16 +688,8 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
         // Keep the queue local instead of asking Emby for its series.
       } else if (_target.queueItemIds.length > 1) {
         try {
-          final response = await _owner.client.itemsApi.getItems(
-            ids: _target.queueItemIds,
-            fields: 'MediaSources,MediaStreams,Chapters,Path,UserData,Overview,RunTimeTicks,ProductionYear,CommunityRating,BackdropImageTags',
-            enableUserData: true,
-          );
+          final byId = await _queueItems(_target.queueItemIds);
           if (!_current) return;
-          final byId = <String, Map<String, dynamic>>{
-            for (final item in (response['Items'] as List? ?? []).whereType<Map>())
-              playbackItemId(item): Map<String, dynamic>.from(item),
-          };
           byId[_target.itemId] = raw;
           final ordered = <Map<String, dynamic>>[
             for (final qid in _target.queueItemIds)
@@ -729,7 +724,8 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
           /* Current episode can play when next-up is unavailable. */
         }
       }
-      if (!_current) return;
+      // Another title may have been chosen while the queue was loading.
+      if (!_current || titleTurn != _titleTurn) return;
       _navigationTime = _intent.elapsed;
       await _manager.playItems(
         queue,
@@ -2351,6 +2347,66 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     if (index == _manager.queueService.currentIndex) return true;
     await _control(() => _manager.playFromQueue(index));
     return true;
+  }
+
+  @override
+  Future<void> playTitle(PlayTarget target) async {
+    if (!_current) return;
+    final turn = ++_titleTurn;
+    // Stepping away and straight back leaves the running title alone.
+    if (target.itemId == _target.itemId && _titleSwitches == 0) return;
+    bool current() => _current && turn == _titleTurn;
+    final raw = await _owner.client.itemsApi.getItem(target.itemId);
+    if (!current()) return;
+    ++_titleSwitches;
+    try {
+      await _control(() => _manager.playItems(
+        [raw],
+        startPosition:
+            target.startAt ?? ticks((raw['UserData'] as Map?)?['PlaybackPositionTicks']) ?? Duration.zero,
+        mediaSourceId: target.mediaSourceId,
+        carryTrackSelections: true,
+      ));
+    } catch (error) {
+      if (current()) _fail('openFailed', error: error);
+    } finally {
+      --_titleSwitches;
+    }
+  }
+
+  @override
+  Future<void> queueTitles(String itemId, List<String> ids) async {
+    final turn = ++_queueTurn;
+    final queue = _manager.queueService;
+    bool current() => _current && turn == _queueTurn && playbackItemId(queue.currentItem) == itemId;
+    if (!current()) return;
+    final rows = <String, dynamic>{for (final item in queue.items) playbackItemId(item): item};
+    if (listEquals([for (final item in queue.items.skip(queue.currentIndex + 1)) playbackItemId(item)], ids)) return;
+    void apply() {
+      final index = queue.currentIndex;
+      queue.setQueue([...queue.items.take(index + 1), for (final id in ids) ?rows[id]], startIndex: index);
+    }
+
+    final missing = [for (final id in ids) if (!rows.containsKey(id)) id];
+    if (missing.isNotEmpty) {
+      // What left the list must not play, however long the rest takes to load.
+      apply();
+      rows.addAll(await _queueItems(missing));
+      if (!current()) return;
+    }
+    apply();
+  }
+
+  Future<Map<String, Map<String, dynamic>>> _queueItems(List<String> ids) async {
+    final response = await _owner.client.itemsApi.getItems(
+      ids: ids,
+      fields: 'MediaSources,MediaStreams,Chapters,Path,UserData,Overview,RunTimeTicks,ProductionYear,CommunityRating,BackdropImageTags',
+      enableUserData: true,
+    );
+    return {
+      for (final item in (response['Items'] as List? ?? []).whereType<Map>())
+        playbackItemId(item): Map<String, dynamic>.from(item),
+    };
   }
 
   Future<void> _control(Future<void> Function() action) async {

@@ -483,6 +483,17 @@ abstract interface class PlaybackQueueControl {
   Future<bool> playEpisode(String itemId);
 }
 
+/// Optional capability: moves on to another title inside the running session.
+/// A newer call replaces one still loading, and the title left behind keeps its
+/// watched state.
+abstract interface class PlaybackTitleControl {
+  Future<void> playTitle(PlayTarget target);
+
+  /// Makes [ids] what plays by itself after [itemId], in place of what was
+  /// queued. Does nothing once another title is playing.
+  Future<void> queueTitles(String itemId, List<String> ids);
+}
+
 abstract interface class ImmersionPlayback {
   Future<void> showMutedVideo(PreviewRef? video);
   Widget videoSurface({Key? key});

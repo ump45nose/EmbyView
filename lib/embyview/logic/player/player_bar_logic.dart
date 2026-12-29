@@ -15,9 +15,11 @@ enum PlayerBarButtonKind { action, popup, drawer, sidePanel }
 
 enum PlayerBarButtonId {
   playPause,
+  previousEpisode,
   nextEpisode,
   information,
   episodes,
+  titles,
   chapters,
   people,
   more,
@@ -75,10 +77,17 @@ PlayerBarButtons playerBarButtons({
   required bool learningMode,
   bool pictureInPictureSupported = true,
   bool canDelete = false,
+  bool hasPreviousItem = false,
+  bool hasTitles = false,
 }) {
   const action = PlayerBarButtonKind.action;
   const popup = PlayerBarButtonKind.popup;
   const drawer = PlayerBarButtonKind.drawer;
+  // Changing titles stays one press away, so learning mode does not fold it.
+  const titles = PlayerBarButton(
+    PlayerBarButtonId.titles,
+    PlayerBarButtonKind.sidePanel,
+  );
   final drawers = [
     if (canSelectEpisodes)
       const PlayerBarButton(
@@ -98,12 +107,15 @@ PlayerBarButtons playerBarButtons({
     left: [
       if (size != PlayerBarSize.phone)
         const PlayerBarButton(PlayerBarButtonId.playPause, action),
+      if (hasPreviousItem && size != PlayerBarSize.phone)
+        const PlayerBarButton(PlayerBarButtonId.previousEpisode, action),
       if (hasNextItem)
         const PlayerBarButton(PlayerBarButtonId.nextEpisode, action),
       if (size != PlayerBarSize.phone)
         const PlayerBarButton(PlayerBarButtonId.information, action),
       if (canDelete && !learningMode && size != PlayerBarSize.phone)
         const PlayerBarButton(PlayerBarButtonId.delete, action),
+      if (hasTitles) titles,
       if (learningMode && drawers.isNotEmpty)
         const PlayerBarButton(PlayerBarButtonId.more, action)
       else
@@ -167,6 +179,7 @@ final class PlayerBarLogic {
     required this.onButton,
     required this.onExit,
     this.onCloseOverlay,
+    this.onStep,
     this.autoHideDelay = const Duration(seconds: 3),
   }) : _session = session,
        _snapshot = session.snapshot {
@@ -178,6 +191,10 @@ final class PlayerBarLogic {
   final FutureOr<void> Function(PlayerBarButton button) onButton;
   final FutureOr<void> Function() onExit;
   final FutureOr<void> Function(PlayerBarOverlay overlay)? onCloseOverlay;
+
+  /// Moves to the item before (-1) or after (1). Without it the session's own
+  /// queue decides.
+  final FutureOr<void> Function(int delta)? onStep;
   final Duration autoHideDelay;
   final _changes = StreamController<PlayerBarState>.broadcast(sync: true);
   late final StreamSubscription<PlaybackSnapshot> _subscription;
@@ -409,8 +426,10 @@ final class PlayerBarLogic {
     switch (button.id) {
       case PlayerBarButtonId.playPause:
         await _togglePlayback();
+      case PlayerBarButtonId.previousEpisode:
+        await onStep?.call(-1);
       case PlayerBarButtonId.nextEpisode:
-        await _session.playNext();
+        await (onStep == null ? _session.playNext() : onStep!(1));
       case PlayerBarButtonId.more:
         _set(expanded: true);
       case PlayerBarButtonId.information:

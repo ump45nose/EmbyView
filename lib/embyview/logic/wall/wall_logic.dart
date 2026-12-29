@@ -472,6 +472,16 @@ final class WallLogic extends ChangeNotifier {
     return items != null && local < items.length ? items[local] : null;
   }
 
+  /// Where a title sits, when its page is loaded or the order is fixed.
+  int? indexOf(String itemId) {
+    for (final MapEntry(key: page, value: cards) in state.pages.entries) {
+      final local = cards.indexWhere((card) => card.id == itemId);
+      if (local >= 0) return page * pageSize + local;
+    }
+    final listing = _listing;
+    return listing is OrderedWallListing ? listing.indexOf(itemId) : null;
+  }
+
   static const maxQueuedTitles = 20;
 
   /// What playing the title at [index] from the pick list opens: a film goes
