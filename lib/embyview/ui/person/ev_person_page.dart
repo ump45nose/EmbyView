@@ -411,12 +411,14 @@ class _EvPersonPageState extends State<EvPersonPage> {
                                 style: t.displayStyle(s.font(isBig ? 2.5 : 4.5), color: t.ink, height: 1.05),
                               ),
                             ),
-                            SizedBox(width: s.rem(isBig ? 1.25 : 1.5)),
-                            EvToggleIconButton.favorite(
-                              key: const Key('ev_person_favorite'),
-                              value: state.favorite,
-                              onChanged: (_) => unawaited(_logic?.toggleFavorite()),
-                            ),
+                            if (state.favoriteKnown) ...[
+                              SizedBox(width: s.rem(isBig ? 1.25 : 1.5)),
+                              EvToggleIconButton.favorite(
+                                key: const Key('ev_person_favorite'),
+                                value: state.favorite,
+                                onChanged: (_) => unawaited(_logic?.toggleFavorite()),
+                              ),
+                            ],
                           ],
                         ),
                         if (state.actionError case final message?) ...[

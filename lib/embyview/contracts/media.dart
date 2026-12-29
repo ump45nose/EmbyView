@@ -430,7 +430,10 @@ class PersonDetail {
   final String? birthPlace;
   final String? overview;
   final List<PersonWork> works;
-  final bool favorite;
+
+  /// Null when the server could not be asked, so the page does not claim that
+  /// a favorite person is not one.
+  final bool? favorite;
 }
 
 /// Returns the ordered list of distinct roles actually present in [works].

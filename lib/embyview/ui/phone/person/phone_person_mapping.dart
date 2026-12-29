@@ -131,6 +131,7 @@ PhonePersonState mapPhonePersonState({
     singleWorkHint: singleWorkHint,
     downloadBadge: downloadBadge,
     favorite: favorite,
+    favoriteKnown: person.favorite != null,
     actionError: actionError,
   );
 }
