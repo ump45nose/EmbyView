@@ -1142,6 +1142,7 @@ void main() {
     for (final corrupt in [false, true]) {
       final lateClaim = evidence.endsWith('before retry');
       if (lateClaim && !corrupt) continue;
+      final unicode = evidence.endsWith('Unicode form');
       test('Mac original leaves ${corrupt ? 'bad' : 'complete'} file untouched: $evidence', () async {
         debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -1151,7 +1152,6 @@ void main() {
         final job = (await current.beginJob('ep'))!;
         final dir = await job.directory(root).create(recursive: true);
         final original = corrupt ? [0, 1, 2, 3] : mediaBytes;
-        final unicode = evidence.endsWith('Unicode form');
         final file = File('${dir.path}/${unicode ? 'Caf\u00e9' : 'Fixture'}.mkv')..writeAsBytesSync(original);
         final linked = Link('${root.path}/linked');
         if (evidence.endsWith('linked folder')) linked.createSync(dir.path);
@@ -1235,7 +1235,11 @@ void main() {
         expect(pluginStorage.records, foreignTasks);
         expect((await db.select(db.phonePlaybackRecords).get()).where((r) => r.userId == 'a'), foreignRows);
         if (otherServer) expect(await other.getItem('ep'), foreignDevice);
-      });
+      }, skip: unicode && !Platform.isMacOS
+          // The code asks the filesystem, and only APFS and HFS+ answer that
+          // both spellings are one file. Elsewhere they are two files, so the
+          // foreign row claims nothing and there is no conflict to test.
+          ? 'only a Mac filesystem treats both Unicode forms as one file' : null);
     }
   }
 
