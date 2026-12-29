@@ -391,7 +391,7 @@ class _EvScreensaverHostState extends State<EvScreensaverHost> {
     super.didUpdateWidget(old);
     if (!identical(old.shell, widget.shell)) {
       old.shell?..removeListener(_syncModal)..modalBlockListenable.removeListener(_syncModal)..setScreensaverActive(false);
-      widget.shell?..addListener(_syncModal)..modalBlockListenable.addListener(_syncModal)..setScreensaverActive(_saverActive);
+      widget.shell?..addListener(_syncModal)..modalBlockListenable.addListener(_syncModal)..setScreensaverActive(_saverActive)..onWakeScreensaver = _wake;
     }
     if (!identical(old.services, widget.services) ||
         old.services.sessionId != widget.services.sessionId ||
@@ -423,7 +423,7 @@ class _EvScreensaverHostState extends State<EvScreensaverHost> {
   void _handleActivated() {
     _preSaverFocus = FocusManager.instance.primaryFocus;
     _wasActive = true;
-    widget.shell?.setScreensaverActive(true);
+    widget.shell?..setScreensaverActive(true)..onWakeScreensaver = _wake;
     unawaited(widget.immersion?.stopAll());
   }
 

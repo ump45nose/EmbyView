@@ -243,6 +243,7 @@ class EvShellController extends ChangeNotifier {
   VoidCallback? onToggleCommandPalette, onGoHome, onRetryHome;
   FutureOr<void> Function()? onRetryConnection;
   bool Function()? onBack;
+  VoidCallback? onWakeScreensaver;
   ValueChanged<Rect?>? onOpenAvatarMenu;
   bool Function()? onCloseAvatarMenu;
   ValueChanged<String>? onOpenZoneById;
@@ -499,7 +500,12 @@ class EvShellController extends ChangeNotifier {
   // --- macOS menu bar & shortcut dispatcher ---
 
   bool handleMenuAction(String action) {
-    if (_screensaverActive) return false;
+    if (_screensaverActive) {
+      // Android 13+ delivers Back as an action, never as a waking key press.
+      if (action != EvMenuAction.back || onWakeScreensaver == null) return false;
+      onWakeScreensaver!();
+      return true;
+    }
     final player = (activePlayerResolver ?? () => EvPlayer.activePlayerActions)();
     final playerActive = EvPlayer.isOpening || player != null;
 

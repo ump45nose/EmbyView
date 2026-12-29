@@ -9,6 +9,7 @@ import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/entry.dart';
 import 'package:moonfin/embyview/prefs/account_idle.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
+import 'package:moonfin/embyview/ui/shell/ev_screensaver.dart';
 
 final Uint8List _kPng = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==');
 
@@ -218,6 +219,26 @@ void main() {
       expect(find.byKey(const Key('ev_screensaver')), findsNothing);
       expect(keys, 0);
 
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('Back delivered as an action (Android 13+ TV) wakes the screensaver and goes nowhere', (tester) async {
+      final env = _makeEnv();
+      addTearDown(() async { await env.idle.close(); await env.prefs.close(); await env.accounts.close(); await env.imm.close(); });
+      var backs = 0;
+      final shell = EvShellController()..onBack = () { backs++; return true; };
+      await tester.pumpWidget(MaterialApp(home: EvScreensaverHost(services: env.services, shell: shell, child: const Text('page'))));
+      await tester.pump(const Duration(minutes: 1, seconds: 1));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('ev_screensaver')), findsOneWidget);
+
+      expect(shell.handleMenuAction(EvMenuAction.back), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_screensaver')), findsNothing);
+      expect(backs, 0);
+
+      expect(shell.handleMenuAction(EvMenuAction.back), isTrue);
+      expect(backs, 1);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
