@@ -213,6 +213,7 @@ final class SubtitleOverlay: PlatformView {
     }
 
     var onActiveEventsChanged: (() -> Void)?
+    var events: [SubtitleEvent] { eventQueue }
     var currentActiveTextEvents: [SubtitleEvent] { activeTextEvents }
     var currentActiveBitmapEvents: [SubtitleEvent] { activeBitmapEvents }
 

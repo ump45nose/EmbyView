@@ -78,6 +78,8 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     private var anime4kFailure: String?
     private var anime4kReloading = false
     private var learningCaptureEnabled = false
+    private var isTickingSubtitles = false
+    private var subtitlesChangedInTick = false
     private var learningOcrGeneration = 0
     private var learningOcrCache: [String: String] = [:]
     private var lastLearningSubtitleSig: String?
@@ -380,10 +382,10 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         subtitleOverlay.secondaryForStacking = secondarySubtitleOverlay
         #if os(macOS)
             subtitleOverlay.onActiveEventsChanged = { [weak self] in
-                self?.emitLearningSubtitleIfNeeded()
+                self?.activeSubtitlesDidChange()
             }
             secondarySubtitleOverlay.onActiveEventsChanged = { [weak self] in
-                self?.emitLearningSubtitleIfNeeded()
+                self?.activeSubtitlesDidChange()
             }
         #endif
         #if os(iOS) || os(tvOS)
@@ -660,6 +662,10 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
                 // Read the complete decode result after delivery. Loading also
                 // publishes a failure, which has no new cues or ASS header.
                 self?.applySubtitleCues(engine.subtitleCues)
+                #if os(macOS)
+                // The second line's times depend on the primary's.
+                self?.realignSecondarySubtitles(engine)
+                #endif
             }
             .store(in: &cancellables)
 
@@ -673,9 +679,12 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
                     self.secondarySubtitleOverlay.clear()
                     return
                 }
+                var events = Self.subtitleEvents(from: engine.secondarySubtitleCues)
+                #if os(macOS)
+                events = self.alignedWithPrimary(events, engine) ?? events
+                #endif
                 Self.presentSubtitleEvents(
-                    Self.subtitleEvents(from: engine.secondarySubtitleCues),
-                    in: self.secondarySubtitleOverlay, at: engine.sourceTime)
+                    events, in: self.secondarySubtitleOverlay, at: engine.sourceTime)
             }
             .store(in: &cancellables)
 
@@ -2476,6 +2485,9 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     func setSecondarySubtitleDelay(_ seconds: Double) {
         secondaryDelayAdjustment = min(max(seconds, -5), 5)
         secondarySubtitleOverlay.delaySeconds = subtitleOverlay.delaySeconds + secondaryDelayAdjustment
+        #if os(macOS)
+        if let engine = Self._sharedEngine { realignSecondarySubtitles(engine) }
+        #endif
         secondarySubtitleOverlay.update(currentTime: Self._sharedEngine?.sourceTime ?? 0)
     }
 
@@ -2546,6 +2558,31 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         overlay.update(currentTime: sourceTime)
     }
 
+    #if os(macOS)
+    /// The primary line or the delay changed under second lines already loaded.
+    private func realignSecondarySubtitles(_ engine: AetherEngine) {
+        guard let events = alignedWithPrimary(secondarySubtitleOverlay.events, engine) else { return }
+        Self.presentSubtitleEvents(events, in: secondarySubtitleOverlay, at: engine.sourceTime)
+    }
+
+    /// `events` shown together with the primary lines, or nil when that moves none.
+    private func alignedWithPrimary(_ events: [SubtitleEvent], _ engine: AetherEngine) -> [SubtitleEvent]? {
+        guard !events.isEmpty else { return nil }
+        let own = events.map(\.ownSpan)
+        // A delay set by hand has the last word. ASS signs and effects have
+        // times of their own that no dialogue shares.
+        let keepsOwnTimes = secondaryDelayAdjustment != 0 || subtitleOverlay.secondaryUsesTopFallback
+        let spans = keepsOwnTimes ? own : SecondarySubtitleTiming.aligned(
+            own,
+            to: engine.subtitleCues.filter { $0.placement?.position == nil }
+                .map { SubtitleSpan(start: $0.startTime, end: $0.endTime) })
+        guard !zip(events, spans).allSatisfy({ $0.startTime == $1.start && $0.endTime == $1.end }) else {
+            return nil
+        }
+        return zip(events, spans).map { $0.shown(during: $1) }
+    }
+    #endif
+
     private static func subtitleEvents(from cues: [SubtitleCue]) -> [SubtitleEvent] {
         cues.map { cue -> SubtitleEvent in
             switch cue.body {
@@ -2583,8 +2620,18 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     }
 
     private func tickSubtitles(at sourceTime: Double) {
+        #if os(macOS)
+        isTickingSubtitles = true
+        #endif
         subtitleOverlay.update(currentTime: sourceTime)
         secondarySubtitleOverlay.update(currentTime: sourceTime)
+        #if os(macOS)
+        isTickingSubtitles = false
+        if subtitlesChangedInTick {
+            subtitlesChangedInTick = false
+            emitLearningSubtitleIfNeeded()
+        }
+        #endif
         #if canImport(Libass)
             lastKnownSourceTime = sourceTime
             lastKnownSourceTimeHostTime = CACurrentMediaTime()
@@ -2699,6 +2746,16 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         }
         lastLearningSubtitleSig = nil
         emitLearningSubtitleIfNeeded()
+    }
+
+    /// Both lines of a pair change on the same tick. Report them once, so that a
+    /// new line is never sent together with the previous line's translation.
+    private func activeSubtitlesDidChange() {
+        if isTickingSubtitles {
+            subtitlesChangedInTick = true
+        } else {
+            emitLearningSubtitleIfNeeded()
+        }
     }
 
     private func emitLearningSubtitleIfNeeded() {

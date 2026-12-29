@@ -159,8 +159,8 @@ struct SubtitleStyledRun: Equatable {
 /// the video rect width-aligned and center-anchored, with the pixel size
 /// fields as a fallback when no canvas is known.
 struct SubtitleEvent {
-    let startTime: TimeInterval
-    let endTime: TimeInterval
+    var startTime: TimeInterval
+    var endTime: TimeInterval
     let text: String?
     let bitmap: CGImage?
     let bitmapWidth: Int
@@ -172,4 +172,19 @@ struct SubtitleEvent {
     var alignment: Int? = nil
     var position: CGPoint? = nil
     var styledRuns: [SubtitleStyledRun]? = nil
+
+    #if os(macOS)
+    var movedFrom: SubtitleSpan? = nil
+
+    /// The times its track gives, wherever the cue is shown now.
+    var ownSpan: SubtitleSpan { movedFrom ?? SubtitleSpan(start: startTime, end: endTime) }
+
+    func shown(during span: SubtitleSpan) -> SubtitleEvent {
+        var event = self
+        event.movedFrom = ownSpan
+        event.startTime = span.start
+        event.endTime = span.end
+        return event
+    }
+    #endif
 }
