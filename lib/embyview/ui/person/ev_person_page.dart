@@ -276,13 +276,13 @@ class _EvPersonPageState extends State<EvPersonPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildHeader(t, s, p),
+        _buildHeader(t, s, state, p),
         _buildWorksSection(t, s, state, p),
       ],
     );
   }
 
-  Widget _buildHeader(EvTheme t, EvScale s, PersonDetail p) {
+  Widget _buildHeader(EvTheme t, EvScale s, PersonState state, PersonDetail p) {
     final displayName = p.name.trim().isNotEmpty ? p.name.trim() : (widget.personName?.trim() ?? '');
     final initial = displayName.isNotEmpty ? displayName.substring(0, 1) : '?';
     final roleLabel = personIdentityLabel(p);
@@ -399,13 +399,42 @@ class _EvPersonPageState extends State<EvPersonPage> {
                           ).copyWith(letterSpacing: s.font(0.9375) * 0.12),
                         ),
                         SizedBox(height: s.rem(0.5)),
-                        Text(
-                          displayName,
-                          key: const Key('ev_person_name'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.displayStyle(s.font(isBig ? 2.5 : 4.5), color: t.ink, height: 1.05),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                displayName,
+                                key: const Key('ev_person_name'),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.displayStyle(s.font(isBig ? 2.5 : 4.5), color: t.ink, height: 1.05),
+                              ),
+                            ),
+                            SizedBox(width: s.rem(isBig ? 1.25 : 1.5)),
+                            EvToggleIconButton.favorite(
+                              key: const Key('ev_person_favorite'),
+                              value: state.favorite,
+                              onChanged: (_) => unawaited(_logic?.toggleFavorite()),
+                            ),
+                          ],
                         ),
+                        if (state.actionError case final message?) ...[
+                          SizedBox(height: s.rem(0.65)),
+                          EvGlass(
+                            key: const Key('ev_person_action_error'),
+                            solid: true,
+                            borderRadius: BorderRadius.circular(s.rem(0.625)),
+                            borderColor: const Color.fromRGBO(229, 72, 77, 0.55),
+                            padding: EdgeInsets.symmetric(horizontal: s.rem(0.875), vertical: s.rem(0.4375)),
+                            child: Text(
+                              message,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.bodyStyle(s.font(0.875), fontWeight: FontWeight.w500, color: t.ink),
+                            ),
+                          ),
+                        ],
                         if (facts.isNotEmpty) ...[
                           SizedBox(height: s.rem(1)),
                           Wrap(

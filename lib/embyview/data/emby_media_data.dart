@@ -20,7 +20,7 @@ import 'title_index.dart';
 
 /// One instance belongs to exactly one authorized server/user session.
 /// Its owner disposes it before replacing the authenticated client.
-class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource, ZoneCacheSource {
+class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource, ZoneCacheSource, FavoritePeopleSource {
   EmbyMediaData({
     required EmbyMediaServerClient client,
     String? serverId,
@@ -2532,7 +2532,39 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       birthPlace: locations?.firstOrNull,
       overview: overview == null || overview.isEmpty ? null : overview,
       works: List.unmodifiable(works),
+      favorite: (rawPerson?['UserData'] as Map?)?['IsFavorite'] == true,
     );
+  }
+
+  @override
+  Future<List<PersonCredit>> favoritePeople() async {
+    _check();
+    final rows = await _all({
+      'Recursive': true,
+      'IncludeItemTypes': 'Person',
+      'Filters': 'IsFavorite',
+      'SortBy': 'SortName',
+      'SortOrder': 'Ascending',
+      'Fields': 'PrimaryImageAspectRatio',
+      'EnableImageTypes': 'Primary',
+    });
+    final seen = <String>{};
+    final people = <(String, PersonCredit)>[];
+    for (final row in rows) {
+      final id = row['Id']?.toString() ?? '';
+      final name = (row['Name'] as String?)?.trim() ?? '';
+      if (id.isEmpty || name.isEmpty || !seen.add(id)) continue;
+      people.add((
+        TitleKey(name, _transliterate).sort,
+        PersonCredit(id: id, name: name, role: '', avatar: _mapper.image(row, 'Primary')),
+      ));
+    }
+    // The server orders Chinese names by code point; readers expect pinyin.
+    people.sort((a, b) {
+      final order = a.$1.compareTo(b.$1);
+      return order != 0 ? order : a.$2.name.compareTo(b.$2.name);
+    });
+    return List.unmodifiable([for (final p in people) p.$2]);
   }
 
   @override

@@ -96,6 +96,11 @@ PhoneWallState mapPhoneWallState({
   List<ZoneTile> availableZones = const [],
   String? selectedZoneId,
   double devicePixelRatio = 2.0,
+  List<PersonCredit> people = const [],
+  bool peopleLoading = false,
+  bool showsPeople = false,
+  String? peopleError,
+  String? emptyTitle,
 }) {
   final effectiveUnit = unit.isNotEmpty ? unit : '部';
   final activeFilterCount =
@@ -120,6 +125,9 @@ PhoneWallState mapPhoneWallState({
       showBack: showBack,
       canSwitchZone: canSwitchZone,
       downloadBadge: 0,
+      people: people,
+      peopleLoading: peopleLoading,
+      showsPeople: showsPeople,
     );
   }
 
@@ -316,5 +324,10 @@ PhoneWallState mapPhoneWallState({
     zoneSheetOptions: zoneSheetOptions,
     selectedZoneId: selectedZoneId,
     downloadBadge: 0,
+    people: people,
+    peopleLoading: peopleLoading,
+    showsPeople: showsPeople,
+    peopleError: peopleError,
+    emptyTitle: emptyTitle,
   );
 }

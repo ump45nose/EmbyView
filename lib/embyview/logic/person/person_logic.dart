@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import '../../contracts/common.dart';
 import '../../contracts/media.dart';
 import '../../contracts/services.dart';
 
@@ -26,12 +29,17 @@ final class PersonState {
     this.error,
     this.filter = 'all',
     this.sort = PersonSort.year,
+    this.favorite = false,
+    this.savingFavorite = false,
+    this.actionError,
   });
   final PersonDetail? person;
   final bool loading;
   final Object? error;
   final String filter;
   final PersonSort sort;
+  final bool favorite, savingFavorite;
+  final String? actionError;
   List<PersonWork> _sorted(Iterable<PersonWork> input) {
     final result = input.toList()
       ..sort((a, b) {
@@ -100,18 +108,28 @@ final class PersonState {
     Object? error = _unset,
     String? filter,
     PersonSort? sort,
+    bool? favorite,
+    bool? savingFavorite,
+    Object? actionError = _unset,
   }) => PersonState(
     person: identical(person, _unset) ? this.person : person as PersonDetail?,
     loading: loading ?? this.loading,
     error: identical(error, _unset) ? this.error : error,
     filter: filter ?? this.filter,
     sort: sort ?? this.sort,
+    favorite: favorite ?? this.favorite,
+    savingFavorite: savingFavorite ?? this.savingFavorite,
+    actionError: identical(actionError, _unset)
+        ? this.actionError
+        : actionError as String?,
   );
 }
 
 /// Accepts services, personId and optional name, roleHint and sourceItem.
 /// [load] fetches the person; [setFilter] and [setSort] update [state].
-/// State fields: person, loading, error, filter, sort, works and groups.
+/// [toggleFavorite] shows the new value at once and restores it on failure.
+/// State fields: person, loading, error, filter, sort, works, groups,
+/// favorite, savingFavorite and actionError.
 /// [PersonState.works] is the Mac filtered list; [PersonState.groups] provides
 /// TV role/type groups using the same selected sorting rule.
 final class PersonLogic extends ChangeNotifier {
@@ -128,6 +146,7 @@ final class PersonLogic extends ChangeNotifier {
   final EmbyViewData? _data;
   int _generation = 0;
   bool _disposed = false;
+  Timer? _actionTimer;
   PersonState _state = const PersonState();
   PersonState get state => _state;
   void _emit(PersonState value) {
@@ -140,6 +159,7 @@ final class PersonLogic extends ChangeNotifier {
   Future<void> load() async {
     if (_disposed) return;
     final token = ++_generation, data = _data;
+    _actionTimer?.cancel();
     _emit(
       state.copyWith(
         person: null,
@@ -147,6 +167,9 @@ final class PersonLogic extends ChangeNotifier {
         error: null,
         filter: 'all',
         sort: PersonSort.year,
+        favorite: false,
+        savingFavorite: false,
+        actionError: null,
       ),
     );
     if (data == null) return;
@@ -167,8 +190,15 @@ final class PersonLogic extends ChangeNotifier {
         birthPlace: p.birthPlace,
         overview: p.overview,
         works: List.unmodifiable(p.works),
+        favorite: p.favorite,
       );
-      _emit(state.copyWith(person: snapshot, loading: false));
+      _emit(
+        state.copyWith(
+          person: snapshot,
+          loading: false,
+          favorite: p.favorite,
+        ),
+      );
     } catch (e) {
       if (!_disposed && token == _generation) {
         _emit(state.copyWith(loading: false, error: e));
@@ -178,10 +208,50 @@ final class PersonLogic extends ChangeNotifier {
 
   void setFilter(String value) => _emit(state.copyWith(filter: value));
   void setSort(PersonSort value) => _emit(state.copyWith(sort: value));
+
+  Future<void> toggleFavorite() async {
+    final data = _data;
+    if (_disposed ||
+        data == null ||
+        state.person == null ||
+        state.savingFavorite) {
+      return;
+    }
+    final token = _generation;
+    final next = !state.favorite;
+    _actionTimer?.cancel();
+    _emit(
+      state.copyWith(favorite: next, savingFavorite: true, actionError: null),
+    );
+    try {
+      await data.setFavorite(personId, next);
+    } catch (e) {
+      if (_disposed || token != _generation) return;
+      final reason = e is EmbyViewFailure ? e.reason : '请稍后重试';
+      _emit(
+        state.copyWith(
+          favorite: !next,
+          savingFavorite: false,
+          actionError: '${next ? '收藏' : '取消收藏'}失败：$reason',
+        ),
+      );
+      _actionTimer = Timer(const Duration(seconds: 5), clearActionError);
+      return;
+    }
+    if (_disposed || token != _generation) return;
+    _emit(state.copyWith(savingFavorite: false));
+  }
+
+  void clearActionError() {
+    _actionTimer?.cancel();
+    if (state.actionError != null) _emit(state.copyWith(actionError: null));
+  }
+
   @override
   void dispose() {
     _disposed = true;
     ++_generation;
+    _actionTimer?.cancel();
     super.dispose();
   }
 }

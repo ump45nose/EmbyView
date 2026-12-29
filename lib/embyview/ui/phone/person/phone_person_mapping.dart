@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
+import '../../../logic/person/person_name.dart';
 import 'phone_person_page.dart';
 
 String _roleChipLabel(PersonWorkRole role) => switch (role) {
@@ -22,6 +23,8 @@ PhonePersonState mapPhonePersonState({
   String? fallbackName,
   int downloadBadge = 0,
   double devicePixelRatio = 2.0,
+  bool favorite = false,
+  String? actionError,
 }) {
   if (loading && person == null) {
     return PhonePersonState(
@@ -117,7 +120,9 @@ PhonePersonState mapPhonePersonState({
   final works = [for (final w in filteredWorks) w.card];
 
   return PhonePersonState(
-    name: person.name.isNotEmpty ? person.name : (fallbackName ?? ''),
+    name: personNameLines(
+      person.name.isNotEmpty ? person.name : (fallbackName ?? ''),
+    ).join('\n'),
     metaLine: metaParts.join(' · '),
     portrait: portrait,
     roleChips: roleChips,
@@ -125,5 +130,7 @@ PhonePersonState mapPhonePersonState({
     works: works,
     singleWorkHint: singleWorkHint,
     downloadBadge: downloadBadge,
+    favorite: favorite,
+    actionError: actionError,
   );
 }

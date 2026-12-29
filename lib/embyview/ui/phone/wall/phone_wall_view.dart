@@ -7,6 +7,7 @@ import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
 import '../../../logic/wall/wall_logic.dart';
+import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../shell/ev_menu_channel.dart';
 import '../kit/phone_motion.dart';
@@ -36,6 +37,7 @@ class PhoneWallView extends StatefulWidget {
     this.onOpenDetailCard,
     this.onSelectTabId,
     this.onModalSheetOpenChanged,
+    this.onOpenPerson,
   });
 
   final EmbyViewServices services;
@@ -62,6 +64,7 @@ class PhoneWallView extends StatefulWidget {
   final ValueChanged<MediaCard>? onOpenDetailCard;
   final ValueChanged<String>? onSelectTabId;
   final ValueChanged<bool>? onModalSheetOpenChanged;
+  final ValueChanged<PersonCredit>? onOpenPerson;
 
   @override
   State<PhoneWallView> createState() => _PhoneWallViewState();
@@ -225,7 +228,12 @@ class _PhoneWallViewState extends State<PhoneWallView> with PhoneRouteAware {
     final gridWidth = math.max(100.0, MediaQuery.sizeOf(context).width - 54);
     final tileWidth = (gridWidth - 20) / 3;
     final rowExtent = tileWidth * 1.5 + phoneWallCaptionHeight + 14;
-    final targetOffset = ((idx ~/ 3) * rowExtent).clamp(
+    final state = _logic.state;
+    // The first row jumps to the very top so the people stay in view.
+    final peopleHeight = state.showsPeople && idx >= 3
+        ? EvFavoritePeopleMetrics.of(context, people: state.people).height
+        : 0.0;
+    final targetOffset = (peopleHeight + (idx ~/ 3) * rowExtent).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
     );
@@ -379,6 +387,11 @@ class _PhoneWallViewState extends State<PhoneWallView> with PhoneRouteAware {
           availableZones: widget.availableZones,
           selectedZoneId: widget.selectedZoneId,
           devicePixelRatio: dpr,
+          people: s.people,
+          peopleLoading: s.peopleLoading,
+          showsPeople: !_forcedError && s.showsPeople,
+          peopleError: s.peopleError?.reason,
+          emptyTitle: s.isUnfilteredFavorites ? '还没有收藏影片' : null,
         );
         final effectiveSheetOpen =
             pageState.sortSheet != null ||
@@ -418,6 +431,8 @@ class _PhoneWallViewState extends State<PhoneWallView> with PhoneRouteAware {
           },
           onRetryIndex: (idx) => unawaited(_logic.retryPage(idx ~/ _logic.pageSize)),
           onVisibleRangeChanged: _onVisibleRangeChanged,
+          onOpenPerson: widget.onOpenPerson,
+          onRetryPeople: () => unawaited(_logic.retryPeople()),
           onClearFilters: _resetFilters,
           onRetry: () {
             if (_forcedError) {
