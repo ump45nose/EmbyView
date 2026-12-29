@@ -11,6 +11,7 @@ import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
 import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/wall/ev_alpha_bar.dart';
+import 'package:moonfin/embyview/ui/wall/ev_pick_list.dart';
 import 'package:moonfin/embyview/ui/wall/ev_wall_filter_popover.dart';
 
 /// Deterministic grid geometry for [EvWallPage], shared by rendering, alpha-bar
@@ -106,6 +107,10 @@ class _EvWallPageState extends State<EvWallPage> {
   final FocusNode _peopleFocusNode = FocusNode(
     debugLabel: 'ev_wall_people', canRequestFocus: false, skipTraversal: true,
   );
+  final FocusNode _pickFocusNode = FocusNode(debugLabel: 'ev_wall_pick_focus');
+  final GlobalKey<EvPickListState> _pickListKey = GlobalKey();
+  FocusNode? _pickReturnFocus;
+  bool _pickListOpen = false;
   late ScrollController _scrollController;
   late bool _ownsScrollController;
 
@@ -286,12 +291,19 @@ class _EvWallPageState extends State<EvWallPage> {
     if (shellChanged) {
       _scope!.shell.unregisterWallScrollHooks(this);
       _scope!.shell.unregisterPrimaryActionFocus(this);
+      _scope!.shell.unregisterPickList(this);
     }
     _scope = scope;
     final visible = TickerMode.valuesOf(context).enabled;
     // Someone may have been removed on the person page just closed.
     if (visible && !_wasVisible && !servicesChanged) unawaited(_logic?.refreshPeople());
     _wasVisible = visible;
+    // Walls stay mounted behind other pages; only the one on screen answers.
+    if (visible) {
+      scope.shell.registerPickList(this, toggle: _togglePickList, mark: _markInPickList);
+    } else {
+      scope.shell.unregisterPickList(this);
+    }
     if (first || shellChanged) {
       scope.shell.registerPrimaryActionFocus(this, _focusFirstCard);
       scope.shell.registerWallScrollHooks(
@@ -406,6 +418,8 @@ class _EvWallPageState extends State<EvWallPage> {
   void dispose() {
     _scope?.shell.unregisterWallScrollHooks(this);
     _scope?.shell.unregisterPrimaryActionFocus(this);
+    _scope?.shell.unregisterPickList(this);
+    _pickFocusNode.dispose();
     _sortFocusNode.dispose();
     _filterFocusNode.dispose();
     _errorRetryFocusNode.dispose();
@@ -624,6 +638,41 @@ class _EvWallPageState extends State<EvWallPage> {
     _scrollController.jumpTo(target);
     _suppressScrollLetterSync = false;
     logic.requestPage(idx ~/ widget.pageSize);
+  }
+
+  void _togglePickList() {
+    if (_pickListOpen) return _closePickList();
+    if ((_logic?.state.info?.total ?? 0) == 0) return;
+    _pickReturnFocus = FocusManager.instance.primaryFocus;
+    setState(() {
+      _openPopover = _WallPopover.none;
+      _pickListOpen = true;
+    });
+  }
+
+  void _closePickList() {
+    if (!_pickListOpen) return;
+    setState(() => _pickListOpen = false);
+    final back = _pickReturnFocus;
+    _pickReturnFocus = null;
+    final usable = back != null && back is! FocusScopeNode && back.canRequestFocus && (back.context?.mounted ?? false);
+    (usable ? back : _pickFocusNode).requestFocus();
+  }
+
+  bool _markInPickList() {
+    final list = _pickListOpen ? _pickListKey.currentState : null;
+    list?.markSelected();
+    return list != null;
+  }
+
+  /// The list starts at what the wall is showing.
+  int _firstShownIndex() {
+    final metrics = _lastMetrics;
+    if (metrics == null || !_scrollController.hasClients) return 0;
+    return metrics.firstVisibleIndex(
+      _scrollController.offset,
+      probeOffset: _lastLeadOffset + metrics.rowStride * 0.35,
+    );
   }
 
   void _toggleSortMenu() {
@@ -961,6 +1010,29 @@ class _EvWallPageState extends State<EvWallPage> {
                       top: scale.rem(5.0),
                       child: _buildErrorBanner(theme, scale, bannerError),
                     ),
+                  Positioned(
+                    top: stickyExtent + scale.rem(0.25),
+                    right: scale.rem(1.125),
+                    bottom: scale.rem(1.125),
+                    width: math.min(scale.rem(25), vw * 0.6),
+                    child: _EvPickListPresence(
+                      child: _pickListOpen && total > 0
+                          ? KeyedSubtree(
+                              key: ObjectKey(state.info),
+                              child: EvPickList(
+                                key: _pickListKey,
+                                source: logic,
+                                initialIndex: _firstShownIndex(),
+                                onPlay: (card, target) => unawaited(
+                                  EvPlayer.open(context, target, art: card.art),
+                                ),
+                                onOpen: (card) => _openCard(card, Rect.zero),
+                                onClose: _closePickList,
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
                   _EvWallPopoverOverlay(
                     openPopover: _openPopover,
                     anchor: _openPopover == _WallPopover.sort ? sortAnchor : filterAnchor,
@@ -1057,6 +1129,15 @@ class _EvWallPageState extends State<EvWallPage> {
             badgeCount: filterCount,
             onTap: _toggleFilterPopover,
           ),
+        ),
+        SizedBox(width: scale.rem(0.5)),
+        _EvWallToolButton(
+          key: const Key('ev_wall_pick_button'),
+          focusNode: _pickFocusNode,
+          icon: EvIcons.list,
+          label: '片单',
+          active: _pickListOpen,
+          onTap: (state.info?.total ?? 0) > 0 ? _togglePickList : null,
         ),
       ],
     );
@@ -1369,6 +1450,35 @@ class _WallCardPlaceholder extends StatelessWidget {
           child: DecoratedBox(decoration: BoxDecoration(color: theme.fill, borderRadius: BorderRadius.circular(scale.rem(0.3125)))),
         ),
       ],
+    );
+  }
+}
+
+/// Slides the pick list in from the right edge and back out.
+class _EvPickListPresence extends StatelessWidget {
+  const _EvPickListPresence({required this.child});
+
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return IgnorePointer(
+      ignoring: child == null,
+      child: AnimatedSwitcher(
+        duration: still ? Duration.zero : const Duration(milliseconds: 240),
+        reverseDuration: still ? Duration.zero : const Duration(milliseconds: 160),
+        switchInCurve: EvCurves.out,
+        switchOutCurve: EvCurves.soft,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween(begin: const Offset(0.12, 0), end: Offset.zero).animate(animation),
+            child: child,
+          ),
+        ),
+        child: child,
+      ),
     );
   }
 }

@@ -12,6 +12,7 @@ import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_flow_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_flow_state.dart';
 import 'package:moonfin/embyview/logic/player/player_tracks_logic.dart';
+import 'package:moonfin/embyview/logic/shared/deletion_marks.dart';
 import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
 import 'package:moonfin/embyview/ui/kit.dart';
 import 'package:moonfin/embyview/ui/learning/ev_vocab_page.dart';
@@ -241,6 +242,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   KeyEvent? _lastHandledKeyEvent;
   EvIconData? _toastIcon;
   Timer? _pauseTimer, _toastTimer, _auroraFlashTimer, _lockPillTimer;
+  DeletionMarks? _deletionMarks;
   late final EvPlayerMenuDelegate _menuDelegate;
   bool? _menuHasNextItem;
   _PersonVisit? _personVisit;
@@ -339,6 +341,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       handleBack: _handleEscapeOrBack,
       closePlayer: _handleClose,
       isFailed: () => _snap.phase == PlaybackPhase.failed || _notebookOpen || _personVisit != null,
+      markForDeletion: _toggleDelete,
     );
     EvPlayer.registerActivePlayer(_menuDelegate);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
@@ -517,7 +520,43 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           : PlayerBarSize.desktop,
       learningMode: _learningEnabled,
       pictureInPictureSupported: _snap.pictureInPictureSupported,
+      canDelete: evCanDelete(context, _deleteCard),
     );
+  }
+
+  void _bindDeletionMarks() {
+    final next = evDeletionMarksOf(context);
+    if (identical(next, _deletionMarks)) return;
+    _deletionMarks?.removeListener(_onDeletionMarks);
+    _deletionMarks = next?..addListener(_onDeletionMarks);
+    if (next != null) scheduleMicrotask(next.ensureLoaded);
+  }
+
+  void _onDeletionMarks() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _deleteMarked {
+    final card = _deleteCard;
+    return card != null && (_deletionMarks?.isMarked(card) ?? false);
+  }
+
+  /// What is playing, never the detail left over from the previous title.
+  MediaCard? get _deleteCard {
+    final item = _snap.item, detail = _flow.state.detail?.card;
+    return detail != null && detail.id == (item?.id ?? _snap.target.itemId) ? detail : item;
+  }
+
+  bool _toggleDelete() {
+    final card = _deleteCard;
+    if (!evCanDelete(context, card)) return false;
+    final marked = !_deleteMarked;
+    unawaited(_deletionMarks!.toggle(card!).then((error) {
+      if (mounted && error != null) _showToast('删除标记没有保存：$error');
+    }));
+    _showToast(marked ? '今晚删除' : '已撤销删除', icon: marked ? EvIcons.trash : EvIcons.undo);
+    _pokeControls();
+    return true;
   }
 
   void _syncBarButtons() {
@@ -679,6 +718,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         unawaited(_togglePictureInPicture());
       case PlayerBarButtonId.fullscreen:
         unawaited(widget.session.setFullscreen(!_snap.fullscreen));
+      case PlayerBarButtonId.delete:
+        _toggleDelete();
       case PlayerBarButtonId.playPause:
       case PlayerBarButtonId.nextEpisode:
       case PlayerBarButtonId.more:
@@ -801,6 +842,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _bindDeletionMarks();
     final scopeServices = EvScope.maybeOf(context)?.services;
     final resolvedServices = _resolveServices(scopeServices);
     final nextSubs = widget.subtitles ?? resolvedServices?.subtitles;
@@ -2040,6 +2082,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       case ShortcutAction.navigateBack:
       case ShortcutAction.openSettings:
       case ShortcutAction.toggleShortcuts:
+      case ShortcutAction.togglePickList:
+      case ShortcutAction.markForDeletion:
         return KeyEventResult.ignored;
     }
   }
@@ -2053,6 +2097,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         _lastNotifiedChromeLayout != const EvPlayerChromeLayout()) {
       widget.onChromeLayoutChanged!(const EvPlayerChromeLayout());
     }
+    _deletionMarks?.removeListener(_onDeletionMarks);
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     EvPlayer.unregisterActivePlayer(_menuDelegate);
     _learningLogic?.removeListener(_onLearningChanged);
@@ -2292,13 +2337,15 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               Positioned.fill(
                 child: ValueListenableBuilder<PlaybackSnapshot>(
                   valueListenable: _snapNotifier,
-                  builder: (_, liveSnap, _) => EvCollapsedDownloadSpeedPill(
-                    visible: liveSnap.phase != PlaybackPhase.buffering,
+                  builder: (_, liveSnap, _) => EvSustainedBuffering(
+                    buffering: liveSnap.phase == PlaybackPhase.buffering,
+                    builder: (_, stalled) => EvCollapsedDownloadSpeedPill(
+                    visible: !stalled,
                     bytesPerSec: liveSnap.downloadSpeedBytesPerSec,
                     phase: liveSnap.phase,
                     panelOpen: _panelOpen,
                     onTap: _toggleStats,
-                  ),
+                  )),
                 ),
               ),
             Positioned.fill(
@@ -2433,11 +2480,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 child: _snap.phase == PlaybackPhase.buffering
                     ? ValueListenableBuilder<PlaybackSnapshot>(
                         valueListenable: _snapNotifier,
-                        builder: (_, liveSnap, _) => EvBufferingPill(
-                          visible: liveSnap.phase == PlaybackPhase.buffering,
-                          displayMode: downloadSpeedDisplay,
-                          bytesPerSec: liveSnap.downloadSpeedBytesPerSec,
-                          toastVisible: _toastVisible,
+                        builder: (_, liveSnap, _) => EvSustainedBuffering(
+                          buffering: liveSnap.phase == PlaybackPhase.buffering,
+                          builder: (_, stalled) => EvBufferingPill(
+                            visible: stalled,
+                            displayMode: downloadSpeedDisplay,
+                            bytesPerSec: liveSnap.downloadSpeedBytesPerSec,
+                            toastVisible: _toastVisible,
+                          ),
                         ),
                       )
                     : EvBufferingPill(
@@ -2654,6 +2704,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         onSetPlaybackSpeed: _setPlaybackSpeed,
         onPlayNext: () => unawaited(_flow.playNext()),
         onOpenPanelTab: _togglePanelTab,
+        deleteMarked: _deleteMarked,
+        onToggleDelete: _toggleDelete,
         onToggleAnime4k: () {
           unawaited(widget.session.setAnime4k(!snap.anime4k.requested));
           _pokeControls();

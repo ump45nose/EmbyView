@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../../contracts/media.dart';
+import '../../components/ev_delete_mark.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_motion.dart';
 import '../../theme/ev_primitives.dart';
@@ -1352,6 +1353,7 @@ class PhonePoster extends StatelessWidget {
     this.played = false,
     this.unwatchedDot = false,
     this.compactBadge = false,
+    this.statusCard,
     this.onTap,
   });
 
@@ -1363,6 +1365,9 @@ class PhonePoster extends StatelessWidget {
   final bool played;
   final bool unwatchedDot;
   final bool compactBadge;
+
+  /// Adds the cloud badge and the pending-delete veil for this title.
+  final MediaCard? statusCard;
   final VoidCallback? onTap;
 
   @override
@@ -1448,6 +1453,9 @@ class PhonePoster extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (statusCard case final status?
+                  when EvCardStatusLayer.needed(status))
+                EvCardStatusLayer(card: status, badgeSize: compactBadge ? 22 : 26),
             ],
           ),
         ),

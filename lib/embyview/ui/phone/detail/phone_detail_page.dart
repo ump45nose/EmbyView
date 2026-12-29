@@ -717,6 +717,14 @@ class _DetailContentBodyState extends State<_DetailContentBody> {
                                     onTap: widget.onOpenSubtitles,
                                   ),
                                 ),
+                                if (evCanDelete(context, state.card)) ...[
+                                  SizedBox(width: actionGap),
+                                  EvDeleteMarkButton(
+                                    key: const Key('ev_phone_detail_delete'),
+                                    card: state.card!,
+                                    onImage: !theme.isPaper,
+                                  ),
+                                ],
                               ],
                             ),
                           ),

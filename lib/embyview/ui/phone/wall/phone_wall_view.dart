@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../../contracts/common.dart';
 import '../../../contracts/media.dart';
 import '../../../contracts/services.dart';
+import '../../../logic/shared/deletion_marks.dart';
 import '../../../logic/wall/wall_logic.dart';
 import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
@@ -404,144 +405,147 @@ class _PhoneWallViewState extends State<PhoneWallView> with PhoneRouteAware {
                 s.pages.isNotEmpty)) {
           _reportRouteReadyIfNeeded();
         }
-        return PhoneWallPage(
-          state: pageState,
-          scrollController: _scrollController,
-          onBack: widget.onBack,
-          onTapTitle: widget.canSwitchZone && widget.availableZones.length > 1
-              ? () {
-                  if (!_canShowSheets) return;
-                  setState(() {
-                    _sortSheetOpen = false;
-                    _filterSheetOpen = false;
-                    _zoneSheetOpen = true;
-                  });
-                }
-              : null,
-          onOpenSort: _openSortSheet,
-          onOpenFilter: _openFilterSheet,
-          onSelectChip: _onSelectChip,
-          onSelectLetter: _jumpToLetter,
-          onTapItem: (card) {
-            if (widget.onOpenDetailCard != null) {
-              widget.onOpenDetailCard!(card);
-            } else {
-              widget.onOpenDetail?.call(card.seriesId ?? card.id);
-            }
-          },
-          onRetryIndex: (idx) => unawaited(_logic.retryPage(idx ~/ _logic.pageSize)),
-          onVisibleRangeChanged: _onVisibleRangeChanged,
-          onOpenPerson: widget.onOpenPerson,
-          onRetryPeople: () => unawaited(_logic.retryPeople()),
-          onClearFilters: _resetFilters,
-          onRetry: () {
-            if (_forcedError) {
-              setState(() => _forcedError = false);
-            }
-            unawaited(_logic.reload());
-          },
-          onDismissSort: () => setState(() => _sortSheetOpen = false),
-          onDismissFilter: () => setState(() {
-            _filterSheetOpen = false;
-            _draftQuery = null;
-          }),
-          onSelectSort: (sort) {
-            final cur = _logic.state.query;
-            final nextOrder = sort.defaultOrder;
-            setState(() => _sortSheetOpen = false);
-            _applyQuery((
-              scope: cur.scope,
-              sort: sort,
-              sortOrder: nextOrder,
-              watched: cur.watched,
-              genreId: cur.genreId,
-              years: cur.years,
-              technology: cur.technology,
-            ));
-          },
-          onToggleSortOrder: () {
-            final cur = _logic.state.query;
-            final nextOrder = cur.effectiveSortOrder == WallSortOrder.descending
-                ? WallSortOrder.ascending
-                : WallSortOrder.descending;
-            setState(() => _sortSheetOpen = false);
-            _applyQuery((
-              scope: cur.scope,
-              sort: cur.sort,
-              sortOrder: nextOrder,
-              watched: cur.watched,
-              genreId: cur.genreId,
-              years: cur.years,
-              technology: cur.technology,
-            ));
-          },
-          onSelectWatchFilter: (wf) {
-            final cur = _draftQuery ?? _logic.state.query;
-            setState(() {
-              _draftQuery = (
+        return EvDeletionScope(
+          marks: DeletionMarks.of(widget.services),
+          child: PhoneWallPage(
+            state: pageState,
+            scrollController: _scrollController,
+            onBack: widget.onBack,
+            onTapTitle: widget.canSwitchZone && widget.availableZones.length > 1
+                ? () {
+                    if (!_canShowSheets) return;
+                    setState(() {
+                      _sortSheetOpen = false;
+                      _filterSheetOpen = false;
+                      _zoneSheetOpen = true;
+                    });
+                  }
+                : null,
+            onOpenSort: _openSortSheet,
+            onOpenFilter: _openFilterSheet,
+            onSelectChip: _onSelectChip,
+            onSelectLetter: _jumpToLetter,
+            onTapItem: (card) {
+              if (widget.onOpenDetailCard != null) {
+                widget.onOpenDetailCard!(card);
+              } else {
+                widget.onOpenDetail?.call(card.seriesId ?? card.id);
+              }
+            },
+            onRetryIndex: (idx) => unawaited(_logic.retryPage(idx ~/ _logic.pageSize)),
+            onVisibleRangeChanged: _onVisibleRangeChanged,
+            onOpenPerson: widget.onOpenPerson,
+            onRetryPeople: () => unawaited(_logic.retryPeople()),
+            onClearFilters: _resetFilters,
+            onRetry: () {
+              if (_forcedError) {
+                setState(() => _forcedError = false);
+              }
+              unawaited(_logic.reload());
+            },
+            onDismissSort: () => setState(() => _sortSheetOpen = false),
+            onDismissFilter: () => setState(() {
+              _filterSheetOpen = false;
+              _draftQuery = null;
+            }),
+            onSelectSort: (sort) {
+              final cur = _logic.state.query;
+              final nextOrder = sort.defaultOrder;
+              setState(() => _sortSheetOpen = false);
+              _applyQuery((
                 scope: cur.scope,
-                sort: cur.sort,
-                sortOrder: cur.sortOrder,
-                watched: wf,
-                genreId: cur.genreId,
-                years: cur.years,
-                technology: cur.technology,
-              );
-            });
-          },
-          onSelectGenre: (genreId) {
-            final cur = _draftQuery ?? _logic.state.query;
-            setState(() {
-              _draftQuery = (
-                scope: cur.scope,
-                sort: cur.sort,
-                sortOrder: cur.sortOrder,
-                watched: cur.watched,
-                genreId: genreId,
-                years: cur.years,
-                technology: cur.technology,
-              );
-            });
-          },
-          onSelectDecade: (decadeId) {
-            final cur = _draftQuery ?? _logic.state.query;
-            setState(() {
-              _draftQuery = (
-                scope: cur.scope,
-                sort: cur.sort,
-                sortOrder: cur.sortOrder,
-                watched: cur.watched,
-                genreId: cur.genreId,
-                years: phoneWallDecadeRange(decadeId),
-                technology: cur.technology,
-              );
-            });
-          },
-          onSelectTechnology: (tech) {
-            final cur = _draftQuery ?? _logic.state.query;
-            setState(() {
-              _draftQuery = (
-                scope: cur.scope,
-                sort: cur.sort,
-                sortOrder: cur.sortOrder,
+                sort: sort,
+                sortOrder: nextOrder,
                 watched: cur.watched,
                 genreId: cur.genreId,
                 years: cur.years,
-                technology: tech,
-              );
-            });
-          },
-          onResetFilter: _resetFilters,
-          onApplyFilter: _applyDraft,
-          onDismissZoneSheet: () => setState(() => _zoneSheetOpen = false),
-          onSelectZoneOption: (zoneId) {
-            setState(() => _zoneSheetOpen = false);
-            final hit = widget.availableZones.where((z) => z.id == zoneId).firstOrNull;
-            if (hit != null) widget.onSelectZone?.call(hit);
-          },
-          onSelectTabId: widget.onSelectTabId,
-          activeTabId: widget.activeTabId,
-          showTopBar: widget.showTopBar,
+                technology: cur.technology,
+              ));
+            },
+            onToggleSortOrder: () {
+              final cur = _logic.state.query;
+              final nextOrder = cur.effectiveSortOrder == WallSortOrder.descending
+                  ? WallSortOrder.ascending
+                  : WallSortOrder.descending;
+              setState(() => _sortSheetOpen = false);
+              _applyQuery((
+                scope: cur.scope,
+                sort: cur.sort,
+                sortOrder: nextOrder,
+                watched: cur.watched,
+                genreId: cur.genreId,
+                years: cur.years,
+                technology: cur.technology,
+              ));
+            },
+            onSelectWatchFilter: (wf) {
+              final cur = _draftQuery ?? _logic.state.query;
+              setState(() {
+                _draftQuery = (
+                  scope: cur.scope,
+                  sort: cur.sort,
+                  sortOrder: cur.sortOrder,
+                  watched: wf,
+                  genreId: cur.genreId,
+                  years: cur.years,
+                  technology: cur.technology,
+                );
+              });
+            },
+            onSelectGenre: (genreId) {
+              final cur = _draftQuery ?? _logic.state.query;
+              setState(() {
+                _draftQuery = (
+                  scope: cur.scope,
+                  sort: cur.sort,
+                  sortOrder: cur.sortOrder,
+                  watched: cur.watched,
+                  genreId: genreId,
+                  years: cur.years,
+                  technology: cur.technology,
+                );
+              });
+            },
+            onSelectDecade: (decadeId) {
+              final cur = _draftQuery ?? _logic.state.query;
+              setState(() {
+                _draftQuery = (
+                  scope: cur.scope,
+                  sort: cur.sort,
+                  sortOrder: cur.sortOrder,
+                  watched: cur.watched,
+                  genreId: cur.genreId,
+                  years: phoneWallDecadeRange(decadeId),
+                  technology: cur.technology,
+                );
+              });
+            },
+            onSelectTechnology: (tech) {
+              final cur = _draftQuery ?? _logic.state.query;
+              setState(() {
+                _draftQuery = (
+                  scope: cur.scope,
+                  sort: cur.sort,
+                  sortOrder: cur.sortOrder,
+                  watched: cur.watched,
+                  genreId: cur.genreId,
+                  years: cur.years,
+                  technology: tech,
+                );
+              });
+            },
+            onResetFilter: _resetFilters,
+            onApplyFilter: _applyDraft,
+            onDismissZoneSheet: () => setState(() => _zoneSheetOpen = false),
+            onSelectZoneOption: (zoneId) {
+              setState(() => _zoneSheetOpen = false);
+              final hit = widget.availableZones.where((z) => z.id == zoneId).firstOrNull;
+              if (hit != null) widget.onSelectZone?.call(hit);
+            },
+            onSelectTabId: widget.onSelectTabId,
+            activeTabId: widget.activeTabId,
+            showTopBar: widget.showTopBar,
+          ),
         );
       },
     );

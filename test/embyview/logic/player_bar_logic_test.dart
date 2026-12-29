@@ -442,6 +442,23 @@ void main() {
     expect(logic.state.hasOpenThing, isFalse);
   });
 
+  test('delete shows only with permission, and never on phones or while learning', () {
+    bool shown(PlayerBarSize size, {bool canDelete = true, bool learning = false}) {
+      final bar = playerBarButtons(
+        canSelectEpisodes: false, hasNextItem: false, hasChapters: false,
+        hasPeople: false, isAnime: false, anime4kAvailable: false,
+        size: size, learningMode: learning, canDelete: canDelete,
+      );
+      return [...bar.left, ...bar.right].any((b) => b.id == PlayerBarButtonId.delete);
+    }
+
+    expect(shown(PlayerBarSize.desktop), isTrue);
+    expect(shown(PlayerBarSize.large), isTrue);
+    expect(shown(PlayerBarSize.phone), isFalse);
+    expect(shown(PlayerBarSize.desktop, canDelete: false), isFalse);
+    expect(shown(PlayerBarSize.desktop, learning: true), isFalse);
+  });
+
   test('F9: pictureInPicture button omitted when pictureInPictureSupported is false', () {
     final supported = playerBarButtons(
       canSelectEpisodes: false,

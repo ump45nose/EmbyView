@@ -3,6 +3,7 @@ library;
 
 export 'ev_chip.dart';
 export 'ev_component_glyphs.dart';
+export 'ev_delete_mark.dart';
 export 'ev_download_button.dart';
 export 'ev_favorite_people_row.dart';
 export 'ev_featured_wall.dart';

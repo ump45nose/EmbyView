@@ -33,6 +33,8 @@ abstract final class EvMenuAction {
 
   static const shortcuts = 'shortcuts';
   static const exportDiagnostics = 'exportDiagnostics';
+  static const pickList = 'pickList';
+  static const markForDeletion = 'markForDeletion';
 
   static const List<String> zoneActions = [
     goZone1,
@@ -84,6 +86,7 @@ class EvPlayerMenuDelegate {
     this.handleBack,
     this.closePlayer,
     this.isFailed,
+    this.markForDeletion,
   });
 
   final VoidCallback togglePlayPause;
@@ -99,6 +102,7 @@ class EvPlayerMenuDelegate {
   final VoidCallback? handleBack;
   final VoidCallback? closePlayer;
   final bool Function()? isFailed;
+  final bool Function()? markForDeletion;
 
   bool dispatch(String action) {
     if (isFailed?.call() == true && action != EvMenuAction.toggleFullscreen) {
@@ -386,6 +390,9 @@ String? evResolveShellMenuAction(
         ShortcutAction.commandPalette => EvMenuAction.commandPalette,
         ShortcutAction.navigateBack => EvMenuAction.back,
         ShortcutAction.toggleShortcuts => EvMenuAction.shortcuts,
+        ShortcutAction.togglePickList => EvMenuAction.pickList,
+        // ⌘⌫ clears the line while typing.
+        ShortcutAction.markForDeletion => isEditingText ? null : EvMenuAction.markForDeletion,
         _ => null,
       };
     }

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/shared/playback_rules.dart';
+import 'package:moonfin/embyview/ui/components/ev_delete_mark.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shelf/ev_artwork.dart';
 import 'package:moonfin/embyview/ui/shell/ev_scope.dart';
@@ -300,7 +301,8 @@ class _EvCardState extends State<EvCard> {
     );
     final needsGlare = !isPaper && _useAnimations;
     final hasCustomOverlay = widget.artworkOverlay != null;
-    final Widget artOverlay = (!needsGlare && progress == null && !played && !hasCustomOverlay)
+    final hasStatus = EvCardStatusLayer.needed(widget.card);
+    final Widget artOverlay = (!needsGlare && progress == null && !played && !hasCustomOverlay && !hasStatus)
         ? borderOverlay
         : Stack(
             fit: StackFit.expand,
@@ -348,6 +350,7 @@ class _EvCardState extends State<EvCard> {
                   ),
                 ),
               if (hasCustomOverlay) IgnorePointer(child: widget.artworkOverlay!),
+              if (hasStatus) EvCardStatusLayer(card: widget.card),
               borderOverlay,
             ],
           );

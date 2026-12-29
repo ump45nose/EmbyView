@@ -9,6 +9,7 @@ import '../../../logic/detail/detail_logic.dart';
 import '../../../logic/downloads/downloads_logic.dart';
 import '../../../logic/downloads/phone_mobile_network.dart';
 import '../../../logic/player/mobile_network_playback.dart';
+import '../../../logic/shared/deletion_marks.dart';
 import '../../components/components.dart';
 import '../../detail/ev_version_picker.dart';
 import '../../icons/ev_icons.dart';
@@ -542,86 +543,90 @@ class _PhoneDetailViewState extends State<PhoneDetailView> {
                 downloadBadge: baseState.downloadBadge,
               );
         final detailReady = s.detail != null;
-        return PhoneDetailPage(
-          state: pageState,
-          initialScrollOffset: widget.initialScrollOffset,
-          onBack: widget.onBack,
-          onPlay: detailReady
-              ? () => unawaited(
-                    _requestPlay(
-                      _logic.primaryTarget(),
-                      art: s.detail?.card.art,
-                    ),
-                  )
-              : null,
-          onRestart: detailReady
-              ? () => unawaited(
-                    _requestPlay(
-                      _restartTarget(),
-                      art: s.detail?.card.art,
-                    ),
-                  )
-              : null,
-          onToggleFavorite: detailReady
-              ? (_) => unawaited(_logic.toggleFavorite())
-              : null,
-          onTogglePlayed: detailReady
-              ? (_) => unawaited(_logic.togglePlayed())
-              : null,
-          onStartDownload: detailReady
-              ? () {
-                  final target = _logic.primaryTarget();
-                  unawaited(_handleDownloadTarget(target.itemId, target));
-                }
-              : null,
-          onDownloadingTap: detailReady
-              ? (widget.onOpenDownloads ??
-                    () {
-                      final target = _logic.primaryTarget();
-                      unawaited(_handleDownloadTarget(target.itemId, target));
-                    })
-              : null,
-          onConfirmDeleteDownload: detailReady
-              ? () => unawaited(_deletePrimaryDownload())
-              : null,
-          onSelectSubtitle: detailReady
-              ? (opt) {
-                  final sel = switch (opt.mode) {
-                    PhoneDetailSubtitleMode.auto =>
-                      const DetailSubtitleSelection.auto(),
-                    PhoneDetailSubtitleMode.off =>
-                      const DetailSubtitleSelection.off(),
-                    PhoneDetailSubtitleMode.track => DetailSubtitleSelection.track(
-                      streamIndex: opt.streamIndex ?? 0,
-                      chipLabel: opt.chipLabel,
-                    ),
-                  };
-                  _logic.selectSubtitle(sel);
-                }
-              : null,
-          onSelectSeason: (index) => unawaited(_logic.selectSeason(index)),
-          onTapEpisode: _onTapEpisode,
-          onDownloadEpisode: _onDownloadEpisode,
-          onTapCollection: s.detail?.collection == null
-              ? null
-              : () => widget.onOpenCollection?.call(s.detail!.collection!.id),
-          onTapCard: (card) {
-            if (widget.onOpenDetailCard != null) {
-              widget.onOpenDetailCard!(card);
-            } else {
-              widget.onOpenDetail?.call(card.seriesId ?? card.id);
-            }
-          },
-          onTapCast: (member) => widget.onOpenPerson?.call(
-            member.id,
-            name: member.name,
-            roleHint: member.role.isEmpty ? null : member.role,
+        return EvDeletionScope(
+          marks: DeletionMarks.of(widget.services),
+          onError: _showNotice,
+          child: PhoneDetailPage(
+            state: pageState,
+            initialScrollOffset: widget.initialScrollOffset,
+            onBack: widget.onBack,
+            onPlay: detailReady
+                ? () => unawaited(
+                      _requestPlay(
+                        _logic.primaryTarget(),
+                        art: s.detail?.card.art,
+                      ),
+                    )
+                : null,
+            onRestart: detailReady
+                ? () => unawaited(
+                      _requestPlay(
+                        _restartTarget(),
+                        art: s.detail?.card.art,
+                      ),
+                    )
+                : null,
+            onToggleFavorite: detailReady
+                ? (_) => unawaited(_logic.toggleFavorite())
+                : null,
+            onTogglePlayed: detailReady
+                ? (_) => unawaited(_logic.togglePlayed())
+                : null,
+            onStartDownload: detailReady
+                ? () {
+                    final target = _logic.primaryTarget();
+                    unawaited(_handleDownloadTarget(target.itemId, target));
+                  }
+                : null,
+            onDownloadingTap: detailReady
+                ? (widget.onOpenDownloads ??
+                      () {
+                        final target = _logic.primaryTarget();
+                        unawaited(_handleDownloadTarget(target.itemId, target));
+                      })
+                : null,
+            onConfirmDeleteDownload: detailReady
+                ? () => unawaited(_deletePrimaryDownload())
+                : null,
+            onSelectSubtitle: detailReady
+                ? (opt) {
+                    final sel = switch (opt.mode) {
+                      PhoneDetailSubtitleMode.auto =>
+                        const DetailSubtitleSelection.auto(),
+                      PhoneDetailSubtitleMode.off =>
+                        const DetailSubtitleSelection.off(),
+                      PhoneDetailSubtitleMode.track => DetailSubtitleSelection.track(
+                        streamIndex: opt.streamIndex ?? 0,
+                        chipLabel: opt.chipLabel,
+                      ),
+                    };
+                    _logic.selectSubtitle(sel);
+                  }
+                : null,
+            onSelectSeason: (index) => unawaited(_logic.selectSeason(index)),
+            onTapEpisode: _onTapEpisode,
+            onDownloadEpisode: _onDownloadEpisode,
+            onTapCollection: s.detail?.collection == null
+                ? null
+                : () => widget.onOpenCollection?.call(s.detail!.collection!.id),
+            onTapCard: (card) {
+              if (widget.onOpenDetailCard != null) {
+                widget.onOpenDetailCard!(card);
+              } else {
+                widget.onOpenDetail?.call(card.seriesId ?? card.id);
+              }
+            },
+            onTapCast: (member) => widget.onOpenPerson?.call(
+              member.id,
+              name: member.name,
+              roleHint: member.role.isEmpty ? null : member.role,
+            ),
+            onRetry: () => unawaited(_logic.load()),
+            onWifiPlayAnyway: () => unawaited(_onPlayAnyway()),
+            onWifiQueueDownload: () => unawaited(_onQueueDownload()),
+            onWifiCancel: _dismissWifiAsk,
+            onToastAction: _noticeAction,
           ),
-          onRetry: () => unawaited(_logic.load()),
-          onWifiPlayAnyway: () => unawaited(_onPlayAnyway()),
-          onWifiQueueDownload: () => unawaited(_onQueueDownload()),
-          onWifiCancel: _dismissWifiAsk,
-          onToastAction: _noticeAction,
         );
       },
     );

@@ -33,6 +33,7 @@ enum PlayerBarButtonId {
   volume,
   pictureInPicture,
   fullscreen,
+  delete,
 }
 
 final class PlayerBarButton {
@@ -73,6 +74,7 @@ PlayerBarButtons playerBarButtons({
   required PlayerBarSize size,
   required bool learningMode,
   bool pictureInPictureSupported = true,
+  bool canDelete = false,
 }) {
   const action = PlayerBarButtonKind.action;
   const popup = PlayerBarButtonKind.popup;
@@ -100,6 +102,8 @@ PlayerBarButtons playerBarButtons({
         const PlayerBarButton(PlayerBarButtonId.nextEpisode, action),
       if (size != PlayerBarSize.phone)
         const PlayerBarButton(PlayerBarButtonId.information, action),
+      if (canDelete && !learningMode && size != PlayerBarSize.phone)
+        const PlayerBarButton(PlayerBarButtonId.delete, action),
       if (learningMode && drawers.isNotEmpty)
         const PlayerBarButton(PlayerBarButtonId.more, action)
       else

@@ -82,6 +82,8 @@ class EvPlayerControls extends StatefulWidget {
     this.onScrubbingChanged,
     this.onBottomBarHoverChanged,
     this.onBackdropTap,
+    this.deleteMarked = false,
+    this.onToggleDelete,
   });
 
   final PlaybackSnapshot snapshot;
@@ -111,6 +113,8 @@ class EvPlayerControls extends StatefulWidget {
   final double? forcedScrubHoverFraction;
   final DateTime Function() clock;
   final VoidCallback? onBack, onTogglePlay, onToggleMute, onPlayNext;
+  final bool deleteMarked;
+  final VoidCallback? onToggleDelete;
   final VoidCallback? onToggleAnime4k, onTogglePip, onToggleFullscreen, onBackdropTap;
   final ValueChanged<Duration> onSeek;
   final ValueChanged<double>? onSetVolume, onSetPlaybackSpeed;
@@ -139,6 +143,7 @@ class EvPlayerControls extends StatefulWidget {
     PlayerBarButtonId.volume => const Key('ev_player_mute'),
     PlayerBarButtonId.pictureInPicture => const Key('ev_player_pip'),
     PlayerBarButtonId.fullscreen => const Key('ev_player_fullscreen'),
+    PlayerBarButtonId.delete => const Key('ev_player_delete'),
   };
 
   @override
@@ -490,6 +495,8 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
         widget.onTogglePip?.call();
       case PlayerBarButtonId.fullscreen:
         widget.onToggleFullscreen?.call();
+      case PlayerBarButtonId.delete:
+        widget.onToggleDelete?.call();
     }
   }
 
@@ -649,6 +656,14 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
           ShortcutAction.toggleFullscreen,
         );
         active = snap.fullscreen;
+      case PlayerBarButtonId.delete:
+        icon = widget.deleteMarked ? EvIcons.undo : EvIcons.trash;
+        semanticLabel = widget.deleteMarked ? '撤销删除' : '删除';
+        tooltip = sc.tooltipDotKey(
+          widget.deleteMarked ? '撤销删除' : '删除 · 今晚处理',
+          ShortcutAction.markForDeletion,
+        );
+        active = widget.deleteMarked;
     }
 
     final btn = EvPlayerBarButton(

@@ -21,6 +21,19 @@ final class WallLogic extends ChangeNotifier {
        _data = services.data,
        _state = WallState(query: initialQuery);
 
+  WallLogic._sharing(WallLogic other)
+    : pageSize = other.pageSize,
+      _data = other._data,
+      _state = other.state,
+      _listing = other._listing {
+    _recent.addAll(state.pages.keys);
+  }
+
+  /// A second reader of the same listing with its own page cache, so a list
+  /// beside the wall can scroll elsewhere without evicting the wall's pages.
+  /// The order is identical, random walls included.
+  WallLogic share() => WallLogic._sharing(this);
+
   static const maxConcurrentPages = 3;
   static const maxCachedPages = 16;
 
@@ -457,6 +470,24 @@ final class WallLogic extends ChangeNotifier {
     final items = state.pages[index ~/ pageSize];
     final local = index % pageSize;
     return items != null && local < items.length ? items[local] : null;
+  }
+
+  static const maxQueuedTitles = 20;
+
+  /// What playing the title at [index] from the pick list opens: a film goes
+  /// on to the films listed after it, as far as they are loaded. [skip] leaves
+  /// out titles already marked for deletion.
+  PlayTarget? playTargetAt(int index, {bool Function(MediaCard card)? skip}) {
+    final first = cardAt(index);
+    if (first == null || first.kind == MediaKind.collection) return null;
+    if (first.kind != MediaKind.movie) return PlayTarget(itemId: first.id);
+    final queue = [first.id];
+    for (var i = index + 1; queue.length < maxQueuedTitles; i++) {
+      final card = cardAt(i);
+      if (card == null) break;
+      if (card.kind == MediaKind.movie && !(skip?.call(card) ?? false)) queue.add(card.id);
+    }
+    return PlayTarget(itemId: first.id, queueItemIds: queue);
   }
 
   Future<void> selectSort(WallSort sort) {

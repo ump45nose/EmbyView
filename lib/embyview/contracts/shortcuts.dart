@@ -39,6 +39,8 @@ enum ShortcutAction {
   navigateBack,
   openSettings,
   toggleShortcuts,
+  togglePickList,
+  markForDeletion,
 }
 
 /// Static metadata describing a configurable [ShortcutAction].
@@ -538,6 +540,20 @@ final List<ShortcutActionSpec> evShortcutActionSpecs = List.unmodifiable([
     scope: ShortcutScope.browse,
     label: '快捷键速查',
     defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.slash, meta: true),
+  ),
+  ShortcutActionSpec(
+    action: ShortcutAction.togglePickList,
+    scope: ShortcutScope.browse,
+    label: '片单',
+    subtitle: '在影视墙右侧列出片名，挑片时用',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.keyL, meta: true),
+  ),
+  ShortcutActionSpec(
+    action: ShortcutAction.markForDeletion,
+    scope: ShortcutScope.browse,
+    label: '删除 / 撤销删除',
+    subtitle: '对选中的片子生效，播放时对正在播的片子生效',
+    defaultBinding: ShortcutBinding.key(LogicalKeyboardKey.backspace, meta: true),
   ),
 ]);
 

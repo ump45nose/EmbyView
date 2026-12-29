@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -227,6 +228,56 @@ class _EvCollapsedDownloadSpeedPillState
       ),
     );
   }
+}
+
+/// Reports buffering only once it has lasted. A skip inside the buffer pauses
+/// for about a quarter of a second; reacting to that only makes the loading
+/// pill flash and the skip look like a stall.
+class EvSustainedBuffering extends StatefulWidget {
+  const EvSustainedBuffering({super.key, required this.buffering, required this.builder});
+
+  static const patience = Duration(milliseconds: 400);
+
+  final bool buffering;
+  final Widget Function(BuildContext context, bool sustained) builder;
+
+  @override
+  State<EvSustainedBuffering> createState() => _EvSustainedBufferingState();
+}
+
+class _EvSustainedBufferingState extends State<EvSustainedBuffering> {
+  Timer? _timer;
+  bool _sustained = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  @override
+  void didUpdateWidget(EvSustainedBuffering old) {
+    super.didUpdateWidget(old);
+    if (widget.buffering != old.buffering) _arm();
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    _sustained = false;
+    if (!widget.buffering) return;
+    _timer = Timer(EvSustainedBuffering.patience, () {
+      if (mounted) setState(() => _sustained = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _sustained);
 }
 
 /// Top-center mid-playback buffering pill reusing `EvPlayerToast` placement and

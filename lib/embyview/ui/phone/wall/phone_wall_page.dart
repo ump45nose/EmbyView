@@ -795,6 +795,7 @@ class _WallPosterCell extends StatelessWidget {
               progress: item.progress,
               played: item.played,
               unwatchedDot: item.unwatchedDot,
+              statusCard: item.card,
             ),
           ),
           const SizedBox(height: 6),

@@ -706,8 +706,16 @@ class MediaMapper {
       seasonNumber: integer(item['ParentIndexNumber']),
       seasonId: item['SeasonId'] as String?,
       episodeNumber: integer(item['IndexNumber']),
+      // Deleting a collection would only drop the grouping, not its films.
+      canDelete: item['CanDelete'] == true && kind != MediaKind.collection,
+      onCloud: _onCloud(item),
     );
   }
+
+  /// A series or a disc folder names no entry file, so its folder has to tell.
+  bool _onCloud(Json item) =>
+      detectMediaOrigin(item, source: records(item['MediaSources']).firstOrNull) == MediaOrigin.direct115 ||
+      (item['Path']?.toString() ?? '').split(RegExp(r'[/\\]')).any((part) => part.toLowerCase() == 'strm');
 
   PlayTarget target(Json item) => PlayTarget(
     itemId: item['Id'].toString(),

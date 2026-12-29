@@ -1413,12 +1413,18 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             liveJoinProfile: .fastZap,
             nativeRemoteHLS: isLiveSession && isRemotePlaylist,
             preserveASSMarkup: preserveASS,
+            // Nothing here draws them, and on a NAS disk the extra reads compete
+            // with the seek the viewer is waiting for.
+            generatesBackgroundScrubPreviews: false,
             maxConcurrentSourceRequests: Self.directSourceRequestLimit(
                 url: url, sourceGeneration: sourceConfiguration.sourceGeneration),
             probesize: isLiveSession ? Self.liveProbeBytes : nil,
             maxAnalyzeDuration: isLiveSession ? Self.liveProbeMicroseconds : nil,
             externalSubtitles: sourceConfiguration.externalSubtitles,
             forwardBufferSegments: forwardBufferSegments,
+            // A seek waits for whole segments: at 90 Mbps a 1 s cut lands in
+            // about half the time of the default 4 s.
+            vodSegmentDuration: isLiveSession ? nil : 1,
             sessionCacheByteBudget: sessionCacheByteBudget,
             progressiveSegmentDelivery: !isLiveSession,
             autoplay: sourceConfiguration.autoPlay
@@ -1534,6 +1540,15 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             // exhaustive.
             case .loadIdentityNotCorrectable, .sessionNotReloadable:
                 return ("unsupported_container", message)
+            #if os(macOS)
+            // Encrypted sources and the relay options this host never sets: the
+            // engine cannot play the route, so the server gets its turn.
+            // iOS and tvOS pin an older engine without these cases.
+            case .encryptedWithoutKey, .decryptionFailed,
+                 .timelineOriginNeedsRemoteHLS, .timelineOriginRelayUnavailable,
+                 .proxiedOriginRelayUnavailable:
+                return ("unsupported_container", message)
+            #endif
             }
         }
         let description = String(describing: error)
