@@ -45,7 +45,7 @@ class _Data extends FakeData implements FavoritePeopleSource {
       ];
   List<PersonCredit> credits;
   final List<MediaCard> titles;
-  bool failPeople = false, failFavorite = false, personFavorite = false;
+  bool failPeople = false, failFacets = false, failFavorite = false, personFavorite = false;
   int peopleReads = 0;
 
   @override
@@ -59,10 +59,13 @@ class _Data extends FakeData implements FavoritePeopleSource {
   Future<WallListing> openWall(WallQuery query) async => _Listing(titles);
 
   @override
-  Future<WallFacets> wallFacets(WallQuery query) async => const WallFacets(
-    sorts: [FacetOption(value: WallSort.title, label: '标题'), FacetOption(value: WallSort.year, label: '年份')],
-    watched: [FacetOption(value: WatchFilter.unplayed, label: '未看', count: 3)],
-  );
+  Future<WallFacets> wallFacets(WallQuery query) async {
+    if (failFacets) throw const EmbyViewFailure('无法连接媒体服务器，请重试');
+    return const WallFacets(
+      sorts: [FacetOption(value: WallSort.title, label: '标题'), FacetOption(value: WallSort.year, label: '年份')],
+      watched: [FacetOption(value: WatchFilter.unplayed, label: '未看', count: 3)],
+    );
+  }
 
   @override
   Future<PersonDetail> person(String personId, {String? name, String? roleHint, MediaCard? sourceItem}) async =>
@@ -209,6 +212,28 @@ void main() {
     expect(find.byKey(const Key('ev_wall_error_banner')), findsNothing);
     expect(person(0), findsOneWidget);
   });
+
+  for (final big in [false, true]) {
+    testWidgets('错误条不压住头像，重试顺带更新人物（${big ? '大屏' : '桌面'}）', (tester) async {
+      final data = _Data(people: 2)..failFacets = true;
+      await pump(tester, data, big: big);
+      final banner = find.byKey(const Key('ev_wall_error_banner'));
+      final pushed = tester.getTopLeft(person(0)).dy;
+      expect(tester.getBottomLeft(banner).dy, lessThan(pushed));
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('ev_wall_card_m0'))).dy,
+        greaterThan(tester.getBottomLeft(find.byType(EvFavoritePeopleRow)).dy - 0.5),
+      );
+      data
+        ..failFacets = false
+        ..credits = [...data.credits, const PersonCredit(id: 'p2', name: '新收藏的人', role: '')];
+      await tester.tap(find.byKey(const Key('ev_wall_error_banner_retry')));
+      await tester.pumpAndSettle();
+      expect(banner, findsNothing);
+      expect(tester.getTopLeft(person(0)).dy, lessThan(pushed));
+      expect(person(2), findsOneWidget);
+    });
+  }
 
   testWidgets('电视遥控：海报按上到头像，左右移动自动滚动，确认键打开', (tester) async {
     await pump(tester, _Data(people: 30), big: true);
