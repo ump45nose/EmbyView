@@ -144,6 +144,8 @@ class MediaCard {
     this.seasonId,
     this.seasonNumber,
     this.episodeNumber,
+    this.canDelete = false,
+    this.onCloud = false,
   });
 
   final String id;
@@ -170,6 +172,12 @@ class MediaCard {
   final String? seasonId;
   final int? seasonNumber;
   final int? episodeNumber;
+
+  /// The server lets the signed-in user delete this item.
+  final bool canDelete;
+
+  /// Streams from the cloud drive; the library only holds a `.strm` pointer.
+  final bool onCloud;
 }
 
 class PlayTarget {
@@ -1273,6 +1281,22 @@ abstract interface class EmbyViewData {
     MediaCard? sourceItem,
   });
   Future<void> rememberMediaVersion(String itemId, MediaVersion version);
+}
+
+/// Items waiting for the server's nightly delete. [seriesIds] holds series with
+/// every episode queued; those episodes are listed in [itemIds] as well.
+typedef DeletionQueue = ({Set<String> itemIds, Set<String> seriesIds});
+
+/// Deletion is queued on the server rather than done on the spot, so it never
+/// competes with playback and can be undone until the nightly run.
+abstract interface class DeletionQueueSource {
+  /// The Emby playlist holding the queue. The server job reads the same name.
+  static const playlistName = '待删除';
+
+  Future<DeletionQueue> deletionQueue();
+
+  /// Queues or releases an item. A series covers all of its episodes.
+  Future<DeletionQueue> setQueuedForDeletion(String itemId, bool queued);
 }
 
 /// The source list for a single item, without loading its detail page.

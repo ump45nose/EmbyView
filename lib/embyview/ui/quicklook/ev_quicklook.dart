@@ -752,6 +752,7 @@ class _EvQuickLookHostState extends State<EvQuickLookHost> with SingleTickerProv
         key: const Key('ev_quicklook_actions'),
         playButtonKey: const Key('ev_quicklook_play_btn'),
         playFocusNode: _playFocusNode,
+        deleteCard: target.card,
         progress: playProgress,
         playTooltip: resLine.isNotEmpty ? resLine : '播放',
         onPlay: _playCurrent,

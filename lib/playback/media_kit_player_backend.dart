@@ -729,6 +729,10 @@ class MediaKitPlayerBackend extends PlayerBackend
       if (!PlatformDetection.isAndroid && !PlatformDetection.isIOS) {
         _nativeSetProperty(platform, 'demuxer-max-bytes', '256MiB');
       }
+      // media_kit turns this off, so an exact seek renders every frame between
+      // the keyframe and the target. Dropping them lands on the same frame in
+      // about half the time.
+      _nativeSetProperty(platform, 'hr-seek-framedrop', 'yes');
       _nativeSetProperty(
         platform,
         'stream-lavf-o',

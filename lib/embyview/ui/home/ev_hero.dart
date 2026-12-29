@@ -543,6 +543,7 @@ class _EvHeroState extends State<EvHero> {
       final dlEntry = dlPort?.statusFor(dlTarget.itemId);
       return EvMediaActions(
         key: const Key('ev_hero_actions'),
+        deleteCard: rec.card,
         progress: progress,
         playTooltip: resLine.isNotEmpty ? resLine : (hasProgress ? '继续播放' : '播放'),
         playFocusNode: widget.playFocusNode,

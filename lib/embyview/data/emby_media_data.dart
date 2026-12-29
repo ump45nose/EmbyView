@@ -20,7 +20,7 @@ import 'title_index.dart';
 
 /// One instance belongs to exactly one authorized server/user session.
 /// Its owner disposes it before replacing the authenticated client.
-class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource, ZoneCacheSource, FavoritePeopleSource {
+class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource, ZoneCacheSource, FavoritePeopleSource, DeletionQueueSource {
   EmbyMediaData({
     required EmbyMediaServerClient client,
     String? serverId,
@@ -230,10 +230,10 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
   final Set<String> _forbiddenScopes = {};
 
   static const _fields =
-      'OriginalTitle,SortName,PrimaryImageAspectRatio,Overview,Genres,GenreItems,People,Studios,Taglines,RunTimeTicks,ProductionYear,CommunityRating,UserData,MediaStreams,MediaSources,ChildCount,RecursiveItemCount,DateCreated,DateLastSaved,ParentId,SeriesId,SeasonId,IndexNumber,BackdropImageTags,ParentBackdropItemId,ParentBackdropImageTags,ParentLogoItemId,ParentLogoImageTag';
+      'OriginalTitle,SortName,PrimaryImageAspectRatio,Overview,Genres,GenreItems,People,Studios,Taglines,RunTimeTicks,ProductionYear,CommunityRating,UserData,MediaStreams,MediaSources,ChildCount,RecursiveItemCount,DateCreated,DateLastSaved,ParentId,SeriesId,SeasonId,IndexNumber,BackdropImageTags,ParentBackdropItemId,ParentBackdropImageTags,ParentLogoItemId,ParentLogoImageTag,Path,CanDelete';
   static const _cardFields =
-      'OriginalTitle,SortName,PrimaryImageAspectRatio,Overview,Genres,GenreItems,RunTimeTicks,ProductionYear,CommunityRating,UserData,MediaStreams,MediaSources,ChildCount,RecursiveItemCount,DateCreated,DateLastSaved,ParentId,SeriesId,SeasonId,IndexNumber,BackdropImageTags,ParentBackdropItemId,ParentBackdropImageTags,ParentLogoItemId,ParentLogoImageTag';
-  static const _featureFields = 'PrimaryImageAspectRatio,RunTimeTicks,CommunityRating,UserData';
+      'OriginalTitle,SortName,PrimaryImageAspectRatio,Overview,Genres,GenreItems,RunTimeTicks,ProductionYear,CommunityRating,UserData,MediaStreams,MediaSources,ChildCount,RecursiveItemCount,DateCreated,DateLastSaved,ParentId,SeriesId,SeasonId,IndexNumber,BackdropImageTags,ParentBackdropItemId,ParentBackdropImageTags,ParentLogoItemId,ParentLogoImageTag,Path,CanDelete';
+  static const _featureFields = 'PrimaryImageAspectRatio,RunTimeTicks,CommunityRating,UserData,Path,CanDelete';
   static const _hdrVideoTypes = ['Hdr10', 'Hdr10Plus', 'HyperLogGamma', 'DolbyVision'];
   static const _indexFields =
       'OriginalTitle,SortName,ProductionYear,GenreItems,Genres,People,UserData,DateLastSaved,PrimaryImageAspectRatio,RunTimeTicks,CommunityRating,ParentId,SeriesId,Collections';
@@ -434,6 +434,65 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       () => played ? _client.userLibraryApi.markPlayed(itemId) : _client.userLibraryApi.unmarkPlayed(itemId),
     );
     await _syncUserData(itemId, played: played);
+  }
+
+  @override
+  Future<DeletionQueue> deletionQueue() async {
+    final playlist = await _deletionPlaylist();
+    return _deletionQueue(playlist == null ? const [] : await _deletionEntries(playlist));
+  }
+
+  @override
+  Future<DeletionQueue> setQueuedForDeletion(String itemId, bool queued) async {
+    var playlist = await _deletionPlaylist();
+    final entries = playlist == null ? const <Json>[] : await _deletionEntries(playlist);
+    if (queued) {
+      if (playlist == null) {
+        await _mutate(() async {
+          final created = await _client.itemsApi.createPlaylist(
+            name: DeletionQueueSource.playlistName,
+            itemIds: [itemId],
+          );
+          playlist = created['Id']?.toString();
+        });
+      } else if (!entries.any((e) => e['Id'].toString() == itemId)) {
+        // Emby expands a series into its episodes.
+        await _mutate(() => _client.itemsApi.addToPlaylist(playlist!, [itemId]));
+      }
+    } else {
+      final ids = [
+        for (final e in entries)
+          if (e['Id'].toString() == itemId || e['SeriesId']?.toString() == itemId) e['PlaylistItemId'].toString(),
+      ];
+      for (var i = 0; i < ids.length; i += 100) {
+        await _mutate(() => _client.itemsApi.removeFromPlaylist(playlist!, ids.skip(i).take(100).toList()));
+      }
+    }
+    return _deletionQueue(playlist == null ? const [] : await _deletionEntries(playlist!));
+  }
+
+  Future<String?> _deletionPlaylist() async {
+    final rows = await _all({'IncludeItemTypes': 'Playlist', 'Recursive': true, 'Fields': ''});
+    return rows.where((e) => e['Name'] == DeletionQueueSource.playlistName).firstOrNull?['Id']?.toString();
+  }
+
+  Future<List<Json>> _deletionEntries(String playlistId) async {
+    late Json page;
+    await _mutate(() async => page = await _client.itemsApi.getPlaylistItems(playlistId, fields: 'SeriesId'));
+    return itemRecords(page);
+  }
+
+  Future<DeletionQueue> _deletionQueue(List<Json> entries) async {
+    final episodes = <String, Set<String>>{};
+    for (final e in entries) {
+      if (e['SeriesId'] != null) (episodes[e['SeriesId'].toString()] ??= {}).add(e['Id'].toString());
+    }
+    final series = await Future.wait([
+      for (final MapEntry(key: id, value: queued) in episodes.entries)
+        _count({'ParentId': id, 'Recursive': true, 'IncludeItemTypes': 'Episode', 'IsMissing': false})
+            .then((total) => total > 0 && queued.length >= total ? id : null),
+    ]);
+    return (itemIds: {for (final e in entries) e['Id'].toString()}, seriesIds: {...series.nonNulls});
   }
 
   Future<List<Json>> _views() => _viewLoad ??= _get('views')

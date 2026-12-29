@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
+import 'package:moonfin/embyview/ui/components/ev_delete_mark.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_notice_capsule.dart';
 import 'package:moonfin/embyview/ui/shell/ev_player.dart';
@@ -177,6 +178,17 @@ class EvShellController extends ChangeNotifier {
       _wallScrollHooks.isEmpty ? null : _wallScrollHooks.last.isAtTop;
   VoidCallback? get onScrollWallToTop =>
       _wallScrollHooks.isEmpty ? null : _wallScrollHooks.last.scrollToTop;
+
+  final List<({Object owner, VoidCallback toggle, bool Function() mark})> _pickListHooks = [];
+
+  /// The wall on screen owns the pick list. [mark] returns false while the
+  /// list is closed, so the card under focus is used instead.
+  void registerPickList(Object owner, {required VoidCallback toggle, required bool Function() mark}) {
+    unregisterPickList(owner);
+    _pickListHooks.add((owner: owner, toggle: toggle, mark: mark));
+  }
+
+  void unregisterPickList(Object owner) => _pickListHooks.removeWhere((e) => identical(e.owner, owner));
 
   /// Registers the active page's primary play button focus handler (top-right ↓).
   void registerPrimaryActionFocus(Object owner, bool Function() handler) {
@@ -513,6 +525,8 @@ class EvShellController extends ChangeNotifier {
           }
           if (onBack != null) return onBack!();
           return false;
+        case EvMenuAction.markForDeletion:
+          return player?.markForDeletion?.call() ?? false;
         case EvMenuAction.signOut:
           player?.closePlayer?.call();
           closeShortcuts();
@@ -590,6 +604,14 @@ class EvShellController extends ChangeNotifier {
       case EvMenuAction.shortcuts:
         toggleShortcuts();
         return true;
+      case EvMenuAction.pickList:
+        final hooks = _pickListHooks.lastOrNull;
+        if (hooks == null) return false;
+        closeShortcuts();
+        hooks.toggle();
+        return true;
+      case EvMenuAction.markForDeletion:
+        return (_pickListHooks.lastOrNull?.mark() ?? false) || evToggleDeletionAtFocus();
       case EvMenuAction.exportDiagnostics:
         final exporter = onExportDiagnostics;
         if (exporter != null) {

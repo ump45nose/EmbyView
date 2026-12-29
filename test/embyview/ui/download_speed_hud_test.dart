@@ -301,6 +301,11 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      double opacity(String key) => tester.widget<AnimatedOpacity>(find.byKey(Key(key))).opacity;
+      // A skip pauses this long; neither pill may flash.
+      expect(opacity('ev_player_collapsed_speed_opacity'), closeTo(0.78, 0.01));
+      expect(opacity('ev_player_buffering_opacity'), 0.0);
+      await tester.pump(const Duration(milliseconds: 200));
 
       final collapsedWhenBuffering = tester.widget<AnimatedOpacity>(
         find.byKey(const Key('ev_player_collapsed_speed_opacity')),

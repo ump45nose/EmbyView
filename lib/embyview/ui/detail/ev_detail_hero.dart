@@ -973,6 +973,12 @@ class _EvDetailHeroState extends State<EvDetailHero> {
             onDownloadingTap: widget.onDownloadingTap,
             onConfirmDelete: widget.onConfirmDeleteDownload,
           ),
+        if (evCanDelete(context, widget.detail.card))
+          EvDeleteMarkButton(
+            key: const Key('ev_detail_delete_btn'),
+            card: widget.detail.card,
+            onImage: onImage,
+          ),
       ],
     );
   }

@@ -234,6 +234,8 @@ class _EvShortcutsSettingsPaneState extends State<EvShortcutsSettingsPane> {
       ShortcutAction.openSearch,
       ShortcutAction.commandPalette,
       ShortcutAction.navigateBack,
+      ShortcutAction.togglePickList,
+      ShortcutAction.markForDeletion,
     ];
     const windowActions = [
       ShortcutAction.openSettings,

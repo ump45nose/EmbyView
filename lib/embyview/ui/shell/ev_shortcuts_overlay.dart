@@ -75,6 +75,8 @@ List<EvShortcutGroup> evBuildShortcutGroups([
         entryFor(ShortcutAction.commandPalette),
         evFixedBrowseShortcuts[4],
         entryFor(ShortcutAction.navigateBack),
+        entryFor(ShortcutAction.togglePickList),
+        entryFor(ShortcutAction.markForDeletion),
       ],
     ),
     EvShortcutGroup(

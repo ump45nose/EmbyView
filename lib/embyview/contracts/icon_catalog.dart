@@ -173,6 +173,8 @@ abstract final class EvIcons {
   // Android phone design icons (mockups/src/lib.mjs)
   static const wifi = EvIconData('wifi', 'a 12,19.4,13,-135,-45 | a 12,19.4,8.6,-135,-45 | a 12,19.4,4.4,-135,-45 | d 12,19.4');
   static const cell = EvIconData('cell', 'R 3.6,15,3.2,5 | R 8.6,11.4,3.2,8.6 | r 13.6,7.8,3.2,12.2 | r 18.6,4.2,3.2,15.8');
+  static const cloud = EvIconData('cloud', 'S 7,18.6 4.2,17 3.4,14 5.2,11.2 7.6,10.6 9,7.4 12.4,5.8 15.8,7.4 17,10.6 19.6,11.6 20.8,14.6 19.4,17.6 16.6,18.6');
+  static const undo = EvIconData('undo', 'p 8,4.6 4,8.6 8,12.6 | p 4,8.6 14,8.6 | a 14,13.6,5,-90,90 | p 14,18.6 8,18.6');
   static const trash = EvIconData('trash', 'p 4,6.6 20,6.6 | p 9.4,6.6 9.4,4 14.6,4 14.6,6.6 | P 6,6.6 18,6.6 17,20.4 7,20.4 | p 10.2,10.4 10.2,16.6 | p 13.8,10.4 13.8,16.6');
   static const push = EvIconData('push', 'R 3.4,7,12.4,13.4 | p 18.8,4 18.8,13.6 | p 15.8,7 18.8,4 21.8,7');
   static const user = EvIconData('user', 'C 12,8.4,3.8 | a 12,22.4,8,200,340');

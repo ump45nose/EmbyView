@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:moonfin/embyview/contracts/media.dart';
+import 'package:moonfin/embyview/ui/components/ev_delete_mark.dart';
 import 'package:moonfin/embyview/ui/components/ev_download_button.dart';
 import 'package:moonfin/embyview/ui/components/ev_icon_button.dart';
 import 'package:moonfin/embyview/ui/components/ev_play_button.dart';
@@ -8,7 +10,8 @@ import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/theme/ev_scale.dart';
 
 /// Shared media action row (`.bb-actions`):
-/// `▶` · `[↺ when progress > 0]` · `ⓘ` · `♥` · `[⬇ when showDownload]`
+/// `▶` · `[↺ when progress > 0]` · `ⓘ` · `♥` · `[⬇ when showDownload]` ·
+/// `[delete when the user may delete deleteCard]`
 ///
 /// Arrow-left / arrow-right traverse sequentially across the buttons; pressing
 /// arrow-left while focus is on `▶` delegates to [onLeftAtStart] (so the left
@@ -30,6 +33,7 @@ class EvMediaActions extends StatefulWidget {
     this.onStartDownload,
     this.onDownloadingTap,
     this.onConfirmDeleteDownload,
+    this.deleteCard,
     this.onLeftAtStart,
     this.onImage,
     this.playFocusNode,
@@ -50,6 +54,7 @@ class EvMediaActions extends StatefulWidget {
   final VoidCallback? onStartDownload;
   final VoidCallback? onDownloadingTap;
   final VoidCallback? onConfirmDeleteDownload;
+  final MediaCard? deleteCard;
   final VoidCallback? onLeftAtStart;
   final bool? onImage;
   final FocusNode? playFocusNode;
@@ -69,6 +74,8 @@ class _EvMediaActionsState extends State<EvMediaActions> {
   FocusNode get _playNode =>
       widget.playFocusNode ?? (_ownedPlayNode ??= FocusNode(debugLabel: 'ev_media_play'));
 
+  final FocusNode _deleteNode = FocusNode(debugLabel: 'ev_media_delete');
+
   bool get _hasProgress => widget.progress > 0;
 
   List<FocusNode> get _activeNodes => [
@@ -77,6 +84,7 @@ class _EvMediaActionsState extends State<EvMediaActions> {
     _infoNode,
     _favNode,
     if (widget.showDownload) _dlNode,
+    if (evCanDelete(context, widget.deleteCard)) _deleteNode,
   ];
 
   @override
@@ -95,6 +103,7 @@ class _EvMediaActionsState extends State<EvMediaActions> {
     _infoNode.dispose();
     _favNode.dispose();
     _dlNode.dispose();
+    _deleteNode.dispose();
     super.dispose();
   }
 
@@ -182,6 +191,10 @@ class _EvMediaActionsState extends State<EvMediaActions> {
               onDownloadingTap: widget.onDownloadingTap,
               onConfirmDelete: widget.onConfirmDeleteDownload,
             ),
+          ],
+          if (evCanDelete(context, widget.deleteCard)) ...[
+            SizedBox(width: gap),
+            EvDeleteMarkButton(card: widget.deleteCard!, focusNode: _deleteNode, onImage: widget.onImage),
           ],
         ],
       ),
