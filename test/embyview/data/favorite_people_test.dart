@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   late List<RequestOptions> requests;
+  var offline = false;
   late EmbyMediaServerClient client;
   late EmbyMediaData data;
   Map<String, dynamic> person(String id, String name, {bool portrait = true}) => {
@@ -21,6 +22,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     requests = [];
+    offline = false;
     client =
         EmbyMediaServerClient(
             baseUrl: 'http://example.test',
@@ -29,6 +31,10 @@ void main() {
               InterceptorsWrapper(
                 onRequest: (o, h) {
                   requests.add(o);
+                  if (offline) {
+                    h.reject(DioException.connectionError(requestOptions: o, reason: 'offline'));
+                    return;
+                  }
                   final Object response = o.path.endsWith('/Items/42')
                       ? {...person('42', 'Christopher Nolan'), 'Overview': '导演', 'PremiereDate': '1970-07-30T00:00:00Z'}
                       : {
@@ -73,5 +79,12 @@ void main() {
       'DELETE /Users/u/FavoriteItems/42',
       'POST /Users/u/FavoriteItems/42',
     ]);
+  });
+
+  test('连不上服务器时收藏状态是未知，不当成没收藏', () async {
+    offline = true;
+    final detail = await data.person('42', name: 'Christopher Nolan');
+    expect(detail.name, 'Christopher Nolan');
+    expect(detail.favorite, isNull);
   });
 }

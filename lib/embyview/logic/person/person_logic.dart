@@ -68,6 +68,9 @@ final class PersonState {
     );
   }
 
+  /// Whether the heart can be shown: false until the server has answered.
+  bool get favoriteKnown => person?.favorite != null;
+
   List<PersonGroup> get groups {
     final all = person?.works ?? const <PersonWork>[];
     if (all.isEmpty) return const [];
@@ -196,7 +199,7 @@ final class PersonLogic extends ChangeNotifier {
         state.copyWith(
           person: snapshot,
           loading: false,
-          favorite: p.favorite,
+          favorite: p.favorite ?? false,
         ),
       );
     } catch (e) {
@@ -213,7 +216,7 @@ final class PersonLogic extends ChangeNotifier {
     final data = _data;
     if (_disposed ||
         data == null ||
-        state.person == null ||
+        !state.favoriteKnown ||
         state.savingFavorite) {
       return;
     }

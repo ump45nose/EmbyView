@@ -55,7 +55,7 @@ class _WallData extends FakeData implements FavoritePeopleSource {
 }
 
 class _PersonData extends FakeData {
-  bool favorite = false;
+  bool? favorite = false;
   Completer<void>? saving;
   final calls = <(String, bool)>[];
 
@@ -113,6 +113,14 @@ void main() {
       await saving;
       expect(logic.state.favorite, isFalse);
       expect(logic.state.savingFavorite, isFalse);
+    });
+
+    test('没读到收藏状态就不能点，免得把已收藏的人说成没收藏', () async {
+      data.favorite = null;
+      await logic.load();
+      expect(logic.state.favoriteKnown, isFalse);
+      await logic.toggleFavorite();
+      expect(data.calls, isEmpty);
     });
 
     test('保存失败恢复原状并说明原因，再点一次可以重试', () async {

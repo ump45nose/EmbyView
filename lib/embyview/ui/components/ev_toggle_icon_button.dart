@@ -86,7 +86,8 @@ class EvToggleIconButton extends StatelessWidget {
         onPressed: onPressed,
         iconBuilder: (_, color, size) => EvHeartGlyph(
           size: size,
-          color: color,
+          // Focus recolors plain icons; a saved heart stays red on it.
+          color: value ? favoriteActiveColor : color,
           filled: value,
         ),
       ),

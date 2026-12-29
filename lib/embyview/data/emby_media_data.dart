@@ -2591,7 +2591,7 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       birthPlace: locations?.firstOrNull,
       overview: overview == null || overview.isEmpty ? null : overview,
       works: List.unmodifiable(works),
-      favorite: (rawPerson?['UserData'] as Map?)?['IsFavorite'] == true,
+      favorite: rawPerson == null ? null : (rawPerson['UserData'] as Map?)?['IsFavorite'] == true,
     );
   }
 

@@ -42,6 +42,7 @@ class PhonePersonState {
     this.singleWorkHint,
     this.downloadBadge = 2,
     this.favorite = false,
+    this.favoriteKnown = true,
     this.actionError,
   });
 
@@ -57,6 +58,7 @@ class PhonePersonState {
   final String? singleWorkHint;
   final int downloadBadge;
   final bool favorite;
+  final bool favoriteKnown;
   final String? actionError;
 
   bool get showingError => !loading && errorTitle != null;
@@ -251,17 +253,19 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
                                   style: PhoneText.meta(theme, size: 15),
                                 ),
                               ],
-                              const SizedBox(height: 14),
-                              PhoneMorphTransition(
-                                trigger: state.favorite,
-                                child: EvToggleIconButton.favorite(
-                                  key: const Key('ev_phone_person_favorite'),
-                                  value: state.favorite,
-                                  size: 44,
-                                  onImage: !theme.isPaper,
-                                  onChanged: (_) => widget.onToggleFavorite?.call(),
+                              if (state.favoriteKnown) ...[
+                                const SizedBox(height: 14),
+                                PhoneMorphTransition(
+                                  trigger: state.favorite,
+                                  child: EvToggleIconButton.favorite(
+                                    key: const Key('ev_phone_person_favorite'),
+                                    value: state.favorite,
+                                    size: 44,
+                                    onImage: !theme.isPaper,
+                                    onChanged: (_) => widget.onToggleFavorite?.call(),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),

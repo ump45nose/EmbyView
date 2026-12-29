@@ -553,6 +553,9 @@ class _EvWallPageState extends State<EvWallPage> {
     }
     if (state.peopleError != null) {
       unawaited(logic.retryPeople());
+    } else {
+      // A silent refresh may have failed along with whatever raised the banner.
+      unawaited(logic.refreshPeople());
     }
     if (state.pageErrors.isNotEmpty) {
       final pages = state.pageErrors.keys.toList()..sort();
@@ -851,13 +854,15 @@ class _EvWallPageState extends State<EvWallPage> {
         final stickyExtent = scale.rem(scale.isBig ? 4.0 : 4.25);
         _headerFadeSpan = scale.rem(3.5);
         final showsPeople = state.showsPeople;
-        // The people row brings its own room for the focus ring.
-        final emptyHeaderRem = showsPeople ? 0.25 : (scale.isBig ? 0.5 : 1.25);
         final peopleHeight = showsPeople
             ? EvFavoritePeopleMetrics.of(context, people: state.people).height
             : 0.0;
         final bannerError = state.pageErrors.values.firstOrNull?.reason ??
             state.facetsError?.reason ?? state.peopleError?.reason;
+        final showsBanner = bannerError != null && state.error == null;
+        // The people row brings its own room for the focus ring, and moves down
+        // for the error banner, which would otherwise lie across the faces.
+        final emptyHeaderRem = showsPeople ? (showsBanner ? 4.0 : 0.25) : (scale.isBig ? 0.5 : 1.25);
         final showBack = !scale.isBig &&
             ((_scope?.shell.canPop ?? false) || (Navigator.maybeOf(context)?.canPop() ?? false));
 
@@ -1003,7 +1008,7 @@ class _EvWallPageState extends State<EvWallPage> {
                         ),
                       ),
                     ),
-                  if (bannerError != null && state.error == null)
+                  if (showsBanner)
                     Positioned(
                       left: gutter,
                       right: gutter,
