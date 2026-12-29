@@ -24,6 +24,7 @@
 		E5B1A0D10000000000000001 /* EmbyViewAudioChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0D10000000000000002 /* EmbyViewAudioChannel.swift */; };
 		E5B1A0D80000000000000001 /* EmbyViewClipAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0D80000000000000002 /* EmbyViewClipAudio.swift */; };
 		E5B1A0D20000000000000001 /* EmbyViewAsrChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0D20000000000000002 /* EmbyViewAsrChannel.swift */; };
+		E5B1A0E70000000000000001 /* SecondarySubtitleTiming.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0E70000000000000002 /* SecondarySubtitleTiming.swift */; };
 		E5B1A0D30000000000000001 /* EmbyViewBackdropTextChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5B1A0D30000000000000002 /* EmbyViewBackdropTextChannel.swift */; };
 		73CC3B0EE504471A95C6C9E1 /* embedded-ass.mkv in Resources */ = {isa = PBXBuildFile; fileRef = 10F56E72F11141E59C1B2A30 /* embedded-ass.mkv */; };
 		008D0743212489872160F548 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 852AC4308EB5F442743449DD /* Pods_Runner.framework */; };
@@ -88,6 +89,7 @@
 		E5B1A0D10000000000000002 /* EmbyViewAudioChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbyViewAudioChannel.swift; sourceTree = "<group>"; };
 		E5B1A0D80000000000000002 /* EmbyViewClipAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbyViewClipAudio.swift; sourceTree = "<group>"; };
 		E5B1A0D20000000000000002 /* EmbyViewAsrChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbyViewAsrChannel.swift; sourceTree = "<group>"; };
+		E5B1A0E70000000000000002 /* SecondarySubtitleTiming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecondarySubtitleTiming.swift; sourceTree = "<group>"; };
 		E5B1A0D30000000000000002 /* EmbyViewBackdropTextChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbyViewBackdropTextChannel.swift; sourceTree = "<group>"; };
 		10F56E72F11141E59C1B2A30 /* embedded-ass.mkv */ = {isa = PBXFileReference; lastKnownFileType = file; name = "embedded-ass.mkv"; path = "Fixtures/embedded-ass.mkv"; sourceTree = "<group>"; };
 		10C04BD1A91A9A76BD9478F8 /* AetherVideoChannel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AetherVideoChannel.swift; path = ../../../tvos/Runner/Playback/Aether/AetherVideoChannel.swift; sourceTree = "<group>"; };
@@ -256,6 +258,7 @@
 				E5B1A0D10000000000000002 /* EmbyViewAudioChannel.swift */,
 				E5B1A0D80000000000000002 /* EmbyViewClipAudio.swift */,
 				E5B1A0D20000000000000002 /* EmbyViewAsrChannel.swift */,
+				E5B1A0E70000000000000002 /* SecondarySubtitleTiming.swift */,
 				3C7FAD2039BD3D141A17F53F /* AetherPlayerWrapper.swift */,
 				10C04BD1A91A9A76BD9478F8 /* AetherVideoChannel.swift */,
 				8404C97008E1B1C962BE2A8D /* AssRenderer.swift */,
@@ -532,6 +535,7 @@
 				E5B1A0D10000000000000001 /* EmbyViewAudioChannel.swift in Sources */,
 				E5B1A0D80000000000000001 /* EmbyViewClipAudio.swift in Sources */,
 				E5B1A0D20000000000000001 /* EmbyViewAsrChannel.swift in Sources */,
+				E5B1A0E70000000000000001 /* SecondarySubtitleTiming.swift in Sources */,
 				E5B1A0D30000000000000001 /* EmbyViewBackdropTextChannel.swift in Sources */,
 				6C864DCF0EB7873D0D9E562A /* AetherPlayerWrapper.swift in Sources */,
 				147CC97F1B187B39F508DCA8 /* AetherVideoChannel.swift in Sources */,
