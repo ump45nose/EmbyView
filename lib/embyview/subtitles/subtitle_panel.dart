@@ -212,6 +212,7 @@ class BoundSubtitlePanel implements SubtitlePanel {
                   trackId: track.id,
                   origin: scope.retained[track.id]?.origin ?? SubtitleOrigin.values.byName(track.source.name),
                   active: selected == track.id,
+                  isComplete: track.id != _liveTrackId && (scope.retained[track.id]?.isComplete ?? true),
                   save: scope.saves[track.id]?.state ?? SubtitleSaveState.notRequired,
                   index:
                       scope.saves[track.id]?.index ??

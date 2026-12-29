@@ -27,6 +27,13 @@ String cleanSubtitleCueText(String raw) {
   return lines.join('\n');
 }
 
+/// The line a Chinese track shows. AI cues hold the heard sentence in
+/// [SubtitleCue.text] and its Chinese line in [SubtitleCue.translation].
+String chineseSubtitleCueText(SubtitleCue cue) {
+  final translation = cleanSubtitleCueText(cue.translation ?? '');
+  return translation.isNotEmpty ? translation : cleanSubtitleCueText(cue.text);
+}
+
 /// Keeps a second subtitle/translation only when it differs from the first.
 /// Ignore subtitle styling and line wrapping, not punctuation or case.
 String? distinctSubtitleText(String? primary, String? secondary) {
@@ -161,7 +168,11 @@ List<BilingualCue> buildBilingualCues({
     final secondaryIsZh = _trackLooksChinese(secondaryCues, secondaryLanguage);
     final foreignCues = primaryIsZh && !secondaryIsZh ? secondaryCues : primaryCues;
     final translationCues = primaryIsZh && !secondaryIsZh ? primaryCues : secondaryCues;
-    return _alignTracks(foreignCues, translationCues);
+    return _alignTracks(
+      foreignCues,
+      translationCues,
+      translationIsZh: primaryIsZh || secondaryIsZh,
+    );
   }
 
   // Case 2: Single track (AI bilingual cue.text + cue.translation, or single-file
@@ -204,8 +215,9 @@ List<BilingualCue> buildBilingualCues({
 
 List<BilingualCue> _alignTracks(
   List<SubtitleCue> foreignCues,
-  List<SubtitleCue> translationCues,
-) {
+  List<SubtitleCue> translationCues, {
+  required bool translationIsZh,
+}) {
   final sortedForeign = [...foreignCues]..sort((a, b) => a.start.compareTo(b.start));
   final sortedTrans = [...translationCues]..sort((a, b) => a.start.compareTo(b.start));
   final result = <BilingualCue>[];
@@ -228,7 +240,9 @@ List<BilingualCue> _alignTracks(
       final start = cand.start > cue.start ? cand.start : cue.start;
       final end = cand.end < cue.end ? cand.end : cue.end;
       final overlap = end - start;
-      final cleaned = cleanSubtitleCueText(cand.text);
+      final cleaned = translationIsZh
+          ? chineseSubtitleCueText(cand)
+          : cleanSubtitleCueText(cand.text);
       if (cleaned.isEmpty) continue;
       if (overlap > Duration.zero) {
         if (!matchedLines.contains(cleaned)) {

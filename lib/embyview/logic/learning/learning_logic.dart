@@ -472,6 +472,14 @@ final class LearningLogic extends ChangeNotifier {
   bool _lastFollowPlayer = false;
   LiveNativeSubtitleCue? _lastNativeCue;
   String? _autoPairedTrackKey;
+  bool _autoPairing = false;
+  List<SubtitleTrackState> _panelTracks = const [];
+
+  /// What the paired Chinese track has really delivered so far: a Chinese
+  /// line, or only foreign ones (a mislabeled track).
+  bool _pairedChineseSeen = false;
+  bool _pairedChineseAbsent = false;
+  final Set<String> _pairedForeignLines = {};
 
   final Map<String, String> _liveTranslations = {};
   final Set<String> _translatingKeys = {};
@@ -583,9 +591,45 @@ final class LearningLogic extends ChangeNotifier {
 
   bool get translatingCurrentCue {
     final cue = displayCue;
-    if (cue == null) return false;
+    if (cue == null || _hasReadyChineseTrack) return false;
     if (cue.translation?.trim().isNotEmpty == true) return false;
     return _translatingKeys.contains(cue.foreignText.trim());
+  }
+
+  /// A finished Chinese track is chosen next to a foreign one. Its lines may
+  /// start later, end sooner or be missing for a sentence; such a gap is not
+  /// a reason to ask AI for a translation. AI tracks that do not cover the
+  /// whole media yet and forced tracks, which only cover signs, do not count;
+  /// picture tracks count once their text has been read.
+  bool get _hasReadyChineseTrack {
+    if (_autoPairing) return true;
+    final play = _lastPlay;
+    final tracks = [
+      for (final id in [play?.selectedSubtitleId, play?.secondarySubtitleId])
+        play?.subtitleTracks.where((t) => t.id == id).firstOrNull,
+    ].nonNulls.toList();
+    if (tracks.length < 2) return false;
+    final chinese = tracks
+        .where(
+          (t) =>
+              isChineseLanguageCode(t.language) ||
+              isChineseLanguageCode(t.name),
+        )
+        .toList();
+    if (chinese.length != 1) return false;
+    final track = chinese.single;
+    final state = _panelTracks.where((t) => t.trackId == track.id).firstOrNull;
+    final complete = state?.isComplete ?? track.source != PlaybackTrackSource.ai;
+    if (!complete || track.isForced) return false;
+    return _pairedChineseSeen ||
+        (!_pairedChineseAbsent && !_isBitmapFormat(track.format));
+  }
+
+  void _resetPairedTrack() {
+    _autoPairing = false;
+    _pairedChineseSeen = false;
+    _pairedChineseAbsent = false;
+    _pairedForeignLines.clear();
   }
 
   BilingualCue _withLiveTranslation(BilingualCue cue) {
@@ -713,6 +757,7 @@ final class LearningLogic extends ChangeNotifier {
     _captureEnabled = false;
     _nativeSuppressed = false;
     _autoPairedTrackKey = null;
+    _resetPairedTrack();
     _liveTranslations.clear();
     _translatingKeys.clear();
     _autoTranslateTimer?.cancel();
@@ -748,6 +793,7 @@ final class LearningLogic extends ChangeNotifier {
       _liveCues.clear();
       _currentLiveCue = null;
       _lastNativeCue = null;
+      _resetPairedTrack();
       if (primarySwitched) {
         ++_epoch;
         _pendingWordSaves.clear();
@@ -770,6 +816,7 @@ final class LearningLogic extends ChangeNotifier {
                 sub.secondaryTrackId == play.secondarySubtitleId)
         ? sub
         : null;
+    _panelTracks = validSub?.tracks ?? const [];
     final primaryCues = validSub?.cues;
     final secondaryCues = validSub?.secondaryCues;
     final primaryTrack = play.subtitleTracks
@@ -829,6 +876,16 @@ final class LearningLogic extends ChangeNotifier {
               primaryLanguage: primaryLang,
               secondaryLanguage: secondaryLang,
             );
+      if (primaryCues != null && secondaryCues != null) {
+        // Judge the track by its own text, not by how well the times line up.
+        final chinese = isChineseLanguageCode(primaryLang)
+            ? primaryCues
+            : secondaryCues;
+        _pairedChineseSeen = chinese.any(
+          (c) => _isChineseText(chineseSubtitleCueText(c)),
+        );
+        _pairedChineseAbsent = !_pairedChineseSeen;
+      }
       changed = true;
     }
 
@@ -859,12 +916,27 @@ final class LearningLogic extends ChangeNotifier {
           changed = true;
         }
       } else {
-        final built = _bilingualFromNativeCue(
+        final line = _bilingualFromNativeCue(
           nativeCue,
           primaryLang,
           secondaryLang,
           pairedZhCues: pairedZhCues,
         );
+        final chineseSide = cleanSubtitleCueText(
+          (isChineseLanguageCode(primaryLang)
+                  ? nativeCue.primaryText
+                  : nativeCue.secondaryText) ??
+              '',
+        );
+        if (_isChineseText(chineseSide)) {
+          _pairedChineseSeen = true;
+        } else if (tokenizeLearningText(chineseSide).any((t) => t.isWord)) {
+          // Music notes and punctuation say nothing about the language, and
+          // the player may report one line several times.
+          _pairedForeignLines.add(chineseSide);
+          if (_pairedForeignLines.length >= 3) _pairedChineseAbsent = true;
+        }
+        final built = line == null ? null : _keepEndedTranslation(line);
         _currentLiveCue = built;
         final pairedLine = built?.translation?.trim() ?? '';
         if (halfDocumented && documentIsForeign && pairedLine.isNotEmpty) {
@@ -1040,7 +1112,15 @@ final class LearningLogic extends ChangeNotifier {
     });
     final pick = candidates.firstOrNull;
     if (pick == null) return;
-    unawaited(_command(() => _session.selectSecondarySubtitle(pick.id)));
+    _autoPairing = true;
+    unawaited(
+      _command(() => _session.selectSecondarySubtitle(pick.id)).whenComplete(() {
+        if (_disposed || _autoPairedTrackKey != pairKey) return;
+        _autoPairing = false;
+        // A failed pairing falls back to live translation, also while paused.
+        _scheduleBilingualAutoTranslate();
+      }),
+    );
     _message('已自动组合双语字幕：${pick.name}');
   }
 
@@ -1050,7 +1130,11 @@ final class LearningLogic extends ChangeNotifier {
         _maskMode != LearningMaskMode.bilingual) {
       return;
     }
-    if (_autoTranslateAuthFailed || _learning == null) return;
+    if (_autoTranslateAuthFailed ||
+        _learning == null ||
+        _hasReadyChineseTrack) {
+      return;
+    }
     final cue = activeCue;
     if (cue == null || cue.translation?.trim().isNotEmpty == true) return;
     final key = cue.foreignText.trim();
@@ -1076,7 +1160,11 @@ final class LearningLogic extends ChangeNotifier {
     BilingualCue cue, {
     bool notifyError = false,
   }) async {
-    if (_disposed || cue.translation?.trim().isNotEmpty == true) return;
+    if (_disposed ||
+        _hasReadyChineseTrack ||
+        cue.translation?.trim().isNotEmpty == true) {
+      return;
+    }
     final key = cue.foreignText.trim();
     if (key.isEmpty || _liveTranslations.containsKey(key)) return;
     if (_translatingKeys.contains(key)) return;
@@ -1094,7 +1182,7 @@ final class LearningLogic extends ChangeNotifier {
       );
       if (!_current(epoch)) return;
       _translatingKeys.remove(key);
-      if (translated.trim().isNotEmpty) {
+      if (translated.trim().isNotEmpty && !_hasReadyChineseTrack) {
         _liveTranslations.putIfAbsent(key, translated.trim);
       }
       _notify();
@@ -1115,6 +1203,31 @@ final class LearningLogic extends ChangeNotifier {
     }
   }
 
+  /// The Chinese line often ends just before the foreign one. Keep it when the
+  /// player reports the very same foreign cue again, unless it was the previous
+  /// sentence's line still on screen.
+  BilingualCue _keepEndedTranslation(BilingualCue cue) {
+    if (cue.translation != null) return cue;
+    final index = _liveCues.indexWhere(
+      (c) => c.id == cue.id && c.foreignText == cue.foreignText,
+    );
+    final kept = index < 0 ? null : _liveCues[index].translation;
+    if (kept == null ||
+        (index > 0 && _liveCues[index - 1].translation == kept)) {
+      return cue;
+    }
+    return BilingualCue(
+      id: cue.id,
+      start: cue.start,
+      end: cue.end,
+      foreignText: cue.foreignText,
+      translation: kept,
+    );
+  }
+
+  static bool _isChineseText(String? text) =>
+      nativeSubtitleTranslation(null, text) != null;
+
   static String? _matchPairedTranslation(
     List<SubtitleCue>? zhCues,
     Duration start,
@@ -1126,7 +1239,7 @@ final class LearningLogic extends ChangeNotifier {
     var bestGap = const Duration(milliseconds: 1500);
     for (final c in zhCues) {
       if (c.start <= end && c.end >= start) {
-        final t = cleanSubtitleCueText(c.text);
+        final t = chineseSubtitleCueText(c);
         if (t.isNotEmpty) return t;
       }
       final cMid = c.start + (c.end - c.start) ~/ 2;
@@ -1136,7 +1249,7 @@ final class LearningLogic extends ChangeNotifier {
         best = c;
       }
     }
-    final text = best == null ? '' : cleanSubtitleCueText(best.text);
+    final text = best == null ? '' : chineseSubtitleCueText(best);
     return text.isEmpty ? null : text;
   }
 

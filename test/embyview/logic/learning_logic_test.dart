@@ -14,6 +14,8 @@ class _FakeLearning implements EmbyViewLearning {
   bool missLocal = false;
   final _ctrl = StreamController<List<VocabEntry>>.broadcast(sync: true);
   final List<String> fastLookups = [], aiLookups = [], spokenWords = [];
+  final List<String> translated = [];
+  Completer<String>? delayedTranslation;
 
   void _emit() {
     if (!_ctrl.isClosed) _ctrl.add(List.unmodifiable(_entries));
@@ -93,7 +95,10 @@ class _FakeLearning implements EmbyViewLearning {
     String sentence, {
     String? language,
     String? mediaTitle,
-  }) async => '译文';
+  }) async {
+    translated.add(sentence);
+    return delayedTranslation?.future ?? '译文';
+  }
   @override
   Future<SentenceAnalysisResult> analyzeSentence(
     String sentence, {
@@ -188,7 +193,7 @@ const cue2 = BilingualCue(
 class _Session implements PlaybackSession {
   final events = StreamController<PlaybackSnapshot>.broadcast(sync: true);
   final calls = <String>[];
-  Completer<void>? delayPause;
+  Completer<void>? delayPause, delaySecondary;
   bool failSeek = false;
   @override
   PlaybackSnapshot snapshot = const PlaybackSnapshot(
@@ -233,6 +238,7 @@ class _Session implements PlaybackSession {
   @override
   Future<void> selectSecondarySubtitle(String? id) async {
     calls.add('secondary:$id');
+    await delaySecondary?.future;
   }
 
   @override
@@ -617,6 +623,270 @@ void main() {
       expect(logic.state.cues, hasLength(2));
       expect(logic.state.activeCue?.foreignText, 'Cross that ridge.');
       expect(logic.state.activeCue?.translation, '翻过山脊');
+    });
+  });
+
+  group('a ready-made Chinese track is never replaced by live translation', () {
+    const en = PlaybackTrack(
+      id: 'en', name: 'English', language: 'eng', format: 'subrip',
+      source: PlaybackTrackSource.embedded,
+    );
+    const zh = PlaybackTrack(
+      id: 'zh', name: 'Chinese Simplified', language: 'chi', format: 'subrip',
+      source: PlaybackTrackSource.embedded,
+    );
+    // Longer than the 180 ms delay before a live translation request.
+    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 260));
+
+    void play({
+      int seconds = 11,
+      String? primary = 'en',
+      String? secondary = 'zh',
+      List<PlaybackTrack> tracks = const [en, zh],
+      (int, int, String?, String?)? line,
+    }) {
+      session.snapshot = PlaybackSnapshot(
+        generation: 2,
+        target: const PlayTarget(itemId: 'episode'),
+        phase: PlaybackPhase.playing,
+        position: Duration(seconds: seconds),
+        subtitleTracks: tracks,
+        selectedSubtitleId: primary,
+        secondarySubtitleId: secondary,
+        liveNativeSubtitle: line == null
+            ? null
+            : LiveNativeSubtitleCue(
+                id: 'native_${line.$1}_${line.$2}',
+                start: Duration(seconds: line.$1),
+                end: Duration(seconds: line.$2),
+                primaryText: line.$3,
+                secondaryText: line.$4,
+              ),
+      );
+      session.events.add(session.snapshot);
+    }
+
+    void expectNoTranslation() {
+      expect(service.translated, isEmpty);
+      expect(logic.state.translatingCurrentCue, isFalse);
+    }
+
+    setUp(() {
+      panel.snapshot = const SubtitleSnapshot(generation: 2);
+      // Keeps a request in flight, as a slow translation service would.
+      service.delayedTranslation = Completer<String>();
+    });
+
+    test('Chinese line that starts late', () async {
+      play(line: (10, 14, 'Cross that ridge.', null));
+      await settle();
+      expect(logic.state.activeCue?.foreignText, 'Cross that ridge.');
+      expectNoTranslation();
+      play(line: (10, 14, 'Cross that ridge.', '翻过山脊'));
+      expect(logic.state.activeCue?.translation, '翻过山脊');
+    });
+
+    test('Chinese line that ends early stays with its sentence', () async {
+      play(line: (10, 14, 'Cross that ridge.', '翻过山脊'));
+      play(seconds: 13, line: (10, 14, 'Cross that ridge.', null));
+      await settle();
+      expect(logic.state.activeCue?.translation, '翻过山脊');
+      expectNoTranslation();
+    });
+
+    test('previous Chinese line lingering over the next sentence is not kept', () async {
+      play(line: (10, 14, 'Cross that ridge.', '翻过山脊'));
+      play(seconds: 15, line: (15, 19, '[owl hoots]', '翻过山脊'));
+      play(seconds: 16, line: (15, 19, '[owl hoots]', null));
+      await settle();
+      expect(logic.state.activeCue?.foreignText, '[owl hoots]');
+      expect(logic.state.activeCue?.translation, isNull);
+      expectNoTranslation();
+    });
+
+    test('sentence without a Chinese counterpart in two loaded documents', () async {
+      panel.snapshot = const SubtitleSnapshot(
+        generation: 2,
+        cues: [
+          SubtitleCue(id: 'e1', start: Duration(seconds: 10), end: Duration(seconds: 14), text: '[owl hoots]'),
+          SubtitleCue(id: 'e2', start: Duration(seconds: 20), end: Duration(seconds: 24), text: 'Go.'),
+        ],
+        secondaryCues: [
+          SubtitleCue(id: 'z2', start: Duration(seconds: 20), end: Duration(seconds: 24), text: '走吧。'),
+        ],
+      );
+      play();
+      await settle();
+      expect(logic.state.activeCue?.foreignText, '[owl hoots]');
+      expectNoTranslation();
+    });
+
+    test('music notes and punctuation do not discredit a Chinese track', () async {
+      for (final (i, mark) in ['♪', '…', '♫'].indexed) {
+        play(seconds: 10 + i * 3, line: (10 + i * 3, 12 + i * 3, mark, mark));
+      }
+      play(seconds: 21, line: (20, 24, 'Walk.', null));
+      await settle();
+      expectNoTranslation();
+    });
+
+    test('two loaded documents whose times never line up', () async {
+      panel.snapshot = const SubtitleSnapshot(
+        generation: 2,
+        cues: [SubtitleCue(id: 'e', start: Duration(seconds: 10), end: Duration(seconds: 14), text: 'Go.')],
+        secondaryCues: [SubtitleCue(id: 'z', start: Duration(seconds: 60), end: Duration(seconds: 64), text: '走吧。')],
+      );
+      play();
+      await settle();
+      expect(logic.state.activeCue?.foreignText, 'Go.');
+      expectNoTranslation();
+    });
+
+    test('a repeated short sentence does not inherit the earlier Chinese line', () async {
+      play(line: (10, 11, 'Go!', '走！'));
+      play(seconds: 12, line: (12, 14, 'Go!', null));
+      await settle();
+      expect(logic.state.activeCue?.foreignText, 'Go!');
+      expect(logic.state.activeCue?.translation, isNull);
+      expectNoTranslation();
+    });
+
+    test('live translation resumes when switching on the Chinese track fails', () async {
+      session.delaySecondary = Completer<void>();
+      play(secondary: null, line: (10, 14, 'Cross that ridge.', null));
+      await settle();
+      expectNoTranslation();
+      session.delaySecondary!.completeError(StateError('failed'));
+      await settle();
+      expect(service.translated, ['Cross that ridge.']);
+    });
+
+    group('finished AI subtitles', () {
+      const ai = PlaybackTrack(
+        id: 'ai', name: '中文', language: 'zh', format: 'srt', source: PlaybackTrackSource.ai,
+      );
+      // Saved AI subtitles carry the heard sentence and its Chinese line.
+      const heard = [
+        SubtitleCue(id: 'a1', start: Duration(seconds: 10), end: Duration(seconds: 14),
+            text: 'Cross that ridge.', translation: '翻过山脊'),
+        SubtitleCue(id: 'a2', start: Duration(seconds: 30), end: Duration(seconds: 34),
+            text: 'Go.', translation: '走吧。'),
+      ];
+
+      test('use their Chinese line beside an online foreign track', () async {
+        panel.snapshot = const SubtitleSnapshot(
+          generation: 2,
+          tracks: [SubtitleTrackState(trackId: 'ai', origin: SubtitleOrigin.ai)],
+          secondaryCues: heard,
+        );
+        play(tracks: const [en, ai], secondary: 'ai', line: (10, 14, 'Cross that ridge.', null));
+        await settle();
+        expect(logic.state.activeCue?.translation, '翻过山脊');
+        expectNoTranslation();
+        play(seconds: 21, tracks: const [en, ai], secondary: 'ai', line: (20, 24, '[owl hoots]', null));
+        await settle();
+        expect(logic.state.activeCue?.translation, isNull);
+        expectNoTranslation();
+      });
+
+      test('use their Chinese line beside a loaded foreign document', () async {
+        panel.snapshot = const SubtitleSnapshot(
+          generation: 2,
+          cues: [
+            SubtitleCue(id: 'e1', start: Duration(seconds: 10), end: Duration(seconds: 14), text: 'Cross that ridge.'),
+            SubtitleCue(id: 'e2', start: Duration(seconds: 20), end: Duration(seconds: 24), text: '[owl hoots]'),
+          ],
+          tracks: [SubtitleTrackState(trackId: 'ai', origin: SubtitleOrigin.ai)],
+          secondaryCues: heard,
+        );
+        play(tracks: const [en, ai], secondary: 'ai');
+        await settle();
+        expect(logic.state.activeCue?.translation, '翻过山脊');
+        play(seconds: 21, tracks: const [en, ai], secondary: 'ai');
+        await settle();
+        expect(logic.state.activeCue?.translation, isNull);
+        expectNoTranslation();
+      });
+
+      test('that stop halfway leave the rest to live translation', () async {
+        panel.snapshot = const SubtitleSnapshot(
+          generation: 2,
+          tracks: [SubtitleTrackState(trackId: 'ai', origin: SubtitleOrigin.ai, isComplete: false)],
+          secondaryCues: heard,
+        );
+        play(seconds: 51, tracks: const [en, ai], secondary: 'ai', line: (50, 54, 'Walk.', null));
+        await settle();
+        expect(service.translated, ['Walk.']);
+      });
+    });
+
+    test('Chinese as primary, foreign as second track, and peeking', () async {
+      play(primary: 'zh', secondary: 'en', line: (10, 14, null, 'Cross that ridge.'));
+      await settle();
+      expectNoTranslation();
+      logic.setMaskMode(LearningMaskMode.foreignOnly);
+      logic.setPeeking(true);
+      expectNoTranslation();
+    });
+
+    test('while the matching Chinese track is still being switched on', () async {
+      session.delaySecondary = Completer<void>();
+      play(secondary: null, line: (10, 14, 'Cross that ridge.', null));
+      expect(session.calls, contains('secondary:zh'));
+      await settle();
+      expectNoTranslation();
+    });
+
+    test('request already in flight is dropped once a Chinese track is chosen', () async {
+      const other = PlaybackTrack(
+        id: 'zh', name: 'Chinese Simplified', language: 'chi', format: 'subrip',
+        source: PlaybackTrackSource.nas,
+      );
+      play(tracks: const [en], secondary: null, line: (10, 14, 'Cross that ridge.', null));
+      await settle();
+      expect(logic.state.translatingCurrentCue, isTrue);
+      play(tracks: const [en, other], line: (10, 14, 'Cross that ridge.', null));
+      expect(logic.state.translatingCurrentCue, isFalse);
+      service.delayedTranslation!.complete('译文');
+      await flush();
+      expect(logic.state.activeCue?.translation, isNull);
+    });
+
+    test('live translation still serves tracks that cannot supply Chinese', () async {
+      Future<void> translates(List<PlaybackTrack> tracks, String? secondary) async {
+        service.translated.clear();
+        play(primary: null, secondary: null, tracks: tracks);
+        play(tracks: tracks, secondary: secondary, line: (10, 14, 'Line for $secondary', null));
+        await settle();
+        expect(service.translated, ['Line for $secondary']);
+        expect(logic.state.translatingCurrentCue, isTrue);
+      }
+
+      await translates(const [en], null);
+      const ai = PlaybackTrack(id: 'ai', name: '中文', language: 'zh', source: PlaybackTrackSource.ai);
+      await translates(const [en, ai], 'ai');
+      const forced = PlaybackTrack(
+        id: 'forced', name: '中文', language: 'zh', isForced: true, source: PlaybackTrackSource.embedded,
+      );
+      await translates(const [en, forced], 'forced');
+      const picture = PlaybackTrack(
+        id: 'pgs', name: '中文', language: 'zh', format: 'pgssub', source: PlaybackTrackSource.embedded,
+      );
+      await translates(const [en, picture], 'pgs');
+    });
+
+    test('a Chinese label on a track that only repeats the foreign text does not block it', () async {
+      // One line reported again and again is still one line.
+      for (var end = 14; end < 18; end++) {
+        play(line: (10, end, 'Line 0', 'Line 0'));
+      }
+      await settle();
+      expectNoTranslation();
+      for (var i = 1; i < 3; i++) {
+        play(seconds: 10 + i * 5, line: (10 + i * 5, 14 + i * 5, 'Line $i', 'Line $i'));
+      }
+      await settle();
+      expect(service.translated, ['Line 2']);
     });
   });
 
