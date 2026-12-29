@@ -7,6 +7,7 @@ import '../../components/components.dart';
 import '../../icons/ev_icons.dart';
 import '../../theme/ev_theme.dart';
 import '../kit/phone_metrics.dart';
+import '../kit/phone_motion.dart';
 import '../kit/phone_widgets.dart';
 import '../shell/phone_shell.dart';
 
@@ -40,6 +41,8 @@ class PhonePersonState {
     this.works = const [],
     this.singleWorkHint,
     this.downloadBadge = 2,
+    this.favorite = false,
+    this.actionError,
   });
 
   final bool loading;
@@ -53,6 +56,8 @@ class PhonePersonState {
   final List<MediaCard> works;
   final String? singleWorkHint;
   final int downloadBadge;
+  final bool favorite;
+  final String? actionError;
 
   bool get showingError => !loading && errorTitle != null;
 }
@@ -67,6 +72,7 @@ class PhonePersonPage extends StatelessWidget {
     this.onToggleSort,
     this.onTapWork,
     this.onRetry,
+    this.onToggleFavorite,
   });
 
   final PhonePersonState state;
@@ -75,6 +81,7 @@ class PhonePersonPage extends StatelessWidget {
   final VoidCallback? onToggleSort;
   final ValueChanged<MediaCard>? onTapWork;
   final VoidCallback? onRetry;
+  final VoidCallback? onToggleFavorite;
 
   @override
   Widget build(BuildContext context) {
@@ -95,12 +102,24 @@ class PhonePersonPage extends StatelessWidget {
         onSelectRole: onSelectRole,
         onToggleSort: onToggleSort,
         onTapWork: onTapWork,
+        onToggleFavorite: onToggleFavorite,
       );
     }
 
     return PhoneShellScaffold(
       showTabBar: false,
       bottomFadeHeight: 0,
+      overlay: state.actionError == null
+          ? null
+          : Positioned(
+              left: 20,
+              right: 20,
+              bottom: 28,
+              child: PhoneActionErrorBanner(
+                key: const Key('ev_phone_person_action_error'),
+                message: state.actionError!,
+              ),
+            ),
       body: body,
     );
   }
@@ -113,6 +132,7 @@ class _PersonContentBody extends StatefulWidget {
     this.onSelectRole,
     this.onToggleSort,
     this.onTapWork,
+    this.onToggleFavorite,
   });
 
   final PhonePersonState state;
@@ -120,6 +140,7 @@ class _PersonContentBody extends StatefulWidget {
   final ValueChanged<String>? onSelectRole;
   final VoidCallback? onToggleSort;
   final ValueChanged<MediaCard>? onTapWork;
+  final VoidCallback? onToggleFavorite;
 
   @override
   State<_PersonContentBody> createState() => _PersonContentBodyState();
@@ -169,52 +190,55 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(
-                    height: 304,
-                    child: Stack(
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      PhoneMetrics.pagePadding,
+                      backTop + 56,
+                      PhoneMetrics.pagePadding,
+                      18,
+                    ),
+                    child: Row(
+                      // Name, facts and heart share the portrait's bottom edge.
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Positioned(
-                          left: PhoneMetrics.pagePadding,
-                          top: backTop + 56,
-                          width: 120,
-                          height: 180,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(r),
-                            child: Container(
-                              color: PhoneColors.muted(theme),
-                              alignment: Alignment.center,
-                              child: state.portrait != null
-                                  ? Image(
-                                      image: state.portrait!,
-                                      width: 120,
-                                      height: 180,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => EvIcon(
-                                        EvIcons.user,
-                                        size: 56,
-                                        color: PhoneColors.mutedFg(theme),
-                                        active: false,
-                                      ),
-                                    )
-                                  : EvIcon(
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(r),
+                          child: Container(
+                            key: const Key('ev_phone_person_portrait'),
+                            width: 120,
+                            height: 180,
+                            color: PhoneColors.muted(theme),
+                            alignment: Alignment.center,
+                            child: state.portrait != null
+                                ? Image(
+                                    image: state.portrait!,
+                                    width: 120,
+                                    height: 180,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => EvIcon(
                                       EvIcons.user,
                                       size: 56,
                                       color: PhoneColors.mutedFg(theme),
                                       active: false,
                                     ),
-                            ),
+                                  )
+                                : EvIcon(
+                                    EvIcons.user,
+                                    size: 56,
+                                    color: PhoneColors.mutedFg(theme),
+                                    active: false,
+                                  ),
                           ),
                         ),
-                        Positioned(
-                          left: 156,
-                          right: PhoneMetrics.pagePadding,
-                          top: backTop + 106,
+                        const SizedBox(width: 16),
+                        Expanded(
                           child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 state.name,
-                                maxLines: 2,
+                                maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
                                 style: PhoneText.title(theme, size: 26),
                               ),
@@ -227,6 +251,17 @@ class _PersonContentBodyState extends State<_PersonContentBody> {
                                   style: PhoneText.meta(theme, size: 15),
                                 ),
                               ],
+                              const SizedBox(height: 14),
+                              PhoneMorphTransition(
+                                trigger: state.favorite,
+                                child: EvToggleIconButton.favorite(
+                                  key: const Key('ev_phone_person_favorite'),
+                                  value: state.favorite,
+                                  size: 44,
+                                  onImage: !theme.isPaper,
+                                  onChanged: (_) => widget.onToggleFavorite?.call(),
+                                ),
+                              ),
                             ],
                           ),
                         ),

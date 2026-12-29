@@ -411,6 +411,7 @@ class PersonDetail {
     this.birthPlace,
     this.overview,
     this.works = const [],
+    this.favorite = false,
   });
 
   final String id;
@@ -421,6 +422,7 @@ class PersonDetail {
   final String? birthPlace;
   final String? overview;
   final List<PersonWork> works;
+  final bool favorite;
 }
 
 /// Returns the ordered list of distinct roles actually present in [works].
@@ -1307,6 +1309,25 @@ extension EmbyViewAdjacentEpisodes on EmbyViewData {
       return (source as AdjacentEpisodeSource).adjacentEpisodes(episodeId);
     }
     return Future.error(UnsupportedError('This data facade has no adjacent episode source'));
+  }
+}
+
+/// Additive capability: actors, directors and other crew the user marked as
+/// favorites, ordered by name. [PersonCredit.role] is empty because the server
+/// does not say what a favorite person is known for.
+abstract interface class FavoritePeopleSource {
+  Future<List<PersonCredit>> favoritePeople();
+}
+
+extension EmbyViewFavoritePeople on EmbyViewData {
+  bool get supportsFavoritePeople => this is FavoritePeopleSource;
+
+  Future<List<PersonCredit>> favoritePeople() async {
+    final source = this;
+    if (source is FavoritePeopleSource) {
+      return (source as FavoritePeopleSource).favoritePeople();
+    }
+    return const [];
   }
 }
 

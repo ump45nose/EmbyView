@@ -113,6 +113,8 @@ class _PhonePersonViewState extends State<PhonePersonView> {
           fallbackName: widget.name,
           downloadBadge: downloads?.active.length ?? 0,
           devicePixelRatio: dpr,
+          favorite: s.favorite,
+          actionError: s.actionError,
         );
         return PhonePersonPage(
           state: pageState,
@@ -120,6 +122,7 @@ class _PhonePersonViewState extends State<PhonePersonView> {
           onSelectRole: _logic.setFilter,
           onToggleSort: _toggleSort,
           onTapWork: _openWork,
+          onToggleFavorite: () => unawaited(_logic.toggleFavorite()),
           onRetry: () => unawaited(_logic.load()),
         );
       },

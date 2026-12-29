@@ -171,6 +171,11 @@ class PhoneWallState {
     this.zoneSheetOptions,
     this.selectedZoneId,
     this.downloadBadge = 0,
+    this.people = const [],
+    this.peopleLoading = false,
+    this.showsPeople = false,
+    this.emptyTitle,
+    this.peopleError,
   });
 
   /// Convenience constructor from an eager list (used by preview fixtures & tests).
@@ -246,6 +251,15 @@ class PhoneWallState {
   final String? selectedZoneId;
   final int downloadBadge;
 
+  /// Favorite actors and directors shown above the grid.
+  final List<PersonCredit> people;
+  final bool peopleLoading;
+  final bool showsPeople;
+  final String? peopleError;
+
+  /// Replaces the generic empty title and drops the hint below it.
+  final String? emptyTitle;
+
   bool get showingError => errorTitle != null;
   bool get showingEmpty => !loading && !showingError && itemCount == 0;
   bool get hasActiveFilters => activeFilterCount > 0 || chips.isNotEmpty;
@@ -273,6 +287,8 @@ class PhoneWallPage extends StatefulWidget {
     this.onTapItem,
     this.onRetryIndex,
     this.onVisibleRangeChanged,
+    this.onOpenPerson,
+    this.onRetryPeople,
     this.onClearFilters,
     this.onRetry,
     this.onDismissSort,
@@ -303,6 +319,8 @@ class PhoneWallPage extends StatefulWidget {
   final ValueChanged<MediaCard>? onTapItem;
   final ValueChanged<int>? onRetryIndex;
   final void Function(int firstIndex, int lastIndex)? onVisibleRangeChanged;
+  final ValueChanged<PersonCredit>? onOpenPerson;
+  final VoidCallback? onRetryPeople;
   final VoidCallback? onClearFilters;
   final VoidCallback? onRetry;
   final VoidCallback? onDismissSort;
@@ -346,7 +364,22 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
     const headerHeight = 52.0;
     final hasChips = !state.loading && !state.showingError && state.chips.isNotEmpty;
     final chipsTop = headerTop + headerHeight + 8.0;
-    final contentTop = hasChips ? chipsTop + 52.0 : headerTop + headerHeight + 10.0;
+    final contentTop = hasChips
+        ? chipsTop + 52.0
+        // The portraits sit 8 px below the 44 px toolbar buttons.
+        : headerTop + headerHeight + (state.showsPeople ? 0.0 : 10.0);
+
+    final peopleRow = state.showsPeople
+        ? EvFavoritePeopleRow(
+            key: const Key('ev_phone_wall_people'),
+            people: state.people,
+            loading: state.peopleLoading,
+            onOpen: widget.onOpenPerson,
+          )
+        : null;
+    final peopleHeight = state.showsPeople
+        ? EvFavoritePeopleMetrics.of(context, people: state.people).height
+        : 0.0;
 
     Widget? sheetContent;
     VoidCallback? sheetDismiss;
@@ -397,17 +430,20 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
         children: [
           if (state.loading)
             Positioned(
-              left: PhoneMetrics.pagePadding,
+              left: 0,
               right: 34,
               top: contentTop,
               bottom: 0,
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final tileWidth = math.max(60.0, (constraints.maxWidth - 20) / 3);
+                  final tileWidth = math.max(60.0, (constraints.maxWidth - PhoneMetrics.pagePadding - 20) / 3);
                   final posterHeight = tileWidth * 1.5;
-                  return GridView.builder(
+                  final grid = GridView.builder(
                     physics: const NeverScrollableScrollPhysics(),
-                    padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
+                    padding: const EdgeInsets.only(
+                      left: PhoneMetrics.pagePadding,
+                      bottom: PhoneMetrics.tabBarClearance,
+                    ),
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 3,
                       mainAxisSpacing: 14,
@@ -429,6 +465,8 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
                       ],
                     ),
                   );
+                  if (peopleRow == null) return grid;
+                  return Column(children: [peopleRow, Expanded(child: grid)]);
                 },
               ),
             )
@@ -467,11 +505,18 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
                 ],
               ),
             )
-          else if (state.showingEmpty)
+          else if (state.showingEmpty) ...[
+            if (peopleRow != null)
+              Positioned(
+                left: 0,
+                right: PhoneMetrics.pagePadding,
+                top: contentTop,
+                child: peopleRow,
+              ),
             Positioned(
               left: 24,
               right: 24,
-              top: contentTop + 68,
+              top: contentTop + 68 + peopleHeight,
               child: Column(
                 key: const Key('ev_phone_wall_empty'),
                 mainAxisSize: MainAxisSize.min,
@@ -484,20 +529,23 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    state.hasActiveFilters
-                        ? '没有符合条件的${state.title}'
-                        : '暂无${state.title}',
+                    state.emptyTitle ??
+                        (state.hasActiveFilters
+                            ? '没有符合条件的${state.title}'
+                            : '暂无${state.title}'),
                     textAlign: TextAlign.center,
                     style: PhoneText.title(theme, size: 22),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    state.hasActiveFilters
-                        ? '试试放宽筛选条件'
-                        : '片库里还没有可显示的条目',
-                    textAlign: TextAlign.center,
-                    style: PhoneText.meta(theme, size: 15),
-                  ),
+                  if (state.emptyTitle == null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      state.hasActiveFilters
+                          ? '试试放宽筛选条件'
+                          : '片库里还没有可显示的条目',
+                      textAlign: TextAlign.center,
+                      style: PhoneText.meta(theme, size: 15),
+                    ),
+                  ],
                   if (state.hasActiveFilters) ...[
                     const SizedBox(height: 22),
                     PhoneButton(
@@ -509,16 +557,16 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
                   ],
                 ],
               ),
-            )
-          else ...[
+            ),
+          ] else ...[
             Positioned(
-              left: PhoneMetrics.pagePadding,
+              left: 0,
               right: state.showAzRail ? 34 : PhoneMetrics.pagePadding,
               top: contentTop,
               bottom: 0,
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final tileWidth = math.max(60.0, (constraints.maxWidth - 20) / 3);
+                  final tileWidth = math.max(60.0, (constraints.maxWidth - PhoneMetrics.pagePadding - 20) / 3);
                   final posterHeight = tileWidth * 1.5;
                   final cellExtent = posterHeight + phoneWallCaptionHeight;
                   final rowExtent = cellExtent + 14;
@@ -526,13 +574,19 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
                   final physWidth = math.max(120, (tileWidth * dpr).round());
                   return NotificationListener<ScrollNotification>(
                     onNotification: (n) {
+                      // The people row scrolls sideways inside this one.
+                      if (n.metrics.axis != Axis.vertical) return false;
                       final nextScrolled = n.metrics.pixels > 12;
                       if (nextScrolled != _scrolled) {
                         setState(() => _scrolled = nextScrolled);
                       }
                       if (widget.onVisibleRangeChanged != null && rowExtent > 0) {
-                        final firstRow = math.max(0, (n.metrics.pixels / rowExtent).floor());
-                        final lastRow = ((n.metrics.pixels + n.metrics.viewportDimension) / rowExtent).ceil();
+                        final top = n.metrics.pixels - peopleHeight;
+                        final firstRow = math.max(0, (top / rowExtent).floor());
+                        final lastRow = math.max(
+                          0,
+                          ((top + n.metrics.viewportDimension) / rowExtent).ceil(),
+                        );
                         final first = math.min(state.itemCount - 1, firstRow * 3);
                         final last = math.min(state.itemCount - 1, lastRow * 3 + 2);
                         if (first <= last) {
@@ -541,45 +595,56 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
                       }
                       return false;
                     },
-                    child: GridView.builder(
+                    child: CustomScrollView(
                       controller: widget.scrollController,
-                      padding: const EdgeInsets.only(bottom: PhoneMetrics.tabBarClearance),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        mainAxisSpacing: 14,
-                        crossAxisSpacing: 10,
-                        mainAxisExtent: cellExtent,
-                      ),
-                      itemCount: state.itemCount,
-                      itemBuilder: (context, index) {
-                        final item = state.itemAt(index);
-                        if (item != null) {
-                          return _WallPosterCell(
-                            item: item,
-                            posterWidth: physWidth,
-                            posterHeight: posterHeight,
-                            onTap: () => widget.onTapItem?.call(item.card),
-                          );
-                        }
-                        if (state.hasPageErrorAt?.call(index) == true) {
-                          return _PageErrorPosterCell(
-                            onRetry: () => widget.onRetryIndex?.call(index),
-                          );
-                        }
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            PhoneSkeleton(
-                              height: posterHeight,
-                              borderRadius: PhoneMetrics.posterRadius(theme),
+                      slivers: [
+                        if (peopleRow != null)
+                          SliverToBoxAdapter(child: peopleRow),
+                        SliverPadding(
+                          padding: const EdgeInsets.only(
+                            left: PhoneMetrics.pagePadding,
+                            bottom: PhoneMetrics.tabBarClearance,
+                          ),
+                          sliver: SliverGrid.builder(
+                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 3,
+                              mainAxisSpacing: 14,
+                              crossAxisSpacing: 10,
+                              mainAxisExtent: cellExtent,
                             ),
-                            const SizedBox(height: 6),
-                            const PhoneSkeleton(width: 72, height: 14, borderRadius: 4),
-                            const SizedBox(height: 4),
-                            const PhoneSkeleton(width: 36, height: 12, borderRadius: 4),
-                          ],
-                        );
-                      },
+                            itemCount: state.itemCount,
+                            itemBuilder: (context, index) {
+                              final item = state.itemAt(index);
+                              if (item != null) {
+                                return _WallPosterCell(
+                                  item: item,
+                                  posterWidth: physWidth,
+                                  posterHeight: posterHeight,
+                                  onTap: () => widget.onTapItem?.call(item.card),
+                                );
+                              }
+                              if (state.hasPageErrorAt?.call(index) == true) {
+                                return _PageErrorPosterCell(
+                                  onRetry: () => widget.onRetryIndex?.call(index),
+                                );
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  PhoneSkeleton(
+                                    height: posterHeight,
+                                    borderRadius: PhoneMetrics.posterRadius(theme),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const PhoneSkeleton(width: 72, height: 14, borderRadius: 4),
+                                  const SizedBox(height: 4),
+                                  const PhoneSkeleton(width: 36, height: 12, borderRadius: 4),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                     ),
                   );
                 },
@@ -605,6 +670,22 @@ class _PhoneWallPageState extends State<PhoneWallPage> {
                 ),
               ),
           ],
+          if (state.peopleError != null && !state.showingError)
+            Positioned(
+              left: 20,
+              right: 20,
+              bottom: PhoneMetrics.tabBarClearance,
+              child: Center(
+                child: PhoneNoticePill(
+                  key: const Key('ev_phone_wall_people_error'),
+                  message: state.peopleError!,
+                  tone: PhoneNoticeTone.warning,
+                  icon: EvIcons.alert,
+                  actionLabel: '重试',
+                  onAction: widget.onRetryPeople,
+                ),
+              ),
+            ),
           // Sticky header bar (solid bg + subtle bottom fade when scrolled > 12px)
           Positioned(
             left: 0,

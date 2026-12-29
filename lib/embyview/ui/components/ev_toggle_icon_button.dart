@@ -20,6 +20,7 @@ class EvToggleIconButton extends StatelessWidget {
     this.semanticLabel,
     this.focusNode,
     this.onImage,
+    this.size,
     this.previewFocused = false,
   });
 
@@ -31,6 +32,7 @@ class EvToggleIconButton extends StatelessWidget {
     this.semanticLabel,
     this.focusNode,
     this.onImage,
+    this.size,
     this.previewFocused = false,
   }) : kind = EvToggleIconKind.favorite;
 
@@ -42,6 +44,7 @@ class EvToggleIconButton extends StatelessWidget {
     this.semanticLabel,
     this.focusNode,
     this.onImage,
+    this.size,
     this.previewFocused = false,
   }) : kind = EvToggleIconKind.watched;
 
@@ -52,6 +55,9 @@ class EvToggleIconButton extends StatelessWidget {
   final String? semanticLabel;
   final FocusNode? focusNode;
   final bool? onImage;
+
+  /// Button diameter; the size class decides when omitted.
+  final double? size;
   final bool previewFocused;
 
   static const Color favoriteActiveColor = Color(0xFFFF453A);
@@ -73,6 +79,8 @@ class EvToggleIconButton extends StatelessWidget {
         toggled: value,
         focusNode: focusNode,
         onImage: onImage,
+        size: size,
+        iconSize: size == null ? null : size! / 2,
         previewFocused: previewFocused,
         foregroundColor: value ? favoriteActiveColor : null,
         onPressed: onPressed,
@@ -89,6 +97,8 @@ class EvToggleIconButton extends StatelessWidget {
         toggled: value,
         focusNode: focusNode,
         onImage: onImage,
+        size: size,
+        iconSize: size == null ? null : size! / 2,
         previewFocused: previewFocused,
         backgroundColor: value ? watchedActiveBg : null,
         foregroundColor: value ? const Color(0xFFFFFFFF) : null,

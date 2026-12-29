@@ -356,7 +356,7 @@ class _PhoneDetailPageState extends State<PhoneDetailPage> {
         left: 20,
         right: 20,
         bottom: 28,
-        child: _ActionErrorBanner(message: state.actionError!),
+        child: PhoneActionErrorBanner(message: state.actionError!),
       );
     } else {
       // Keep PhoneBottomSheetHost mounted so closing a sheet plays its reverse
@@ -2141,36 +2141,6 @@ class _WifiAskSheetContent extends StatelessWidget {
       onPlayAnyway: onPlayAnyway,
       onQueueDownload: onQueueDownload,
       onCancel: onCancel,
-    );
-  }
-}
-
-class _ActionErrorBanner extends StatelessWidget {
-  const _ActionErrorBanner({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = EvTheme.of(context);
-    final danger = PhoneColors.destructive(theme);
-    return PhoneGlass(
-      borderRadius: 16,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(
-        children: [
-          EvIcon(EvIcons.alert, size: 18, color: danger, active: false),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              message,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: PhoneText.body(theme, size: 14),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

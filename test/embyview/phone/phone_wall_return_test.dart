@@ -141,7 +141,7 @@ void main() {
     // Scroll the phone wall down to the 3rd screen.
     final gridFinder = find.descendant(
       of: find.byType(PhoneWallView),
-      matching: find.byType(GridView),
+      matching: find.byType(CustomScrollView),
     );
     final gridScrollable = tester.state<ScrollableState>(
       find.descendant(of: gridFinder, matching: find.byType(Scrollable)).first,
