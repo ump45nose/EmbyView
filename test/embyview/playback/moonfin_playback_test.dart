@@ -535,6 +535,38 @@ void main() {
     expect(backend.urls, hasLength(2));
   });
 
+  test('a wall version without a runtime reports the version that plays, so it is not marked watched', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final client = _Client();
+    client.itemsApi.metadata['wall'] = {
+      'RunTimeTicks': null,
+      'MediaSources': [
+        {'Id': 'mediasource_full', 'ItemId': 'full', 'RunTimeTicks': 18000000000},
+        {'Id': 'mediasource_wall', 'ItemId': 'wall'},
+      ],
+    };
+    client.playbackApi.sourcePatch = {'Id': 'mediasource_full'};
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'wall'));
+    await pumpEventQueue(times: 30);
+    backend.at = const Duration(minutes: 1);
+    session.setVolume(40);
+    await pumpEventQueue(times: 30);
+    await session.close();
+    final api = client.playbackApi;
+    for (final reports in [api.starts, api.progresses, api.stops]) {
+      expect(reports, isNotEmpty);
+      expect(reports.map((r) => r['ItemId']), everyElement('full'));
+      expect(reports.map((r) => r['MediaSourceId']), everyElement('mediasource_full'));
+    }
+    expect(api.stops.last['PositionTicks'], 600000000);
+    expect(session.snapshot.target.itemId, 'wall', reason: 'the page stays on the title it was opened from');
+  });
+
   test('playTitle moves on inside the session, the last call wins, and nothing is marked watched', () async {
     final backend = _Backend();
     final manager = PlaybackManager()..setBackend(backend);

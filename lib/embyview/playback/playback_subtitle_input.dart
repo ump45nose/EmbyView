@@ -4,6 +4,8 @@ import '../contracts/media.dart';
 import '../contracts/playback.dart';
 import 'native_playback.dart';
 
+export 'package:playback_emby/playback_emby.dart' show playbackMediaSourceItemId;
+
 /// Internal stage-two capability; none of these credentials reach page DTOs.
 class PlaybackSubtitleSource {
   const PlaybackSubtitleSource({
@@ -111,16 +113,3 @@ String playbackItemId(dynamic item) => item == null
     : item is Map
     ? (item['Id'] ?? item['id'] ?? '').toString()
     : MediaStreamResolver.extractItemId(item);
-
-/// Extracts the backing Emby item ID of a merged [MediaSource], falling back
-/// to Emby's `mediasource_<itemId>` naming convention when `ItemId` is absent.
-String? playbackMediaSourceItemId(Map<dynamic, dynamic>? source, String? mediaSourceId) {
-  final direct = source?['ItemId']?.toString().trim();
-  if (direct != null && direct.isNotEmpty) return direct;
-  final id = mediaSourceId?.trim();
-  if (id != null && id.startsWith('mediasource_')) {
-    final parsed = id.substring('mediasource_'.length).trim();
-    if (parsed.isNotEmpty) return parsed;
-  }
-  return null;
-}
