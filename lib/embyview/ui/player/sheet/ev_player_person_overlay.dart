@@ -392,13 +392,13 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                             else
                               SizedBox(
                                 height: s.rem(s.isBig ? 4.5 : 3.875),
-                                child: ScrollConfiguration(
-                                  behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                                  child: ListView.separated(
+                                child: EvRailScroll(
+                                  builder: (_, controller) => ListView.separated(
+                                    controller: controller,
                                     scrollDirection: Axis.horizontal,
                                     itemCount: math.min(works.length, 8),
                                     separatorBuilder: (_, _) => SizedBox(width: s.rem(0.5625)),
-                                    itemBuilder: (_, i) => _WorkMiniCard(
+                                    itemBuilder: (_, i) => EvRailItem(child: _WorkMiniCard(
                                       key: Key('ev_person_overlay_work_${works[i].card.id}'),
                                       work: works[i],
                                       fill: fill,
@@ -408,7 +408,7 @@ class _EvPlayerPersonOverlayState extends State<EvPlayerPersonOverlay>
                                       onTap: widget.onSelectWork != null
                                           ? () => widget.onSelectWork!(works[i].card)
                                           : null,
-                                    ),
+                                    )),
                                   ),
                                 ),
                               ),
