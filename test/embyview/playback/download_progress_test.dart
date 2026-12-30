@@ -118,6 +118,23 @@ void main() {
     expect(reports.map((r) => r['PositionTicks']), [100, 220000000, 180000000]);
     expect((await repo.getItem('film'))!.playbackPositionTicks, 180000000);
   });
+  test('下载的是另一个版本时，按那个版本的条目上报，本机进度仍记在下载条目上', () async {
+    final other = {...item, 'EmbyViewDownloadMediaSource': 'mediasource_full'};
+    await service.onPlaybackStart(other, local);
+    await service.onPlaybackStop(other, local, const Duration(seconds: 18));
+    expect(reports.map((r) => r['ItemId']), ['full', 'full']);
+    expect((await repo.getItem('film'))!.playbackPositionTicks, 180000000);
+  });
+  test('多版本剧集按实际播放的版本上报，直播始终报频道本身', () async {
+    const source = StreamResolutionResult(
+      streamUrl: 'remote',
+      mediaSourceId: 'mediasource_other',
+      playMethod: StreamPlayMethod.directPlay,
+    );
+    await service.onPlaybackStart({'Id': 'wall', 'Type': 'Episode'}, source);
+    await service.onPlaybackStart({'Id': 'channel', 'Type': 'TvChannel'}, source);
+    expect(reports.map((r) => r['ItemId']), ['other', 'channel']);
+  });
   test('同一下载片再次播放时分配新编号，迟到的停止仍对应旧编号', () async {
     const next = StreamResolutionResult(
       streamUrl: 'file:///film',
