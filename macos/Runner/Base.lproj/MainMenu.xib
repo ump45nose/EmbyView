@@ -215,7 +215,7 @@
                                     <action selector="embyViewNextCue:" target="Voe-Tx-rLC" id="evA-16-Nxc"/>
                                 </connections>
                             </menuItem>
-                            <menuItem title="下一集" id="evP-04-Nxt">
+                            <menuItem title="下一集 / 下一部" id="evP-04-Nxt">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
                                     <action selector="embyViewNextEpisode:" target="Voe-Tx-rLC" id="evA-17-Nxt"/>

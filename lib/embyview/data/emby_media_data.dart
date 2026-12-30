@@ -20,7 +20,7 @@ import 'title_index.dart';
 
 /// One instance belongs to exactly one authorized server/user session.
 /// Its owner disposes it before replacing the authenticated client.
-class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource, ZoneCacheSource, FavoritePeopleSource, DeletionQueueSource {
+class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpisodeSource, MediaVersionSource, ZoneCacheSource, FavoritePeopleSource, DeletionQueueSource, TitleWallSource {
   EmbyMediaData({
     required EmbyMediaServerClient client,
     String? serverId,
@@ -1365,6 +1365,18 @@ class EmbyMediaData implements EmbyViewData, BrowseCacheInvalidator, AdjacentEpi
       }
     }
     return _cached(_wallCache, key, () => _openWall(query));
+  }
+
+  @override
+  Future<WallQuery?> titleWallFor(String itemId) async {
+    final library = (await _catalog()).where((e) => e.id == itemId).firstOrNull?.library;
+    if (library == null) return null;
+    for (final zone in await _preferences()) {
+      if (zone.rule case LibraryZoneRule(:final libraryId) when libraryId == library) {
+        return _query(WallScope.zone(zone.id));
+      }
+    }
+    return null;
   }
 
   Future<WallListing> _openWall(WallQuery query) async {
@@ -3468,7 +3480,7 @@ class _IndexItem {
   String get id => raw['Id'].toString();
 }
 
-class _Wall implements WallListing {
+class _Wall implements OrderedWallListing {
   _Wall(this.owner, this.query, this.params, this.ids, this.revision, this.info);
   final EmbyMediaData owner;
   final WallQuery query;
@@ -3477,6 +3489,13 @@ class _Wall implements WallListing {
   final int revision;
   @override
   final WallInfo info;
+
+  @override
+  int? indexOf(String itemId) {
+    final index = ids?.indexOf(itemId) ?? -1;
+    return index < 0 ? null : index;
+  }
+
   Future<({List<Json> rows, int? nextOffset})> _rawPage({required int offset, required int limit}) async {
     owner._pageBounds(offset, limit);
     await owner._validateWall(this);

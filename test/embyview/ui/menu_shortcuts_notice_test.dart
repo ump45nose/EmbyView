@@ -509,7 +509,7 @@ void main() {
       expect(xib, contains('title="播放 / 暂停"'));
       expect(xib, contains('title="后退 10 秒"'));
       expect(xib, contains('title="前进 10 秒"'));
-      expect(xib, contains('title="下一集"'));
+      expect(xib, contains('title="下一集 / 下一部"'));
       expect(xib, contains('title="字幕面板"'));
       expect(xib, contains('title="AI 中字"'));
       expect(xib, contains('title="Anime4K"'));

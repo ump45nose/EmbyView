@@ -535,6 +535,62 @@ void main() {
     expect(backend.urls, hasLength(2));
   });
 
+  test('playTitle moves on inside the session, the last call wins, and nothing is marked watched', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final client = _Client();
+    for (final id in ['a', 'b', 'c', 'd']) {
+      client.itemsApi.metadata[id] = {
+        'Type': 'Movie',
+        if (id == 'c') 'UserData': {'PlaybackPositionTicks': 6000000000},
+      };
+    }
+    final adapter = MoonfinPlaybackAdapter(manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.115.com/file'))));
+    addTearDown(() async { await adapter.dispose(); await native.events.close(); manager.dispose(); });
+    final session = adapter.open(const PlayTarget(itemId: 'a'));
+    await pumpEventQueue(times: 30);
+    final titles = session as PlaybackTitleControl;
+
+    // Away and straight back: the running title is not reopened.
+    unawaited(titles.playTitle(const PlayTarget(itemId: 'b')));
+    await titles.playTitle(const PlayTarget(itemId: 'a'));
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.target.itemId, 'a');
+    expect(backend.urls, hasLength(1));
+
+    backend.at = const Duration(minutes: 1);
+    unawaited(titles.playTitle(const PlayTarget(itemId: 'b')));
+    await titles.playTitle(const PlayTarget(itemId: 'c'));
+    await pumpEventQueue(times: 40);
+    expect(session.snapshot.target.itemId, 'c');
+
+    // What follows can change while the title plays, without touching it.
+    unawaited(titles.queueTitles('c', ['d', 'a']));
+    await titles.queueTitles('c', ['a', 'b']);
+    await pumpEventQueue(times: 40);
+    expect(session.snapshot.target.itemId, 'c');
+    expect(session.snapshot.nextEpisode?.id, 'a');
+    expect(manager.queueService.items.skip(manager.queueService.currentIndex + 1).map((i) => (i as Map)['Id']), ['a', 'b']);
+    // A title taken off the list goes at once, while the rest is still loading.
+    final slow = client.itemsApi.gate = Completer<Map<String, dynamic>>();
+    final refill = titles.queueTitles('c', ['b', 'e']);
+    expect(manager.queueService.peekNext?['Id'], 'b');
+    slow.completeError(StateError('offline'));
+    await expectLater(refill, throwsStateError);
+    expect(manager.queueService.peekNext?['Id'], 'b');
+    client.itemsApi.gate = null;
+    await titles.queueTitles('c', ['a', 'b']);
+    await pumpEventQueue(times: 40);
+    await titles.queueTitles('a', ['d']);
+    expect(session.snapshot.nextEpisode?.id, 'a', reason: 'meant for a title no longer playing');
+    expect(client.playbackApi.starts.map((s) => s['ItemId']), ['a', 'c']);
+    expect(client.playbackApi.stops.single['ItemId'], 'a');
+    expect(client.playbackApi.stops.single['PositionTicks'], 600000000, reason: 'left where it was, not at its end');
+    expect(backend.starts.last, const Duration(minutes: 10), reason: 'a film left half way resumes');
+  });
+
   group('A4-1 server next episode supplements the queue', () {
     const first = MediaCard(id: 'first', kind: MediaKind.episode, title: 'First',
       seriesId: 'series', seasonNumber: 1, episodeNumber: 10);

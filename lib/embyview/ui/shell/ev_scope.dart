@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/embyview.dart';
 import 'package:moonfin/embyview/logic/home/home_logic.dart';
 import 'package:moonfin/embyview/logic/shell/nav_logic.dart';
+import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/ui/components/ev_delete_mark.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
 import 'package:moonfin/embyview/ui/shell/ev_notice_capsule.dart';
@@ -189,6 +190,23 @@ class EvShellController extends ChangeNotifier {
   }
 
   void unregisterPickList(Object owner) => _pickListHooks.removeWhere((e) => identical(e.owner, owner));
+
+  final List<({Object owner, WallLogic? Function() read})> _walls = [];
+
+  /// Remembers a wall that is mounted, the one shown last at the end, so a film
+  /// opened from it can go on through the same list.
+  void registerWall(Object owner, WallLogic? Function() read) {
+    unregisterWall(owner);
+    _walls.add((owner: owner, read: read));
+  }
+
+  void unregisterWall(Object owner) => _walls.removeWhere((e) => identical(e.owner, owner));
+
+  /// The wall shown last that lists [itemId].
+  WallLogic? wallListing(String itemId) => _walls.reversed
+      .map((e) => e.read())
+      .where((wall) => wall?.indexOf(itemId) != null)
+      .firstOrNull;
 
   /// Registers the active page's primary play button focus handler (top-right ↓).
   void registerPrimaryActionFocus(Object owner, bool Function() handler) {
@@ -533,6 +551,8 @@ class EvShellController extends ChangeNotifier {
           return false;
         case EvMenuAction.markForDeletion:
           return player?.markForDeletion?.call() ?? false;
+        case EvMenuAction.pickList:
+          return player?.togglePickList?.call() ?? false;
         case EvMenuAction.signOut:
           player?.closePlayer?.call();
           closeShortcuts();

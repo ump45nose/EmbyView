@@ -1405,3 +1405,15 @@ abstract interface class WallListing {
   WallInfo get info;
   Future<Page<MediaCard>> page({required int offset, required int limit});
 }
+
+/// A listing whose whole order is known up front, so any title's place in it
+/// can be told without loading the pages before it.
+abstract interface class OrderedWallListing implements WallListing {
+  int? indexOf(String itemId);
+}
+
+/// Additive capability: the title wall of the zone an item belongs to, for a
+/// film that was not opened from a wall.
+abstract interface class TitleWallSource {
+  Future<WallQuery?> titleWallFor(String itemId);
+}

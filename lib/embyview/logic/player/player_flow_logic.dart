@@ -294,8 +294,11 @@ final class PlayerFlowLogic extends ChangeNotifier {
         (state.creditsActive && state.creditsHandled)) {
       return;
     }
+    // Skipping a film is not watching it; only its credits end it.
+    final finish =
+        state.creditsActive || state.playback.item?.kind != MediaKind.movie;
     await _action(
-      () => _session.playNext(finishCurrent: true),
+      () => _session.playNext(finishCurrent: finish),
       '切集失败',
       credits: state.creditsActive,
     );

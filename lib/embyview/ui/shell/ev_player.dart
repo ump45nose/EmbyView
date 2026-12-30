@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin/embyview/embyview.dart';
+import 'package:moonfin/embyview/logic/player/player_titles_logic.dart';
+import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/playback/playback_events.dart';
 import 'package:moonfin/embyview/ui/icons/ev_icons.dart';
 import 'package:moonfin/embyview/ui/shell/ev_menu_channel.dart';
@@ -45,6 +47,19 @@ class EvPlayerNotice {
 
   @override
   int get hashCode => Object.hash(message, icon, iconColor);
+}
+
+/// Hands the player page the list its film belongs to.
+class EvPlayerTitles extends InheritedWidget {
+  const EvPlayerTitles({super.key, required this.titles, required super.child});
+
+  final PlayerTitlesLogic titles;
+
+  static PlayerTitlesLogic? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<EvPlayerTitles>()?.titles;
+
+  @override
+  bool updateShouldNotify(EvPlayerTitles old) => !identical(titles, old.titles);
 }
 
 /// Single playback entry point used by browse, detail, and search pages.
@@ -119,11 +134,15 @@ abstract final class EvPlayer {
 
   /// Opens [target], pauses [Immersion], pushes the player route, and guarantees
   /// closing the [PlaybackSession] and resuming immersion when returning or failing.
+  ///
+  /// [wall] is the list the target was picked from. Without it, and unless the
+  /// target brings its own queue, the wall on screen that lists it is used.
   static Future<void> open(
     BuildContext context, PlayTarget target, {
     Rect? origin, CardArtwork? art,
     EmbyViewPlayback? playback, Immersion? immersion, EvPlayerPageBuilder? builder,
     PlaybackEventBus? events,
+    WallLogic? wall,
   }) async {
     if (_isOpening) return;
     final scope = EvScope.maybeOf(context);
@@ -138,6 +157,10 @@ abstract final class EvPlayer {
     _externalCloseRequested = false;
     _lastOpenedAt = DateTime.now();
     var entered = false;
+    final titles = PlayerTitlesLogic(
+      services: scope?.services,
+      wall: wall ?? (target.queueItemIds.length > 1 ? null : scope?.shell.wallListing(target.itemId)),
+    );
     try {
       resolvedImmersion?.enterPlayer();
       entered = resolvedImmersion != null;
@@ -162,11 +185,13 @@ abstract final class EvPlayer {
                 : const Color(0xFF000000),
             transitionDuration: EvDurations.normal, reverseTransitionDuration: EvDurations.normal,
             pageBuilder: (ctx, _, _) {
-              Widget buildPage(BuildContext innerCtx) =>
-                  customBuilder?.call(innerCtx, active,
+              Widget buildPage(BuildContext innerCtx) => EvPlayerTitles(
+                titles: titles,
+                child: customBuilder?.call(innerCtx, active,
                       origin: isOriginalTarget ? origin : null, art: isOriginalTarget ? art : null) ??
                   _defaultPage(innerCtx, active,
-                      origin: isOriginalTarget ? origin : null, art: isOriginalTarget ? art : null);
+                      origin: isOriginalTarget ? origin : null, art: isOriginalTarget ? art : null),
+              );
               if (scope != null && EvScope.maybeOf(ctx) == null) {
                 return EvThemeScope(
                   preferences: scope.services.preferences,
@@ -231,6 +256,7 @@ abstract final class EvPlayer {
         }
       }
     } finally {
+      titles.dispose();
       if (entered) resolvedImmersion?.exitPlayer();
       _lastOpenedAt = null;
       _isOpening = false;

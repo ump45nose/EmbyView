@@ -15,6 +15,7 @@ class EvPickList extends StatefulWidget {
     super.key,
     required this.source,
     required this.initialIndex,
+    this.playingId,
     required this.onPlay,
     required this.onOpen,
     required this.onClose,
@@ -23,7 +24,10 @@ class EvPickList extends StatefulWidget {
   /// The wall being listed; pages are read through [WallLogic.share].
   final WallLogic source;
   final int initialIndex;
-  final void Function(MediaCard card, PlayTarget target) onPlay;
+
+  /// The title on screen, when the list is opened over the player.
+  final String? playingId;
+  final void Function(MediaCard card, PlayTarget target, int index) onPlay;
 
   /// Collections have nothing to play and open instead.
   final ValueChanged<MediaCard> onOpen;
@@ -31,6 +35,35 @@ class EvPickList extends StatefulWidget {
 
   @override
   State<EvPickList> createState() => EvPickListState();
+}
+
+/// Slides the pick list in from the right edge and back out.
+class EvPickListPresence extends StatelessWidget {
+  const EvPickListPresence({super.key, required this.child});
+
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return IgnorePointer(
+      ignoring: child == null,
+      child: AnimatedSwitcher(
+        duration: still ? Duration.zero : const Duration(milliseconds: 240),
+        reverseDuration: still ? Duration.zero : const Duration(milliseconds: 160),
+        switchInCurve: EvCurves.out,
+        switchOutCurve: EvCurves.soft,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween(begin: const Offset(0.12, 0), end: Offset.zero).animate(animation),
+            child: child,
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
 }
 
 class EvPickListState extends State<EvPickList> {
@@ -108,7 +141,7 @@ class EvPickListState extends State<EvPickList> {
     if (target == null) {
       widget.onOpen(card);
     } else {
-      widget.onPlay(card, target);
+      widget.onPlay(card, target, index);
     }
   }
 
@@ -210,6 +243,7 @@ class EvPickListState extends State<EvPickList> {
                     key: ValueKey('ev_pick_${card.id}'),
                     card: card,
                     selected: index == _selected,
+                    playing: card.id == widget.playingId,
                     onTap: () => _activate(index),
                   );
                 },
@@ -223,10 +257,16 @@ class EvPickListState extends State<EvPickList> {
 }
 
 class _PickRow extends StatefulWidget {
-  const _PickRow({super.key, required this.card, required this.selected, required this.onTap});
+  const _PickRow({
+    super.key,
+    required this.card,
+    required this.selected,
+    required this.playing,
+    required this.onTap,
+  });
 
   final MediaCard card;
-  final bool selected;
+  final bool selected, playing;
   final VoidCallback onTap;
 
   @override
@@ -248,7 +288,7 @@ class _PickRowState extends State<_PickRow> {
         return Semantics(
           button: true,
           selected: widget.selected,
-          label: [card.title, if (card.onCloud) '网盘', if (marked) '今晚删除'].join('，'),
+          label: [card.title, if (widget.playing) '正在播放', if (card.onCloud) '网盘', if (marked) '今晚删除'].join('，'),
           excludeSemantics: true,
           onTap: widget.onTap,
           child: MouseRegion(
@@ -268,6 +308,10 @@ class _PickRowState extends State<_PickRow> {
                   padding: EdgeInsets.only(left: scale.rem(0.75), right: scale.rem(0.25)),
                   child: Row(
                     children: [
+                      if (widget.playing) ...[
+                        EvIcon(EvIcons.play, key: const ValueKey('ev_pick_playing'), size: scale.rem(0.875), color: ink),
+                        SizedBox(width: scale.rem(0.5)),
+                      ],
                       Expanded(
                         child: Text(
                           card.title,

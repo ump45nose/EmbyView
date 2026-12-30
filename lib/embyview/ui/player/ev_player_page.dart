@@ -11,6 +11,7 @@ import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_bar_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_flow_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_flow_state.dart';
+import 'package:moonfin/embyview/logic/player/player_titles_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_tracks_logic.dart';
 import 'package:moonfin/embyview/logic/shared/deletion_marks.dart';
 import 'package:moonfin/embyview/logic/shared/media_spec_badges.dart';
@@ -35,6 +36,7 @@ import 'package:moonfin/embyview/ui/player/panel/ev_audio_video_tabs.dart';
 import 'package:moonfin/embyview/ui/player/panel/ev_player_panel.dart';
 import 'package:moonfin/embyview/ui/player/sheet/ev_player_bottom_sheet.dart';
 import 'package:moonfin/embyview/ui/player/sheet/ev_player_person_overlay.dart';
+import 'package:moonfin/embyview/ui/wall/ev_pick_list.dart';
 
 final _kPlayerCinemaThemeData = EvTheme.cinema.toThemeData();
 
@@ -243,6 +245,13 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   EvIconData? _toastIcon;
   Timer? _pauseTimer, _toastTimer, _auroraFlashTimer, _lockPillTimer;
   DeletionMarks? _deletionMarks;
+  PlayerTitlesLogic? _titles;
+  late PlayTarget _openedTarget;
+  final _preloaded = <String>{};
+
+  /// The list was asked for while it was still loading.
+  bool _pickListWanted = false;
+  final GlobalKey<EvPickListState> _pickListKey = GlobalKey();
   late final EvPlayerMenuDelegate _menuDelegate;
   bool? _menuHasNextItem;
   _PersonVisit? _personVisit;
@@ -301,6 +310,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _openCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 450), value: skip ? 1.0 : 0.0);
     if (!skip) _openCtrl.forward();
     _snap = widget.session.snapshot;
+    _openedTarget = _snap.target;
     _snapNotifier = ValueNotifier<PlaybackSnapshot>(_snap);
     final openedAt = identical(widget.clock, DateTime.now) ? EvPlayer.lastOpenedAt : null;
     _firstFrame = EvFirstFrameTracker(clock: widget.clock, startedAt: openedAt);
@@ -321,12 +331,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         if (logic != null) unawaited(logic.jumpNextCue());
         _pokeControls();
       },
-      nextEpisode: () {
-        if (_flow.state.hasNextItem) {
-          unawaited(_flow.playNext());
-          _pokeControls();
-        }
-      },
+      nextEpisode: () => _step(1),
       toggleSubtitlePanel: () => _togglePanelTab('subs'),
       triggerAiSubtitle: _triggerAiSubtitleFromMenu,
       toggleAnime4k: () {
@@ -342,6 +347,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       closePlayer: _handleClose,
       isFailed: () => _snap.phase == PlaybackPhase.failed || _notebookOpen || _personVisit != null,
       markForDeletion: _toggleDelete,
+      togglePickList: _togglePickList,
     );
     EvPlayer.registerActivePlayer(_menuDelegate);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
@@ -508,7 +514,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final flow = _flow.state;
     return playerBarButtons(
       canSelectEpisodes: flow.canSelectEpisodes,
-      hasNextItem: flow.hasNextItem,
+      hasPreviousItem: _canStep(-1),
+      hasNextItem: _canStep(1),
+      hasTitles: _titles?.wall != null,
       hasChapters: _snap.chapters.isNotEmpty,
       hasPeople: _hasPeople,
       isAnime: _isAnime,
@@ -524,6 +532,132 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     );
   }
 
+  void _bindTitles() {
+    final next = EvPlayerTitles.maybeOf(context);
+    if (!identical(next, _titles)) {
+      _titles?.removeListener(_onTitlesChanged);
+      _titles = next?..addListener(_onTitlesChanged);
+    }
+    next?.attach(widget.session);
+  }
+
+  /// The artwork the player was opened with belongs to that film, or to every
+  /// episode of that series; a title played after it brings its own.
+  CardArtwork? get _art {
+    final now = _snap.target, opened = _openedTarget;
+    final series = _snap.item?.seriesId ?? now.seriesId;
+    return now.itemId == opened.itemId ||
+            (series != null && (series == opened.seriesId || series == opened.itemId))
+        ? widget.art
+        : null;
+  }
+
+  /// Loads what the opening screen of the titles on either side shows, so a
+  /// step does not go through black.
+  void _preloadNeighbours() {
+    if (widget.transparentVideoSurface) return;
+    for (final card in [_titles?.next, _titles?.previous]) {
+      if (card == null || !_preloaded.add(card.id)) continue;
+      for (final ref in [card.art.stage.layers.firstOrNull?.source, card.art.logo]) {
+        if (ref != null) unawaited(precacheImage(ref.image, context, onError: (_, _) {}));
+      }
+    }
+  }
+
+  // The list may report while it is being attached, which happens in build.
+  void _onTitlesChanged() => scheduleMicrotask(() {
+    if (!mounted) return;
+    _preloadNeighbours();
+    _syncNextEpisode();
+    _syncBarButtons();
+    setState(() {});
+    if (_pickListWanted && !(_titles?.opening ?? false)) {
+      _pickListWanted = false;
+      if (_titles?.wall == null) {
+        _showToast('没有找到片单');
+      } else if (!_pickListOpen) {
+        _togglePickList();
+      }
+    }
+  });
+
+  /// Whether the film's list, rather than the session's own queue, holds the
+  /// item before or after.
+  bool _stepsThroughTitles(int delta) {
+    final titles = _titles;
+    if (titles?.wall == null) return false;
+    return titles!.ownsOrder ||
+        (delta < 0 ? _snap.previousEpisode : _snap.nextEpisode) == null;
+  }
+
+  bool _canStep(int delta) {
+    if (_stepsThroughTitles(delta)) {
+      return (delta < 0 ? _titles!.previous : _titles!.next) != null;
+    }
+    return delta < 0 ? _snap.previousEpisode != null : _flow.state.hasNextItem;
+  }
+
+  void _step(int delta) {
+    if (!_canStep(delta)) {
+      if (_titles?.opening ?? false) {
+        _showToast('正在载入片单');
+      } else if (_snap.item?.kind == MediaKind.movie && _titles?.wall != null) {
+        _showToast(delta < 0 ? '已经是第一部' : '已经是最后一部');
+      }
+      return;
+    }
+    if (_stepsThroughTitles(delta)) {
+      _showToast(
+        (delta < 0 ? _titles!.previous : _titles!.next)!.title,
+        icon: delta < 0 ? EvIcons.prev : EvIcons.next,
+      );
+      _reportTitleError(_titles!.step(delta));
+    } else {
+      unawaited(delta < 0 ? _flow.playPrevious() : _flow.playNext());
+    }
+    _pokeControls();
+  }
+
+  Future<void> _stepFromBar(int delta) async {
+    // The bar's own next button leaves an episode's watched state alone.
+    if (delta > 0 && !_stepsThroughTitles(delta)) return widget.session.playNext();
+    _step(delta);
+  }
+
+  void _reportTitleError(Future<String?> change) => unawaited(change.then((error) {
+    if (mounted && error != null) _showToast(error, icon: EvIcons.info);
+  }));
+
+  bool get _pickListOpen =>
+      _panelOpen && _panelTab == 'titles' && !_creditsActive && !_failed && !_screenLocked;
+
+  /// The pick list for a film, the episode drawer for a series.
+  bool _togglePickList() {
+    if (_creditsActive || _failed || _screenLocked) return false;
+    if (_titles?.opening ?? false) {
+      _pickListWanted = true;
+      _showToast('正在载入片单');
+      return true;
+    }
+    if (_titles?.wall != null) {
+      _togglePanelTab('titles');
+      return true;
+    }
+    if (!_flow.state.canSelectEpisodes) return false;
+    _toggleSheetTab('episodes');
+    return true;
+  }
+
+  void _playFromList(MediaCard card, PlayTarget target, int index) {
+    _closePanel();
+    _reclaimPlayerFocus();
+    if (card.kind != MediaKind.movie) {
+      EvPlayer.replaceActiveTarget(context, widget.session, target);
+    } else if (card.id != _snap.item?.id || _titles!.switching) {
+      _reportTitleError(_titles!.play(target, index));
+    }
+  }
+
   void _bindDeletionMarks() {
     final next = evDeletionMarksOf(context);
     if (identical(next, _deletionMarks)) return;
@@ -533,7 +667,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _onDeletionMarks() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    _syncBarButtons();
+    setState(() {});
   }
 
   bool get _deleteMarked {
@@ -548,6 +684,12 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   bool _toggleDelete() {
+    // While the list is open the key acts on the title chosen there.
+    final list = _pickListOpen ? _pickListKey.currentState : null;
+    if (list != null) {
+      list.markSelected();
+      return true;
+    }
     final card = _deleteCard;
     if (!evCanDelete(context, card)) return false;
     final marked = !_deleteMarked;
@@ -586,6 +728,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           : PlayerBarSize.desktop,
       onButton: _handleBarButton,
       onExit: _handleBarExit,
+      onStep: _stepFromBar,
       onCloseOverlay: _handleBarCloseOverlay,
       autoHideDelay: widget.idleHideDelay,
     );
@@ -720,7 +863,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         unawaited(widget.session.setFullscreen(!_snap.fullscreen));
       case PlayerBarButtonId.delete:
         _toggleDelete();
+      case PlayerBarButtonId.titles:
+        _openPanelTab('titles');
       case PlayerBarButtonId.playPause:
+      case PlayerBarButtonId.previousEpisode:
       case PlayerBarButtonId.nextEpisode:
       case PlayerBarButtonId.more:
         break;
@@ -762,6 +908,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       case PlayerBarOverlay.sidePanel:
         if (_panelOpen) {
           setState(() => _panelOpen = false);
+          if (_panelTab == 'titles') _reclaimPlayerFocus();
         }
       case PlayerBarOverlay.information:
         if (_infoOverlayOpen || _pauseCardVisible) {
@@ -843,6 +990,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   void didChangeDependencies() {
     super.didChangeDependencies();
     _bindDeletionMarks();
+    _bindTitles();
     final scopeServices = EvScope.maybeOf(context)?.services;
     final resolvedServices = _resolveServices(scopeServices);
     final nextSubs = widget.subtitles ?? resolvedServices?.subtitles;
@@ -885,12 +1033,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _leavingPlayer = false;
       unawaited(_sessionSub?.cancel());
       _snap = widget.session.snapshot;
+      _openedTarget = _snap.target;
       _snapNotifier.value = _snap;
       _retryAttempt = 1;
       _retryNonce = 0;
       _sheetOpen = false;
       _resetForGeneration(_snap);
       _sessionSub = widget.session.changes.listen(_onSessionSnapshot, onDone: _discardVisitsOnDone);
+      _titles?.attach(widget.session);
     }
     _rebindLogic(
       services: resolvedServices,
@@ -1095,7 +1245,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _sameTracks(prev.subtitleTracks, next.subtitleTracks);
 
   void _syncNextEpisode() {
-    final enabled = _flow.state.hasNextItem;
+    final enabled = _canStep(1);
     if (enabled != _menuHasNextItem && EvPlayer.activePlayerActions == _menuDelegate) {
       _menuHasNextItem = enabled;
       unawaited(EvMenuChannel.instance.syncNextEpisode(enabled));
@@ -1129,6 +1279,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         _sheetOpen = false;
         _activePopover = null;
         _infoOverlayOpen = false;
+        if (_panelTab == 'titles') _panelOpen = false;
       }
       genChanged ? _resetForGeneration(next) : _observeFirstFrame(next);
       if (_openingDone && !_appliedTargetSubtitleHints) {
@@ -1754,6 +1905,22 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _handleBarExit();
   }
 
+  /// Browse shortcuts that also work here: the shell leaves the keyboard alone
+  /// while the player covers it. The player's own keys win over them.
+  bool _onShellShortcut(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        EvMenuChannel.instance.isRecordingShortcut ||
+        _isTextInputFocused() ||
+        _shortcuts.matchPlayerAction(event, learningEnabled: true) != null) {
+      return false;
+    }
+    return switch (_shortcuts.matchBrowseAction(event)) {
+      ShortcutAction.togglePickList => _togglePickList(),
+      ShortcutAction.markForDeletion => _toggleDelete(),
+      _ => false,
+    };
+  }
+
   bool _onHardwareKey(KeyEvent event) {
     if (!mounted) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
@@ -1768,6 +1935,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       return true;
     }
     if (identical(event, _lastHandledKeyEvent)) return true;
+    if (_onShellShortcut(event)) {
+      _lastHandledKeyEvent = event;
+      return true;
+    }
     final key = event.logicalKey;
     if (_focusNode.hasFocus) return false;
     if (_isTextInputFocused()) {
@@ -1860,7 +2031,17 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       }
       return KeyEventResult.handled;
     }
-    if (_snap.phase == PlaybackPhase.failed) return KeyEventResult.ignored;
+    if (_snap.phase == PlaybackPhase.failed) {
+      // A film that will not open must not end the run through the list.
+      final delta = shortcuts.matches(ShortcutAction.nextEpisode, event)
+          ? 1
+          : shortcuts.matches(ShortcutAction.previousEpisode, event)
+          ? -1
+          : 0;
+      if (delta == 0 || !_stepsThroughTitles(delta)) return KeyEventResult.ignored;
+      if (isDown) _step(delta);
+      return KeyEventResult.handled;
+    }
 
     if (learn != null && learnState != null && learnState.enabled) {
       final isConfirmKey =
@@ -2039,16 +2220,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       case ShortcutAction.volumeDown:
         return KeyEventResult.ignored;
       case ShortcutAction.previousEpisode:
-        if (isDown) {
-          unawaited(_flow.playPrevious());
-          _pokeControls();
-        }
+        if (isDown) _step(-1);
         return KeyEventResult.handled;
       case ShortcutAction.nextEpisode:
-        if (isDown && _flow.state.hasNextItem) {
-          unawaited(_flow.playNext());
-          _pokeControls();
-        }
+        if (isDown) _step(1);
         return KeyEventResult.handled;
       case ShortcutAction.toggleSubtitleMenu:
         if (isDown) _togglePopover(EvPlayerPopoverKind.subs);
@@ -2097,6 +2272,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         _lastNotifiedChromeLayout != const EvPlayerChromeLayout()) {
       widget.onChromeLayoutChanged!(const EvPlayerChromeLayout());
     }
+    _titles?.removeListener(_onTitlesChanged);
     _deletionMarks?.removeListener(_onDeletionMarks);
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     EvPlayer.unregisterActivePlayer(_menuDelegate);
@@ -2214,7 +2390,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           child: widget.session.videoSurface(key: ValueKey('ev_video_${_snap.generation}')),
         )),
         Positioned.fill(child: EvPlayerOpeningOverlay(
-          snapshot: _snap, art: widget.art, version: _selectedVersion(), specBadges: widget.initialSpecBadges,
+          snapshot: _snap, art: _art, version: _selectedVersion(), specBadges: widget.initialSpecBadges,
           uiFirstFrameLatency: _firstFrame.uiFirstFrameLatency,
           done: openingDone, holdVisible: widget.holdOpening || failed,
           retryAttempt: _retryAttempt, retryNonce: _retryNonce,
@@ -2289,7 +2465,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                         return EvPauseOverlay(
                           visible: true,
                           snapshot: _snap,
-                          art: widget.art,
+                          art: _art,
                           detail: st.detail,
                           isManualInfo: pauseInfoManual,
                           includeScrim: false,
@@ -2302,7 +2478,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                   : EvPauseOverlay(
                       visible: false,
                       snapshot: _snap,
-                      art: widget.art,
+                      art: _art,
                       detail: _flowState?.detail,
                       isManualInfo: pauseInfoManual,
                       includeScrim: false,
@@ -2457,6 +2633,25 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 isLocked: isLocked,
               ),
             ),
+            Positioned(
+              top: scale.rem(1.0),
+              right: scale.rem(1.0),
+              bottom: scale.rem(1.0),
+              width: scale.rem(scale.isBig ? 23.0 : 29.0),
+              child: EvPickListPresence(
+                child: _pickListOpen && _titles?.wall != null
+                    ? EvPickList(
+                        key: _pickListKey,
+                        source: _titles!.wall!,
+                        initialIndex: _titles!.place,
+                        playingId: _snap.item?.id,
+                        onPlay: _playFromList,
+                        onOpen: (_) => _showToast('合集不能直接播放', icon: EvIcons.info),
+                        onClose: _closePanel,
+                      )
+                    : null,
+              ),
+            ),
             if (creditsActive && !failed || !scale.isBig)
               Positioned.fill(child: EvCreditsOverlay(
                 visible: creditsActive && !failed,
@@ -2579,7 +2774,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       open: open,
       activeTab: _sheetTab,
       snapshot: snap,
-      art: widget.art,
+      art: _art,
       seasons: st?.seasons ?? const [],
       selectedSeasonIndex: st?.seasonIndex ?? 0,
       episodes: st?.episodes ?? const [],
@@ -2619,10 +2814,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
             (button.id == PlayerBarButtonId.chapters &&
                 _sheetTab == 'chapters') ||
             (button.id == PlayerBarButtonId.people && _sheetTab == 'cast'));
+    final isSamePanel = button.id == PlayerBarButtonId.titles && _pickListOpen;
     final isSameInfo =
         button.id == PlayerBarButtonId.information && _infoOverlayOpen;
 
-    if (isSamePopup || isSameDrawer || isSameInfo) {
+    if (isSamePopup || isSameDrawer || isSamePanel || isSameInfo) {
       if (logic.state.hasOpenThing) {
         await logic.closeOverlay();
       } else if (isSamePopup) {
@@ -2653,7 +2849,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }) =>
       EvPlayerControls(
         snapshot: snap,
-        art: widget.art,
+        art: _art,
         aiRun: _activeSubSnap?.ai,
         flashAuroraTip: _flashAuroraTip,
         visible: showControls,
@@ -2702,7 +2898,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           _pokeControls();
         },
         onSetPlaybackSpeed: _setPlaybackSpeed,
-        onPlayNext: () => unawaited(_flow.playNext()),
+        onPlayNext: () => _step(1),
         onOpenPanelTab: _togglePanelTab,
         deleteMarked: _deleteMarked,
         onToggleDelete: _toggleDelete,
@@ -2758,7 +2954,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
 
   Widget _buildPlayerPanel(PlaybackSnapshot snap, {required bool creditsActive, required bool isLocked}) =>
       EvPlayerPanel(
-        open: _panelOpen && !creditsActive && !isLocked, activeTab: _panelTab, snapshot: snap, subtitleSnapshot: _activeSubSnap,
+        open: _panelOpen && _panelTab != 'titles' && !creditsActive && !isLocked,
+        activeTab: _panelTab == 'titles' ? 'subs' : _panelTab, snapshot: snap, subtitleSnapshot: _activeSubSnap,
         subtitlePanel: _tracksLogic?.panel, subtitles: _boundSubtitles, initialLowerTab: _panelLowerTabOverride ?? widget.initialLowerTab,
         learningController: _learningLogic,
         shortcuts: _shortcuts,
