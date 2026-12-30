@@ -13,6 +13,7 @@ export 'ev_late_title.dart';
 export 'ev_media_actions.dart';
 export 'ev_play_button.dart';
 export 'ev_player_bar_button.dart';
+export 'ev_rail_scroll.dart';
 export 'ev_shelf_header.dart';
 export 'ev_spec_badges.dart';
 export 'ev_stagger_rise.dart';

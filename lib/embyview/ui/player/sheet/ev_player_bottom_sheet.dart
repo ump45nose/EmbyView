@@ -118,9 +118,6 @@ class EvPlayerBottomSheet extends StatefulWidget {
 class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
     with SingleTickerProviderStateMixin {
   late final AnimationController _anim;
-  final _episodesScroll = ScrollController();
-  final _chapterScroll = ScrollController();
-  final _castScroll = ScrollController();
   String _renderedTab = 'chapters';
 
   String get _tab {
@@ -172,9 +169,6 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
   void dispose() {
     _anim.removeStatusListener(_onAnimStatus);
     _anim.dispose();
-    _episodesScroll.dispose();
-    _chapterScroll.dispose();
-    _castScroll.dispose();
     super.dispose();
   }
 
@@ -327,7 +321,8 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (seasons.length > 1) ...[
-          SingleChildScrollView(
+          EvRailScroll(builder: (_, controller) => SingleChildScrollView(
+            controller: controller,
             scrollDirection: Axis.horizontal,
             child: Container(
               padding: EdgeInsets.all(s.rem(0.25)),
@@ -340,16 +335,16 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
                 spacing: s.rem(0.3),
                 children: [
                   for (var i = 0; i < seasons.length; i++)
-                    _SeasonPillTab(
+                    EvRailItem(child: _SeasonPillTab(
                       key: Key('ev_sheet_season_$i'),
                       label: _formatSeasonLabel(seasons[i]),
                       active: i == widget.selectedSeasonIndex,
                       onTap: () => widget.onSelectSeason?.call(i),
-                    ),
+                    )),
                 ],
               ),
             ),
-          ),
+          )),
           SizedBox(height: s.rem(0.85)),
         ],
         Expanded(
@@ -375,10 +370,9 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
                         final cardW = math.min(s.rem(14.5), maxThumbH * 16 / 9);
                         final thumbH = cardW * 9 / 16;
                         return _withRightFade(
-                          ScrollConfiguration(
-                            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                            child: ListView.separated(
-                              controller: _episodesScroll,
+                          EvRailScroll(
+                            builder: (_, controller) => ListView.separated(
+                              controller: controller,
                               scrollDirection: Axis.horizontal,
                               padding: EdgeInsets.only(right: s.rem(2.5)),
                               itemCount: episodes.length,
@@ -386,7 +380,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
                               itemBuilder: (_, i) {
                                 final ep = episodes[i];
                                 final isCurrent = ep.card.id == curItemId;
-                                return Center(
+                                return EvRailItem(child: Center(
                                   child: _SheetEpisodeCard(
                                     key: Key('ev_sheet_ep_${ep.card.id}'),
                                     episode: ep,
@@ -396,7 +390,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
                                     fallbackStill: fallbackStill,
                                     onTap: () => widget.onSelectEpisode?.call(ep),
                                   ),
-                                );
+                                ));
                               },
                             ),
                           ),
@@ -436,17 +430,16 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
         final thumbH = cardW * 9 / 16;
 
         return _withRightFade(
-          ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-            child: ListView.separated(
-              controller: _chapterScroll,
+          EvRailScroll(
+            builder: (_, controller) => ListView.separated(
+              controller: controller,
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.only(right: s.rem(2.5)),
               itemCount: chapters.length,
               separatorBuilder: (_, _) => SizedBox(width: s.rem(1.0)),
               itemBuilder: (_, i) {
                 final ch = chapters[i];
-                return Center(
+                return EvRailItem(child: Center(
                   child: _SheetChapterCard(
                     key: Key('ev_sheet_chapter_$i'),
                     index: i,
@@ -457,7 +450,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
                     fallbackStill: fallbackStill,
                     onTap: () => widget.onSeekChapter(ch),
                   ),
-                );
+                ));
               },
             ),
           ),
@@ -493,17 +486,16 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
         final colW = math.max(s.rem(6.5), avatarSize + s.rem(1.0));
 
         return _withRightFade(
-          ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-            child: ListView.separated(
-              controller: _castScroll,
+          EvRailScroll(
+            builder: (_, controller) => ListView.separated(
+              controller: controller,
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.only(right: s.rem(2.5)),
               itemCount: people.length,
               separatorBuilder: (_, _) => SizedBox(width: s.rem(1.3)),
               itemBuilder: (_, i) {
                 final person = people[i];
-                return Center(
+                return EvRailItem(child: Center(
                   child: _SheetCastAvatar(
                     key: Key('ev_sheet_cast_$i'),
                     person: person,
@@ -513,7 +505,7 @@ class _EvPlayerBottomSheetState extends State<EvPlayerBottomSheet>
                         ? () => widget.onSelectPerson!(person)
                         : null,
                   ),
-                );
+                ));
               },
             ),
           ),

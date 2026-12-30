@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -449,6 +450,82 @@ void main() {
       expect(tester.widget<EvCreditsVideoFrame>(find.byType(EvCreditsVideoFrame)).sheetOpen, isFalse);
       expect(closedPlayer, 0);
 
+      await tester.pumpWidget(const SizedBox.shrink());
+      await session.close();
+    });
+
+    testWidgets('a long cast row moves by wheel, mouse drag, trackpad and arrow keys', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final session = _SheetTestSession(_inceptionSnapshot());
+      final data = _sampleData();
+      data.peopleByItem['m_inception'] = [
+        for (var i = 0; i < 40; i++) PersonCredit(id: 'p$i', name: '演员$i', role: 'Actor'),
+      ];
+      await tester.pumpWidget(_wrapPlayer(
+        child: EvPlayerPage(
+          session: session,
+          services: _sheetServices(data),
+          clock: () => DateTime(2026, 11, 28, 21, 46),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ev_player_cast')));
+      await tester.pumpAndSettle();
+
+      final row = find.byKey(const Key('ev_sheet_pane_cast'));
+      final position = tester.state<ScrollableState>(
+        find.descendant(of: row, matching: find.byType(Scrollable)).first,
+      ).position;
+      final center = tester.getCenter(row);
+      Future<double> moved() async {
+        await tester.pumpAndSettle();
+        final pixels = position.pixels;
+        position.jumpTo(0);
+        await tester.pump();
+        return pixels;
+      }
+
+      final mouse = TestPointer(9, PointerDeviceKind.mouse)..hover(center);
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
+      expect(await moved(), 120);
+      await tester.sendEventToBinding(mouse.scroll(const Offset(120, 4)));
+      expect(await moved(), 120);
+      await tester.dragFrom(center, const Offset(-300, 0), kind: PointerDeviceKind.mouse);
+      expect(await moved(), greaterThan(200));
+      expect(data.personCalls, isEmpty, reason: 'dragging opens nobody');
+      final trackpad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await trackpad.panZoomStart(center);
+      await trackpad.panZoomUpdate(center, pan: const Offset(-300, 0));
+      await trackpad.panZoomEnd();
+      expect(await moved(), greaterThan(200));
+
+      // The focused person stays on screen, up to the last one and back.
+      final bounds = tester.getRect(row);
+      for (final (key, last) in [(LogicalKeyboardKey.arrowRight, '演员39'), (LogicalKeyboardKey.arrowLeft, '演员0')]) {
+        for (var i = 0; i < 40; i++) {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+          final focused = primaryFocus!.rect;
+          expect(focused.left >= bounds.left - 1 && focused.right <= bounds.right + 1, isTrue, reason: '$key $i $focused');
+        }
+        expect(primaryFocus!.context!.findAncestorWidgetOfExactType<EvInteractive>()!.label, startsWith(last));
+      }
+
+      // Held down, repeats come faster than the row scrolls.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+      for (var i = 0; i < 45; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(primaryFocus!.rect.left, lessThan(bounds.right), reason: 'repeat $i');
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(primaryFocus!.context!.findAncestorWidgetOfExactType<EvInteractive>()!.label, startsWith('演员39'));
+      expect(primaryFocus!.rect.right, lessThanOrEqualTo(bounds.right + 1));
       await tester.pumpWidget(const SizedBox.shrink());
       await session.close();
     });
