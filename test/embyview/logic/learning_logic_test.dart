@@ -696,6 +696,8 @@ void main() {
       session.delaySecondary!.complete();
       await flush();
       expect(logic.state.notice, isNot(contains('已自动组合')));
+      play(line: (10, 14, null, '翻过山脊'));
+      expect(logic.state.notice, isNot(contains('已自动组合')));
       play(line: (10, 14, 'Cross that ridge.', '翻过山脊'));
       expect(logic.state.notice, '已自动组合双语字幕：Chinese Simplified');
       final revision = logic.state.noticeRevision;
@@ -712,10 +714,15 @@ void main() {
       for (final id in ['old', 'zh']) {
         panel.snapshot = SubtitleSnapshot(
           generation: 2, selectedTrackId: 'en', secondaryTrackId: id,
+          cues: const [
+            SubtitleCue(id: 'e', start: Duration(seconds: 10), end: Duration(seconds: 14), text: 'Hello'),
+          ],
           secondaryCues: const [
             SubtitleCue(id: 'z', start: Duration(seconds: 10), end: Duration(seconds: 14), text: '你好'),
           ],
         );
+        play(seconds: 5);
+        expect(logic.state.notice, isNot(contains('已自动组合')));
         play();
         expect(logic.state.notice?.contains('已自动组合') == true, id == 'zh');
       }

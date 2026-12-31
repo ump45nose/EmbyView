@@ -1160,10 +1160,18 @@ final class LearningLogic extends ChangeNotifier {
       _awaitingPairText = null;
       return;
     }
+    // Wait for the same two lines the learning overlay can show. A loaded
+    // document can contain dialogue minutes before the first matching cue.
+    final cue = activeCue;
+    if (cue == null ||
+        cue.foreignText.trim().isEmpty ||
+        cue.translation?.trim().isNotEmpty != true) {
+      return;
+    }
     final fromDocument = sub != null &&
         sub.generation == play.generation &&
         sub.secondaryTrackId == pick.id &&
-        sub.secondaryCues?.any((cue) => cue.text.trim().isNotEmpty) == true;
+        _matchPairedTranslation(sub.secondaryCues, cue.start, cue.end) != null;
     if (!fromDocument && play.liveNativeSubtitle?.secondaryText?.trim().isNotEmpty != true) {
       return;
     }
