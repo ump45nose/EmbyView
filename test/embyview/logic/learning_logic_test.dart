@@ -705,6 +705,36 @@ void main() {
       expect(logic.state.noticeRevision, revision);
     });
 
+    test('auto pair ignores stale native dialogue after a seek while selection completes', () async {
+      session.delaySecondary = Completer<void>();
+      play(secondary: null);
+      play(line: (10, 14, 'Before seeking.', '拖动前。'));
+      await session.seek(const Duration(seconds: 75));
+      play(seconds: 75, line: (10, 14, 'Before seeking.', '拖动前。'));
+      session.delaySecondary!.complete();
+      await flush();
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      play(seconds: 75, line: (80, 84, 'A later line.', '下一句。'));
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      play(seconds: 75, line: (74, 78, 'After seeking.', '拖动后。'));
+      expect(logic.state.notice, contains('已自动组合'));
+    });
+
+    test('auto pair waits for the current interval with an offset and an open native cue', () async {
+      logic.setSubtitleOffset(const Duration(seconds: 2));
+      session.delaySecondary = Completer<void>();
+      play(secondary: null);
+      play();
+      session.delaySecondary!.complete();
+      await flush();
+      // At the end of the old interval (14 s + 2 s), do not reuse that line.
+      play(seconds: 16, line: (10, 14, 'Before.', '上一句。'));
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      // Media3 reports an initial point before it learns the end of a cue.
+      play(seconds: 16, line: (14, 14, 'Now.', '这一句。'));
+      expect(logic.state.notice, contains('已自动组合'));
+    });
+
     test('auto pair accepts matching document text and ignores other tracks', () async {
       session.delaySecondary = Completer<void>();
       play(secondary: null);

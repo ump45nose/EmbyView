@@ -1162,8 +1162,12 @@ final class LearningLogic extends ChangeNotifier {
     }
     // Wait for the same two lines the learning overlay can show. A loaded
     // document can contain dialogue minutes before the first matching cue.
+    // activeCue can retain the last native line while a seek is in flight.
+    // It must not confirm a pair at the new position.
+    final position = play.position - _subtitleOffset;
     final cue = activeCue;
     if (cue == null ||
+        position < cue.start || position >= cue.end ||
         cue.foreignText.trim().isEmpty ||
         cue.translation?.trim().isNotEmpty != true) {
       return;
@@ -1172,9 +1176,11 @@ final class LearningLogic extends ChangeNotifier {
         sub.generation == play.generation &&
         sub.secondaryTrackId == pick.id &&
         _matchPairedTranslation(sub.secondaryCues, cue.start, cue.end) != null;
-    if (!fromDocument && play.liveNativeSubtitle?.secondaryText?.trim().isNotEmpty != true) {
-      return;
-    }
+    final native = play.liveNativeSubtitle;
+    final fromNative = native != null &&
+        position >= native.start && position < _nativeCueEnd(native) &&
+        native.secondaryText?.trim().isNotEmpty == true;
+    if (!fromDocument && !fromNative) return;
     _awaitingPairText = null;
     _message('已自动组合双语字幕：${pick.name}');
   }
@@ -1308,6 +1314,10 @@ final class LearningLogic extends ChangeNotifier {
     return text.isEmpty ? null : text;
   }
 
+  static Duration _nativeCueEnd(LiveNativeSubtitleCue cue) => cue.end > cue.start
+      ? cue.end
+      : cue.start + const Duration(seconds: 3);
+
   BilingualCue? _bilingualFromNativeCue(
     LiveNativeSubtitleCue cue,
     String? priLang,
@@ -1317,9 +1327,7 @@ final class LearningLogic extends ChangeNotifier {
     final pRaw = cue.primaryText?.trim() ?? '',
         sRaw = cue.secondaryText?.trim() ?? '';
     if (pRaw.isEmpty && sRaw.isEmpty) return null;
-    final end = cue.end > cue.start
-        ? cue.end
-        : cue.start + const Duration(seconds: 3);
+    final end = _nativeCueEnd(cue);
     if (pRaw.isNotEmpty && sRaw.isNotEmpty) {
       final pZh = isChineseLanguageCode(priLang),
           sZh = isChineseLanguageCode(secLang);
