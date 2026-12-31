@@ -402,6 +402,71 @@ void main() {
       },
     );
 
+    testWidgets('TV subtitles clear pause, film info, quick subtitles and stats, then return', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final session = _FakePlaybackSession(_playingSnapshot());
+      addTearDown(session.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: EvThemeScope(
+          themeMode: ThemeMode.cinema,
+          sizeClass: EvSizeClass.big,
+          isAndroidTv: true,
+          child: Builder(builder: (ctx) =>
+              buildStageFivePlayerPage(ctx, session, isAndroidTvOverride: true)),
+        ),
+      ));
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+        await tester.pump();
+      }
+      EdgeInsets insets() => session.subtitleSafeInsetsHistory.last;
+      void expectClear(String key) {
+        final card = tester.getRect(find.byKey(Key(key)));
+        final area = insets().deflateRect(const Rect.fromLTWH(0, 0, 1920, 1080));
+        expect(area.width, greaterThan(480));
+        expect(area.overlaps(card), isFalse, reason: '$key $card, subtitles $area');
+      }
+      Future<void> tap(String key) async {
+        await tester.tap(find.byKey(Key(key)));
+        await settle();
+      }
+      await settle();
+      await session.pause();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await settle();
+      expectClear('ev_player_pause_card');
+      await session.resume();
+      await settle();
+      expect(insets(), EdgeInsets.zero);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle();
+      final barOnly = insets();
+      expect(barOnly.bottom, greaterThan(0));
+      await tap('ev_player_info');
+      expectClear('ev_player_pause_card');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      expect(insets(), barOnly);
+      await tap('ev_player_tab_subs');
+      expectClear('ev_player_popover_subs');
+      expect(insets().bottom, barOnly.bottom);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      expect(insets(), barOnly);
+      await tap('ev_player_speed');
+      await tap('ev_pop_speed_stats');
+      expectClear('ev_stats_popover');
+      await tap('ev_stats_popover_close');
+      expect(insets(), barOnly);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     testWidgets(
       'Android TV shared player reports chrome layout to session.setSubtitleSafeInsets across bar, side panel, credits and dispose',
       (tester) async {
@@ -617,8 +682,6 @@ class _FakePlaybackSession implements PlaybackSession {
   Future<void> setFullscreen(bool enabled) async {}
   @override
   Future<void> playNext({bool finishCurrent = false}) async {}
-  @override
-  Future<void> playPrevious() async {}
   @override
   Future<void> dismissCreditsPrompt() async {}
   @override

@@ -20,6 +20,11 @@ class EvPlaybackStatsPopover extends StatefulWidget {
     required this.onClose,
   });
 
+  static double cardWidth(EvScale s) {
+    final vw = s.size.width > 0 ? s.size.width : 1440.0;
+    return math.min(s.rem(23.5), math.max(s.rem(18.0), vw - s.gutter * 2));
+  }
+
   final bool open;
   final PlaybackSnapshot snapshot;
   final bool panelOpen;
@@ -160,9 +165,8 @@ class _EvPlaybackStatsPopoverState extends State<EvPlaybackStatsPopover>
 
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
-    final vw = s.size.width > 0 ? s.size.width : 1440.0;
     final vh = s.size.height > 0 ? s.size.height : 900.0;
-    final cardW = math.min(s.rem(23.5), math.max(s.rem(18.0), vw - s.gutter * 2));
+    final cardW = EvPlaybackStatsPopover.cardWidth(s);
     final maxH = math.max(s.rem(14.0), vh - s.rem(6.5));
     final rightOffset = (widget.panelOpen ? s.rem(29.0) : 0.0) + s.gutter;
 

@@ -52,6 +52,7 @@ class EvPlayerChromeLayout {
     this.creditsVisible = false,
     this.creditsRightWidth = 0,
     this.drawerBottomHeight = 0,
+    this.overlayInsets = EdgeInsets.zero,
     this.viewHeight = 0,
   });
 
@@ -62,6 +63,7 @@ class EvPlayerChromeLayout {
   final bool creditsVisible;
   final double creditsRightWidth;
   final double drawerBottomHeight;
+  final EdgeInsets overlayInsets;
 
   /// Hosts that inset by a share of the window need a report when it resizes.
   final double viewHeight;
@@ -77,6 +79,7 @@ class EvPlayerChromeLayout {
           creditsVisible == other.creditsVisible &&
           creditsRightWidth == other.creditsRightWidth &&
           drawerBottomHeight == other.drawerBottomHeight &&
+          overlayInsets == other.overlayInsets &&
           viewHeight == other.viewHeight;
 
   @override
@@ -88,6 +91,7 @@ class EvPlayerChromeLayout {
     creditsVisible,
     creditsRightWidth,
     drawerBottomHeight,
+    overlayInsets,
     viewHeight,
   );
 }
@@ -804,6 +808,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   Future<void> _handleBarButton(PlayerBarButton button) async {
     switch (button.id) {
       case PlayerBarButtonId.information:
+        _pauseTimer?.cancel();
+        _pauseTimer = null;
         setState(() {
           _infoOverlayOpen = true;
           _panelOpen = false;
@@ -1342,11 +1348,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _syncPauseState(PlaybackSnapshot snap) {
-    if (snap.phase == PlaybackPhase.paused && !_creditsActive && !_sheetOpen && _personVisit == null) {
+    if (snap.phase == PlaybackPhase.paused && !_creditsActive && !_sheetOpen && !_infoOverlayOpen && _personVisit == null) {
       if (!_pauseCardVisible && _pauseTimer == null) {
         _pauseTimer = Timer(widget.pauseDelay, () {
           _pauseTimer = null;
-          if (mounted && _snap.phase == PlaybackPhase.paused && !_creditsActive && !_sheetOpen && _personVisit == null) {
+          if (mounted && _snap.phase == PlaybackPhase.paused && !_creditsActive && !_sheetOpen && !_infoOverlayOpen && _personVisit == null) {
             setState(() => _pauseCardVisible = true);
             _ensureSheetDataLoaded();
           }
@@ -2347,7 +2353,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         ? origSize.width / origSize.height
         : 16 / 9;
 
-    final sheetActive = _sheetActive, popoverActive = _popoverActive, showPauseInfo = _showPauseInfo;
+    final sheetActive = _sheetActive, popoverActive = _popoverActive;
+    final showPauseInfo = _showPauseInfo && !(scale.isBig && (statsPopoverOpen || _panelOpen));
+    final popover = popoverActive && showControls ? _activePopover : null;
+    final anchor = _anchorRectForPopover(popover);
     final drawerSubtitleBottom = sheetActive
         ? EvPlayerBottomSheet.subtitleBottomOffset(
             scale,
@@ -2359,8 +2368,28 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (widget.onChromeLayoutChanged != null) {
       final panelVisible = _panelOpen && !creditsActive && !isLocked;
       final creditsCardVisible = creditsActive && !failed;
+      var overlayInsets = EdgeInsets.zero;
+      if (scale.isBig) {
+        final gap = scale.rem(0.5);
+        if (showPauseInfo) {
+          overlayInsets = EdgeInsets.only(
+            left: EvPauseOverlay.cardLeft(scale) + EvPauseOverlay.cardWidth(scale) + gap,
+          );
+        } else if (statsPopoverOpen) {
+          overlayInsets = EdgeInsets.only(
+            right: EvPlaybackStatsPopover.cardWidth(scale) + scale.gutter + gap,
+          );
+        } else if (popover == EvPlayerPopoverKind.subs) {
+          final (left, width) = EvPlayerQuickPopover.horizontalBounds(scale, popover!, anchor);
+          final right = scale.size.width - left - width;
+          overlayInsets = left >= right
+              ? EdgeInsets.only(right: scale.size.width - left + gap)
+              : EdgeInsets.only(left: left + width + gap);
+        }
+      }
       _notifyChromeLayoutIfChanged(
         EvPlayerChromeLayout(
+          overlayInsets: overlayInsets,
           controlsVisible: showControls,
           controlsHeight: showControls ? scale.rem(10.5) : 0,
           sidePanelOpen: panelVisible,
@@ -2566,13 +2595,13 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ),
             ),
             EvPlayerQuickPopover(
-              kind: popoverActive && showControls ? _activePopover : null,
+              kind: popover,
               snapshot: _snap,
               subtitleSnapshot: _activeSubSnap,
               hasSubtitlePanel: _tracksLogic?.state.hasSubtitlePanel ?? false,
               vocabCount: _learnState?.vocab.length ?? 0,
               statsOpen: _statsOpen,
-              anchorRect: _anchorRectForPopover(_activePopover),
+              anchorRect: anchor,
               returnFocusNode: _returnFocusForPopover(_activePopover),
               onSelectSubtitle: (id) {
                 unawaited(_selectTrack(id));

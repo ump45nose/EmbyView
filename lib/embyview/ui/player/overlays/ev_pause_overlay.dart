@@ -58,6 +58,9 @@ class EvPauseOverlay extends StatelessWidget {
   final VoidCallback? onDismiss;
   final DateTime Function() clock;
 
+  static double cardLeft(EvScale s) => s.rem((s.isBig ? 5.75 : 3.0) + 0.125);
+  static double cardWidth(EvScale s) => math.min(s.rem(38), s.size.width * 0.56);
+
   MediaCard? get _card => detail?.card ?? snapshot.item;
 
   String? _resolveTitle(ArtworkRef? logo) {
@@ -247,7 +250,6 @@ class EvPauseOverlay extends StatelessWidget {
       ],
     );
 
-    final pgx = scale.isBig ? scale.rem(5.75) : scale.rem(3.0);
     final card = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {},
@@ -261,9 +263,9 @@ class EvPauseOverlay extends StatelessWidget {
         children: [
           if (includeScrim) EvPauseOverlayScrim(visible: visible),
           Positioned(
-            left: pgx + scale.rem(0.125),
+            left: cardLeft(scale),
             bottom: scale.rem(11.5),
-            width: math.min(scale.rem(38), scale.size.width * 0.56),
+            width: cardWidth(scale),
             child: AnimatedOpacity(
               opacity: visible ? 1.0 : 0.0,
               duration: const Duration(milliseconds: 450),
