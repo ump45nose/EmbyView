@@ -52,8 +52,8 @@ const _row = DownloadedItem(
   downloadSource: 'manual',
 );
 
-DioException _http(int code) {
-  final request = RequestOptions(path: _secret, data: 'privateBody');
+DioException _http(int code, {String path = _secret}) {
+  final request = RequestOptions(path: path, data: 'privateBody');
   return DioException.badResponse(
     statusCode: code,
     requestOptions: request,
@@ -542,6 +542,24 @@ void main() {
     }),
   );
 
+  test('单条查询回读确认条目不存在，保留本地位置并退出待同步', () {
+    fakeAsync((clock) {
+      final f = _Fixture();
+      when(() => f.client.userId).thenReturn('SecretUser');
+      when(() => f.library.updatePlayedPosition('42', positionTicks: 100))
+          .thenAnswer((_) async {
+            f.readError = _http(404, path: '/Users/SecretUser/Items/42');
+          });
+      f.run(clock);
+      expect(f.reads, 2);
+      expect(f.committed, 100);
+      expect(f.pending, isEmpty);
+      expect(f.events.where((e) => e['result'] == 'missing'), hasLength(1));
+      expect(clock.nonPeriodicTimerCount, 0);
+    });
+  });
+
+  // A generic endpoint 404 does not confirm that this item is missing.
   for (final code in [401, 403, 404, 408, 429, 500, 503]) {
     test(
       'HTTP $code 只重试短暂错误，最多三次',

@@ -722,6 +722,84 @@ void main() {
     timeout: const Timeout(Duration(seconds: 30)),
   );
 
+  test('watched deletion preserves a file if progress arrives after the final read', () async {
+    final dir = await Directory.systemTemp.createTemp('watched-delete-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/episode.mkv')..writeAsStringSync('fixture');
+    final scoped = PhoneOfflineRepository(db, 's', userId: 'a');
+    when(() => client.userId).thenReturn('a');
+    await prefs.setRemoveWatchedAfterHours(0);
+    final played = DateTime.now().toUtc().add(const Duration(minutes: 1));
+    await scoped.upsertItem(
+      DownloadedItemsCompanion(
+        itemId: const Value('ep'),
+        serverId: const Value('s'),
+        type: const Value('Episode'),
+        name: const Value('Episode'),
+        downloadStatus: const Value(2),
+        localFilePath: Value(file.path),
+        downloadedAt: Value(played.subtract(const Duration(days: 1))),
+        metadataJson: Value(
+          jsonEncode({
+            ...raw,
+            'UserData': {
+              'Played': true,
+              'LastPlayedDate': played.toIso8601String(),
+            },
+          }),
+        ),
+      ),
+    );
+    final service = DownloadService(client, _Notifications())
+      ..installPhoneTransfer(scoped, _Transfer(), storage: _Storage(dir));
+    addTearDown(service.dispose);
+    SyncService.openPhoneWrites(client, repository: scoped);
+    SyncService.bindPhoneDelete(client, (item, generation) async {
+      await scoped.updatePlaybackPosition(item.id, 42);
+      return service.deletePhoneJob(
+        item.id,
+        expectedGeneration: generation,
+        requireSession: true,
+      );
+    });
+    final removal = RemoveWatchedService(
+      repository: scoped,
+      prefs: prefs,
+      now: () => played.add(const Duration(hours: 1)),
+      deleteDownload: (item, {required serverId}) async =>
+          fail('wrong account'),
+    );
+    addTearDown(removal.dispose);
+    expect(await removal.run(client, serverId: 's'), 0);
+    expect(await file.readAsString(), 'fixture');
+    expect(await scoped.generation('ep'), 0);
+    expect((await scoped.getItem('ep'))!.playbackPositionTicks, 42);
+    final first = (await scoped.getUnsyncedProgress()).single;
+    expect(
+      await scoped.commitPhoneProgress(first, 42, first.metadataJson),
+      isTrue,
+    );
+
+    // Both accounts share the file, but only the owner sees their progress.
+    final second = PhoneOfflineRepository(db, 's', userId: 'b');
+    await second.updatePlaybackPosition('ep', 84);
+    expect(await scoped.getUnsyncedProgress(), isEmpty);
+    Future<bool> remove() => service.deletePhoneJob(
+      'ep',
+      expectedGeneration: 0,
+      requireSession: true,
+    );
+    expect(await remove(), isFalse);
+    expect(await file.exists(), isTrue);
+    final last = (await second.getUnsyncedProgress()).single;
+    expect(
+      await second.commitPhoneProgress(last, 84, last.metadataJson),
+      isTrue,
+    );
+    expect(await remove(), isTrue);
+    expect(await file.exists(), isFalse);
+  });
+
   test(
     'watched deletion holds original service and refuses a switched user',
     () async {

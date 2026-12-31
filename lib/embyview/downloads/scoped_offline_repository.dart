@@ -253,6 +253,7 @@ class PhoneOfflineRepository extends OfflineRepository {
   invalidateAndDelete(
     String id, {
     int? expectedGeneration,
+    bool requireSynced = false,
     bool Function()? allowed,
   }) => db.transaction(() async {
     final current = await generation(id);
@@ -262,6 +263,23 @@ class PhoneOfflineRepository extends OfflineRepository {
     }
     final row = await _rawItem(id);
     if (row != null) await _claimLegacy(row);
+    if (requireSynced) {
+      // The file is shared by accounts on this server. Keep the check in
+      // the same transaction as deletion so a new recording cannot slip in.
+      final pending = db.select(db.phonePlaybackRecords)
+        ..where(
+          (t) =>
+              t.serverId.equals(serverId) &
+              t.itemId.equals(id) &
+              t.synced.equals(false),
+        )
+        ..limit(1);
+      if (row == null ||
+          !row.progressSynced ||
+          await pending.getSingleOrNull() != null) {
+        return (removed: false, row: null, containers: <DownloadedItem>[]);
+      }
+    }
     if (allowed?.call() == false)
       return (removed: false, row: null, containers: <DownloadedItem>[]);
     await _setEpoch(id, current + 1);
