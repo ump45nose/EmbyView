@@ -39,9 +39,11 @@ class _OrderedListing extends _Listing implements OrderedWallListing {
 
 class _ZoneData extends _Data implements TitleWallSource {
   _ZoneData(super.cards, {this.lookup});
+  int lookups = 0;
   final Future<void>? lookup;
   @override
   Future<WallQuery?> titleWallFor(String itemId) async {
+    lookups++;
     await lookup;
     return _query;
   }
@@ -85,7 +87,14 @@ class _Session implements PlaybackSession {
 }
 
 class _LiveSession implements PlaybackSession, PlaybackTitleControl {
-  _LiveSession(MediaCard card) : snapshot = _of(card, 1);
+  _LiveSession(MediaCard card, {List<String> queue = const [], MediaCard? next})
+      : snapshot = _of(card, 1, queue: queue, next: next);
+  int steps = 0;
+  @override
+  Future<void> playNext({bool finishCurrent = false}) async {
+    steps++;
+    if (snapshot.nextEpisode case final card?) show(card);
+  }
   final asked = <PlayTarget>[];
   final gone = <String>{};
   (String, List<String>)? queued;
@@ -99,9 +108,12 @@ class _LiveSession implements PlaybackSession, PlaybackTitleControl {
     if (!holdTitles) show(_film(int.parse(target.itemId.substring(1))));
   }
 
-  static PlaybackSnapshot _of(MediaCard card, int generation, {bool started = true}) => PlaybackSnapshot(
+  static PlaybackSnapshot _of(MediaCard card, int generation, {
+    bool started = true, List<String> queue = const [], MediaCard? next,
+  }) => PlaybackSnapshot(
     generation: generation,
-    target: PlayTarget(itemId: card.id),
+    target: PlayTarget(itemId: card.id, queueItemIds: queue),
+    nextEpisode: next,
     item: card,
     phase: PlaybackPhase.playing,
     firstFrameLatency: started ? Duration.zero : null,
@@ -352,6 +364,8 @@ void main() {
     Future<({EvShellController shell, _Data data, _LiveSession session, PlayerTitlesLogic titles})> pumpPlayer(
       WidgetTester tester, {
       int playing = 100,
+      List<String> queue = const [],
+      MediaCard? next,
       Future<void>? lookup,
       ShortcutBindings shortcuts = const ShortcutBindings.defaults(),
       CardArtwork? art,
@@ -364,7 +378,7 @@ void main() {
       final services = EmbyViewServices(
         preferences: _Preferences(), accounts: _Accounts(), sessionId: 's', data: data,
       );
-      final session = _LiveSession(_film(playing));
+      final session = _LiveSession(_film(playing), queue: queue, next: next);
       final titles = PlayerTitlesLogic(services: services);
       final shell = EvShellController(initial: const EvHomeDestination());
       await tester.pumpWidget(
@@ -401,6 +415,37 @@ void main() {
     Future<void> close(WidgetTester tester) async {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 5));
+    }
+
+    for (final direct in [true, false]) {
+      testWidgets('collection stops at its last film even with zone neighbours, direct=$direct', (tester) async {
+        final app = await pumpPlayer(tester,
+          queue: direct ? ['m100'] : ['m100', 'm120'],
+          next: direct ? null : _film(120),
+        );
+        final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await pointer.addPointer(location: const Offset(300, 300));
+        await pointer.moveTo(const Offset(320, 320));
+        await tester.pump(const Duration(milliseconds: 400));
+        if (!direct) {
+          await tester.tap(find.byKey(const Key('ev_player_next')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(app.session.snapshot.item!.id, 'm120');
+        }
+        expect((app.data as _ZoneData).lookups, 0);
+        expect(app.titles.wall, isNull);
+        expect(app.titles.opening, isFalse);
+        expect(find.byKey(const Key('ev_player_next')), findsNothing);
+        await _press(tester, LogicalKeyboardKey.keyN);
+        expect(app.shell.handleMenuAction(EvMenuAction.nextEpisode), isTrue);
+        await tester.pump();
+        expect(app.session.asked, isEmpty);
+        expect(app.session.queued, isNull);
+        expect(app.session.steps, direct ? 0 : 1);
+        await pointer.removePointer();
+        await close(tester);
+      });
     }
 
     testWidgets('N and ⇧N step through the zone of a film opened elsewhere', (tester) async {

@@ -105,18 +105,20 @@ final class CollectionLogic extends ChangeNotifier {
     }
   }
 
+  List<String> queueFrom(String id) {
+    final items = state.detail?.items ?? const <CollectionItem>[];
+    final index = items.indexWhere((item) => item.card.id == id);
+    if (index < 0) return [id];
+    return [for (final item in items.skip(index)) item.card.id];
+  }
+
   PlayTarget? primaryTarget({bool sequential = false}) {
     final d = state.detail, next = state.next;
     if (d == null || next == null) return null;
     return PlayTarget(
       itemId: next.item.card.id,
       startAt: next.item.isInProgress ? next.item.resume?.position : null,
-      queueItemIds: sequential
-          ? [
-              for (var i = next.index; i < d.items.length; i++)
-                d.items[i].card.id,
-            ]
-          : const [],
+      queueItemIds: sequential ? queueFrom(next.item.card.id) : [next.item.card.id],
     );
   }
 

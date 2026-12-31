@@ -849,6 +849,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       _adjacentLoad = null;
       _target = PlayTarget(
         itemId: id,
+        queueItemIds: _target.queueItemIds.contains(id) ? _target.queueItemIds : const [],
         seriesId: raw['SeriesId'] as String?,
         seasonId: raw['SeasonId'] as String?,
         episodeNumber: (raw['IndexNumber'] as num?)?.toInt(),

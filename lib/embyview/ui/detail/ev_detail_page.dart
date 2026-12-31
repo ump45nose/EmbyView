@@ -25,6 +25,7 @@ class EvDetailPage extends StatefulWidget {
   const EvDetailPage({
     super.key,
     required this.itemId,
+    this.collectionQueue = const [],
     this.enableAnimations = true,
     this.openVersionPopoverOnMount = false,
     this.onOpenItem,
@@ -38,6 +39,7 @@ class EvDetailPage extends StatefulWidget {
   });
 
   final String itemId;
+  final List<String> collectionQueue;
   final bool enableAnimations;
   final bool openVersionPopoverOnMount;
   final ValueChanged<String>? onOpenItem;
@@ -585,7 +587,8 @@ class _EvDetailPageState extends State<EvDetailPage> {
     bool startAiSubtitle = false,
     bool openSubtitleSearch = false,
   }) {
-    if (!startAiSubtitle && !openSubtitleSearch) return base;
+    final fromCollection = base.itemId == widget.itemId && widget.collectionQueue.isNotEmpty;
+    if (!startAiSubtitle && !openSubtitleSearch && !fromCollection) return base;
     return PlayTarget(
       itemId: base.itemId,
       startAt: base.startAt,
@@ -593,7 +596,7 @@ class _EvDetailPageState extends State<EvDetailPage> {
       seasonId: base.seasonId,
       episodeNumber: base.episodeNumber,
       mediaSourceId: base.mediaSourceId,
-      queueItemIds: base.queueItemIds,
+      queueItemIds: fromCollection ? widget.collectionQueue : base.queueItemIds,
       preferredSubtitleStreamIndex: base.preferredSubtitleStreamIndex,
       preferredSubtitleOff: base.preferredSubtitleOff,
       startAiSubtitle: startAiSubtitle || base.startAiSubtitle,

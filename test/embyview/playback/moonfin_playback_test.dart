@@ -492,7 +492,9 @@ void main() {
   test('real movie collection session advances A to B through player flow and ends without a next item', () async {
     final backend = _Backend();
     final client = _Client();
+    var now = DateTime.utc(2026);
     final manager = PlaybackManager()..setBackend(backend);
+    manager.clock = () => now;
     final native = _Native(backend);
     final adapter = MoonfinPlaybackAdapter(
       manager: manager,
@@ -523,6 +525,7 @@ void main() {
     await pumpEventQueue(times: 30);
     expect(session.snapshot.target.itemId, 'movie-b');
     expect(session.snapshot.item?.id, 'movie-b');
+    expect(session.snapshot.target.queueItemIds, ['movie-a', 'movie-b']);
     expect(session.snapshot.nextEpisode, isNull);
     expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a', 'movie-b']);
     expect(client.playbackApi.stops, hasLength(1));
@@ -532,6 +535,17 @@ void main() {
     await flow.playNext();
     expect(client.playbackApi.starts, hasLength(2));
     expect(client.playbackApi.stops, hasLength(1));
+    expect(backend.urls, hasLength(2));
+
+    backend.durations.add(const Duration(minutes: 30));
+    backend.at = const Duration(minutes: 30);
+    backend.positions.add(backend.at);
+    await pumpEventQueue(times: 10);
+    now = now.add(const Duration(minutes: 30));
+    backend.completed.add(true);
+    await pumpEventQueue(times: 40);
+    expect(client.playbackApi.starts, hasLength(2));
+    expect(client.playbackApi.stops.last['ItemId'], 'movie-b');
     expect(backend.urls, hasLength(2));
   });
 

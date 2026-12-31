@@ -159,7 +159,7 @@ abstract final class EvPlayer {
     var entered = false;
     final titles = PlayerTitlesLogic(
       services: scope?.services,
-      wall: wall ?? (target.queueItemIds.length > 1 ? null : scope?.shell.wallListing(target.itemId)),
+      wall: wall ?? (target.queueItemIds.isNotEmpty ? null : scope?.shell.wallListing(target.itemId)),
     );
     try {
       resolvedImmersion?.enterPlayer();

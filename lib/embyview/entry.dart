@@ -664,7 +664,12 @@ class _StageThreeRuntime {
 }
 
 sealed class _S4Entry { const _S4Entry(this.id); final int id; }
-final class _S4Detail extends _S4Entry { const _S4Detail(super.id, this.itemId, {this.openVersionPopover = false}); final String itemId; final bool openVersionPopover; }
+final class _S4Detail extends _S4Entry {
+  const _S4Detail(super.id, this.itemId, {this.openVersionPopover = false, this.collectionQueue = const []});
+  final String itemId;
+  final bool openVersionPopover;
+  final List<String> collectionQueue;
+}
 final class _S4Collection extends _S4Entry { const _S4Collection(super.id, this.collectionId); final String collectionId; }
 final class _S4Person extends _S4Entry { const _S4Person(super.id, this.personId, {this.name, this.roleHint, this.sourceItem}); final String personId; final String? name, roleHint; final MediaCard? sourceItem; }
 final class _S4Search extends _S4Entry { const _S4Search(super.id, {this.zoneId, this.initialQuery}); final String? zoneId, initialQuery; }
@@ -2166,14 +2171,14 @@ class _StageFourShellHostState extends State<_StageFourShellHost>
     return switch (entry) {
       _S4Detail(:final id, :final itemId, :final openVersionPopover) => EvDetailPage(
         key: ValueKey('s4_detail_${id}_$itemId'), itemId: itemId,
-        openVersionPopoverOnMount: openVersionPopover,
+        openVersionPopoverOnMount: openVersionPopover, collectionQueue: entry.collectionQueue,
         returnSlot: _detailReturns.putIfAbsent(id, EvDetailReturnSlot.new),
         onOpenItem: _openDetail, onOpenCollection: _openCollection,
         onOpenPerson: _openPerson, onOpenWall: _openWall,
         onOpenPlaySettings: () => _openSettings(section: EvSettingsSection.play)),
       _S4Collection(:final id, :final collectionId) => EvCollectionPage(
         key: ValueKey('s4_collection_${id}_$collectionId'), collectionId: collectionId,
-        onOpenItem: _openDetail),
+        onOpenFilm: (item, queue) => _pushStageFour(_S4Detail(_nextEntryId++, item, collectionQueue: queue))),
       _S4Person(:final id, :final personId, :final name, :final roleHint, :final sourceItem) => EvPersonPage(
         key: ValueKey('s4_person_${id}_$personId'), personId: personId,
         personName: name, roleHint: roleHint, sourceItem: sourceItem,

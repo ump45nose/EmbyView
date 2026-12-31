@@ -623,6 +623,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   Future<void> _stepFromBar(int delta) async {
+    if (!_canStep(delta)) return;
     // The bar's own next button leaves an episode's watched state alone.
     if (delta > 0 && !_stepsThroughTitles(delta)) return widget.session.playNext();
     _step(delta);

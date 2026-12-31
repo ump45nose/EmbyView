@@ -37,6 +37,7 @@ final class PlayerTitlesLogic extends ChangeNotifier {
   int? _place;
   int _turn = 0;
   String? _pendingId, _searchedFor, _reloadedFor;
+  bool _fixedQueue = false;
   bool _ownsOrder, _searching = false, _started = false, _disposed = false;
 
   /// Titles that did not load since the last one that did, such as files
@@ -54,7 +55,8 @@ final class PlayerTitlesLogic extends ChangeNotifier {
   bool get opening {
     final item = _item;
     final Object? data = _services?.data;
-    return wall == null &&
+    return !_fixedQueue &&
+        wall == null &&
         item?.kind == MediaKind.movie &&
         data is TitleWallSource &&
         (_searching || _searchedFor != item!.id);
@@ -75,6 +77,9 @@ final class PlayerTitlesLogic extends ChangeNotifier {
     if (_disposed || identical(session, _session)) return;
     unawaited(_changes?.cancel());
     _session = session;
+    // An explicit list without a wall belongs to the session (e.g. a
+    // collection). Its last title is a boundary, even for a one-film list.
+    _fixedQueue = _wall == null && session.snapshot.target.queueItemIds.isNotEmpty;
     _pendingId = null;
     _queued = null;
     _started = false;
@@ -203,7 +208,8 @@ final class PlayerTitlesLogic extends ChangeNotifier {
     }
     // Looking the zone up may read the whole catalogue, so the picture goes
     // first.
-    if (_place == null &&
+    if (!_fixedQueue &&
+        _place == null &&
         _wall?.state.loading != true &&
         snapshot.firstFrameLatency != null) {
       unawaited(_openZoneWall(item));
