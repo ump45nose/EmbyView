@@ -2125,6 +2125,29 @@ void main() {
     expect(find.text('外语片已自动进入学习模式 · 按 L 退出'), findsOneWidget);
   });
 
+  testWidgets('auto-entry gives the exit hint time before reporting no pair', (tester) async {
+    final session = _FakePlaybackSession(autoSnap(selected: 'en'));
+    await pumpAutoPlayer(tester, session);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('外语片已自动进入学习模式 · 按 L 退出'), findsOneWidget);
+    expect(find.text('没有可叠加的双语字幕'), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('没有可叠加的双语字幕'), findsOneWidget);
+    expect(learningBar(), findsOneWidget);
+  });
+
+  testWidgets('L exits during the hint and cancels the pending pair notice', (tester) async {
+    final session = _FakePlaybackSession(autoSnap(selected: 'en'));
+    await pumpAutoPlayer(tester, session);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    await tester.pumpAndSettle();
+    expect(learningBar(), findsNothing);
+    expect(find.text('已退出学习模式'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('没有可叠加的双语字幕'), findsNothing);
+    expect(learningBar(), findsNothing);
+  });
+
   testWidgets('subtitle selected after playback starts still auto-enters learning mode', (tester) async {
     final session = _FakePlaybackSession(autoSnap());
     await pumpAutoPlayer(tester, session);

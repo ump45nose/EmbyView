@@ -474,6 +474,7 @@ final class LearningLogic extends ChangeNotifier {
   String? _autoPairedTrackKey;
   bool _autoPairing = false;
   PlaybackTrack? _awaitingPairText;
+  Timer? _unavailablePairTimer;
   List<SubtitleTrackState> _panelTracks = const [];
 
   /// What the paired Chinese track has really delivered so far: a Chinese
@@ -627,6 +628,7 @@ final class LearningLogic extends ChangeNotifier {
   }
 
   void _resetPairedTrack() {
+    _unavailablePairTimer?.cancel();
     _autoPairing = false;
     _pairedChineseSeen = false;
     _pairedChineseAbsent = false;
@@ -1046,7 +1048,7 @@ final class LearningLogic extends ChangeNotifier {
     if (!_isForeignWithSubtitles(play)) return;
     _autoEnabledItemId = itemId;
     if (_enabled) return;
-    setEnabled(true);
+    _setEnabled(true, autoEntering: true);
     final key = _shortcutLabels[ShortcutAction.toggleLearningMode];
     _message(
       key == null ? '外语片已自动进入学习模式 · 点控制栏学习按钮退出' : '外语片已自动进入学习模式 · 按 $key 退出',
@@ -1090,7 +1092,10 @@ final class LearningLogic extends ChangeNotifier {
         f == 'sup';
   }
 
-  void _tryAutoPairBilingualTrack(PlaybackSnapshot? play) {
+  void _tryAutoPairBilingualTrack(
+    PlaybackSnapshot? play, {
+    bool autoEntering = false,
+  }) {
     if (!autoPairBilingualTrack || !_enabled || play == null) return;
     final primaryId = play.selectedSubtitleId;
     if (primaryId == null) return;
@@ -1125,12 +1130,25 @@ final class LearningLogic extends ChangeNotifier {
         _autoPairedTrackKey == pairKey &&
         _session.snapshot.selectedSubtitleId == primaryId;
     if (pick == null) {
-      // Let the mode-entry notice finish first.
-      scheduleMicrotask(() {
-        if (stillCurrent() && _session.snapshot.secondarySubtitleId == null) {
-          _message('没有可叠加的双语字幕');
-        }
-      });
+      void reportUnavailable() {
+        final current = _session.snapshot;
+        if (!stillCurrent() ||
+            current.secondarySubtitleId != null ||
+            current.phase == PlaybackPhase.ended ||
+            current.phase == PlaybackPhase.failed) return;
+        _message('没有可叠加的双语字幕');
+      }
+
+      // Auto-entry teaches the exit shortcut. A microtask would replace that
+      // toast before its first frame. Keep manual pairing feedback immediate.
+      if (autoEntering) {
+        _unavailablePairTimer = Timer(
+          const Duration(milliseconds: 3200),
+          reportUnavailable,
+        );
+      } else {
+        scheduleMicrotask(reportUnavailable);
+      }
       return;
     }
     _autoPairing = true;
@@ -1521,11 +1539,14 @@ final class LearningLogic extends ChangeNotifier {
     _notify();
   }
 
-  void setEnabled(bool value) {
+  void setEnabled(bool value) => _setEnabled(value);
+
+  void _setEnabled(bool value, {bool autoEntering = false}) {
     if (_disposed || _enabled == value) return;
     _enabled = value;
     if (!_enabled) {
       ++_epoch;
+      _unavailablePairTimer?.cancel();
       _awaitingPairText = null;
       _finishVoice(cancel: true, notify: false);
       _pendingPause = null;
@@ -1555,7 +1576,7 @@ final class LearningLogic extends ChangeNotifier {
       closeLookup(resumeIfPausedByLookup: false);
     } else {
       _autoTranslateAuthFailed = false;
-      _tryAutoPairBilingualTrack(_lastPlay);
+      _tryAutoPairBilingualTrack(_lastPlay, autoEntering: autoEntering);
       if (_maskMode == LearningMaskMode.bilingual) {
         _scheduleBilingualAutoTranslate();
       }
@@ -2520,6 +2541,7 @@ final class LearningLogic extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     ++_epoch;
+    _unavailablePairTimer?.cancel();
     _autoTranslateTimer?.cancel();
     _finishVoice(cancel: true);
     unawaited(_playSub.cancel());
