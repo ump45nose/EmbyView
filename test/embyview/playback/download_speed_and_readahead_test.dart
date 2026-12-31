@@ -226,7 +226,7 @@ void main() {
         'embyview.machine.v1': '{"downloadSpeedDisplay":"always"}',
       });
       prefs = await MachinePreferences.open();
-      expect(prefs.current.downloadSpeedDisplay, DownloadSpeedDisplayMode.always);
+      expect(prefs.current.downloadSpeedDisplay, DownloadSpeedDisplayMode.withControls);
       await prefs.close();
 
       // Unrecognized persisted value falls back safely to default (bufferingOnly).

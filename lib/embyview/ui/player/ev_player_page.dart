@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart' show Theme, Tooltip;
+import 'package:flutter/material.dart' show Theme;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:moonfin/embyview/platform_mode.dart';
@@ -235,7 +234,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   bool _openingDone = false, _pauseCardVisible = false;
   late bool _infoOverlayOpen = widget.initialInfoOpen;
   bool _appliedTargetSubtitleHints = false;
-  bool _screenLocked = false, _lockPillVisible = false, _lockPillHovered = false, _statsOpen = false;
+  bool _screenLocked = false, _lockPromptShown = false, _lockPromptHovered = false, _statsOpen = false;
   bool _scrubHovering = false, _scrubbing = false, _flashAuroraTip = false, _toastVisible = false;
   bool _autoCompareSwept = false;
   int _seekLeftNonce = 0, _seekRightNonce = 0, _compareSweepNonce = 0;
@@ -243,7 +242,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   String _toastMessage = '';
   KeyEvent? _lastHandledKeyEvent;
   EvIconData? _toastIcon;
-  Timer? _pauseTimer, _toastTimer, _auroraFlashTimer, _lockPillTimer;
+  Timer? _pauseTimer, _toastTimer, _auroraFlashTimer, _lockPromptTimer;
   DeletionMarks? _deletionMarks;
   PlayerTitlesLogic? _titles;
   late PlayTarget _openedTarget;
@@ -875,14 +874,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
 
   void _handleBarExit() {
     if (_screenLocked) {
-      _pokeLockPill();
-      final lockKey = _shortcuts.shortLabelFor(ShortcutAction.toggleScreenLock);
-      _showToast(
-        lockKey == null
-            ? '已锁定画面 · 点左侧锁解锁'
-            : '已锁定画面 · 按 $lockKey 或点左侧锁解锁',
-        icon: EvIcons.lock,
-      );
+      _pokeLockPrompt();
       return;
     }
     if (_snap.fullscreen) {
@@ -1095,26 +1087,25 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       _pauseCardVisible = false;
       _infoOverlayOpen = false;
       _compareActive = false;
-      _lockPillVisible = true;
-      _lockPillHovered = false;
-      _scheduleLockPillHide();
+      _lockPromptShown = true;
+      _lockPromptHovered = false;
+      _scheduleLockPromptHide();
       _discardPersonVisit(notify: false);
     } else {
-      _lockPillTimer?.cancel();
-      _lockPillTimer = null;
-      _lockPillVisible = false;
-      _lockPillHovered = false;
+      _lockPromptTimer?.cancel();
+      _lockPromptTimer = null;
+      _lockPromptShown = false;
+      _lockPromptHovered = false;
       _barLogic?.show();
     }
     _reclaimPlayerFocus();
-    final lockKey = _shortcuts.shortLabelFor(ShortcutAction.toggleScreenLock);
-    final unlockHint = lockKey == null
-        ? '已锁定画面 · 点左侧锁解锁'
-        : '已锁定画面 · 按 $lockKey 或点左侧锁解锁';
-    _showToast(
-      value ? unlockHint : '已解除锁定',
-      icon: value ? EvIcons.lock : EvIcons.unlock,
-    );
+    if (value) {
+      // The prompt at the bottom says it all; an older toast would compete.
+      _toastTimer?.cancel();
+      setState(() => _toastVisible = false);
+    } else {
+      _showToast('已解除锁定', icon: EvIcons.screenUnlock);
+    }
   }
 
   void _onLearningChanged() {
@@ -1360,39 +1351,39 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
 
   void _handlePointerActivity() {
     if (_screenLocked) {
-      _pokeLockPill();
+      _pokeLockPrompt();
       return;
     }
     _barLogic?.mouseMoved();
   }
 
-  void _pokeLockPill() {
+  void _pokeLockPrompt() {
     if (!_screenLocked) return;
-    if (!_lockPillVisible) setState(() => _lockPillVisible = true);
-    _scheduleLockPillHide();
+    if (!_lockPromptShown) setState(() => _lockPromptShown = true);
+    _scheduleLockPromptHide();
   }
 
-  void _scheduleLockPillHide([Duration delay = const Duration(milliseconds: 2400)]) {
-    _lockPillTimer?.cancel();
-    _lockPillTimer = Timer(delay, () {
-      _lockPillTimer = null;
-      if (mounted && _screenLocked && !_lockPillHovered && _lockPillVisible) {
-        setState(() => _lockPillVisible = false);
+  void _scheduleLockPromptHide([Duration delay = const Duration(milliseconds: 2400)]) {
+    _lockPromptTimer?.cancel();
+    _lockPromptTimer = Timer(delay, () {
+      _lockPromptTimer = null;
+      if (mounted && _screenLocked && !_lockPromptHovered && _lockPromptShown) {
+        setState(() => _lockPromptShown = false);
       }
     });
   }
 
-  void _setLockPillHovered(bool hovered) {
-    if (_lockPillHovered == hovered) return;
-    _lockPillHovered = hovered;
+  void _setLockPromptHovered(bool hovered) {
+    if (_lockPromptHovered == hovered) return;
+    _lockPromptHovered = hovered;
     if (hovered) {
-      _lockPillTimer?.cancel();
-      _lockPillTimer = null;
-      if (!_lockPillVisible) {
-        setState(() => _lockPillVisible = true);
+      _lockPromptTimer?.cancel();
+      _lockPromptTimer = null;
+      if (!_lockPromptShown) {
+        setState(() => _lockPromptShown = true);
       }
     } else {
-      _scheduleLockPillHide(const Duration(milliseconds: 1200));
+      _scheduleLockPromptHide(const Duration(milliseconds: 1200));
     }
   }
 
@@ -2278,7 +2269,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     EvPlayer.unregisterActivePlayer(_menuDelegate);
     _learningLogic?.removeListener(_onLearningChanged);
     _learningLogic?.dispose();
-    _pauseTimer?.cancel(); _toastTimer?.cancel(); _auroraFlashTimer?.cancel(); _lockPillTimer?.cancel();
+    _pauseTimer?.cancel(); _toastTimer?.cancel(); _auroraFlashTimer?.cancel(); _lockPromptTimer?.cancel();
     unawaited(_barSub?.cancel());
     unawaited(_barLogic?.dispose());
     unawaited(_sessionSub?.cancel());
@@ -2337,9 +2328,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final effectivePreview = _barState.previewPosition ?? widget.initialPreviewPosition;
     final downloadSpeedDisplay =
         _resolvePreferences(EvScope.maybeOf(context)?.services)().downloadSpeedDisplay;
-    final showCollapsedSpeedZone =
-        !showControls && openingDone && !creditsActive && !isLocked &&
-        downloadSpeedDisplay == DownloadSpeedDisplayMode.always;
+    final hasSpeedPill =
+        openingDone && !creditsActive && !isLocked &&
+        downloadSpeedDisplay == DownloadSpeedDisplayMode.withControls;
     final showBufferingZone = openingDone && !creditsActive;
     final statsPopoverOpen = _statsOpen && openingDone && !creditsActive && !isLocked;
     final origSize = _snap.anime4k.originalSize;
@@ -2348,6 +2339,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         : 16 / 9;
 
     final sheetActive = _sheetActive, popoverActive = _popoverActive, showPauseInfo = _showPauseInfo;
+    final lockLayerActive = isLocked && openingDone && !creditsActive && !failed;
+    final lockPromptVisible = lockLayerActive && (_lockPromptShown || _lockPromptHovered);
     final drawerSubtitleBottom = sheetActive
         ? EvPlayerBottomSheet.subtitleBottomOffset(
             scale,
@@ -2355,7 +2348,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
             scale.size.height,
             hasMultiSeason: (_flowState?.seasons.length ?? 0) > 1,
           )
-        : null;
+        : (lockPromptVisible ? _EvLockPrompt.subtitleBottomOffset(scale) : null);
     if (widget.onChromeLayoutChanged != null) {
       final panelVisible = _panelOpen && !creditsActive && !isLocked;
       final creditsCardVisible = creditsActive && !failed;
@@ -2412,7 +2405,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         !sheetActive &&
         !popoverActive &&
         !_barState.hasOpenThing &&
-        !(isLocked && (_lockPillVisible || _lockPillHovered)) &&
+        !lockPromptVisible &&
         _personVisit == null &&
         !_notebookOpen;
 
@@ -2433,6 +2426,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                       child: videoFrame,
                     ),
             ),
+            // Under the subtitles, which move up over the shaded part.
+            if (lockLayerActive) _EvLockScrim(visible: lockPromptVisible),
             if (!failed && !(_learningEnabled && (_learnState?.hasCues ?? false)))
               ValueListenableBuilder<PlaybackSnapshot>(
                 valueListenable: _snapNotifier,
@@ -2502,21 +2497,21 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                     ? null
                     : () => _openPanelTab('learn'),
               ),
-            if (isLocked && openingDone && !creditsActive && !failed)
-              _EvLockPill(
-                visible: _lockPillVisible || _lockPillHovered,
+            if (lockLayerActive)
+              _EvLockPrompt(
+                visible: lockPromptVisible,
                 shortcuts: _shortcuts,
-                onHoverZoneChanged: _setLockPillHovered,
+                onHoverZoneChanged: _setLockPromptHovered,
                 onUnlock: () => _setScreenLocked(false),
               ),
-            if (showCollapsedSpeedZone)
+            if (hasSpeedPill)
               Positioned.fill(
                 child: ValueListenableBuilder<PlaybackSnapshot>(
                   valueListenable: _snapNotifier,
                   builder: (_, liveSnap, _) => EvSustainedBuffering(
                     buffering: liveSnap.phase == PlaybackPhase.buffering,
-                    builder: (_, stalled) => EvCollapsedDownloadSpeedPill(
-                    visible: !stalled,
+                    builder: (_, stalled) => EvDownloadSpeedPill(
+                    visible: showControls && !stalled,
                     bytesPerSec: liveSnap.downloadSpeedBytesPerSec,
                     phase: liveSnap.phase,
                     panelOpen: _panelOpen,
@@ -2681,7 +2676,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                             visible: stalled,
                             displayMode: downloadSpeedDisplay,
                             bytesPerSec: liveSnap.downloadSpeedBytesPerSec,
-                            toastVisible: _toastVisible,
+                            panelOpen: _panelOpen,
                           ),
                         ),
                       )
@@ -2689,7 +2684,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                         visible: false,
                         displayMode: downloadSpeedDisplay,
                         bytesPerSec: _snap.downloadSpeedBytesPerSec,
-                        toastVisible: _toastVisible,
+                        panelOpen: _panelOpen,
                       ),
               ),
             Positioned.fill(
@@ -2974,11 +2969,51 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       );
 }
 
-/// Top-right translucent glass `已锁定` pill shown when screen lock is active.
-/// Appears briefly on lock, on pointer movement, or when hovering near the
-/// top-right corner, and hides completely (opacity 0.0) while idle.
-class _EvLockPill extends StatefulWidget {
-  const _EvLockPill({
+/// Shades the bottom of the picture behind [_EvLockPrompt]. A layer of its own,
+/// so the subtitles stay above it.
+class _EvLockScrim extends StatelessWidget {
+  const _EvLockScrim({required this.visible});
+
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: EvScale.of(context).rem(28.75),
+    child: IgnorePointer(
+      child: AnimatedOpacity(
+        key: const Key('ev_lock_scrim_opacity'),
+        opacity: visible ? 1.0 : 0.0,
+        duration: Duration(milliseconds: visible ? 240 : 400),
+        curve: Curves.ease,
+        child: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0x0006070A),
+                Color(0x2E06070A),
+                Color(0x9E06070A),
+                Color(0xD606070A),
+                Color(0xEB06070A),
+              ],
+              stops: [0, 0.16, 0.42, 0.7, 1],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// The one prompt of a locked picture: a big lock, what happened, and the button
+/// that undoes it, across the bottom. Appears on lock, on pointer movement, or
+/// while the button is hovered, and hides completely (opacity 0.0) while idle.
+class _EvLockPrompt extends StatefulWidget {
+  const _EvLockPrompt({
     required this.visible,
     required this.shortcuts,
     required this.onHoverZoneChanged,
@@ -2990,116 +3025,112 @@ class _EvLockPill extends StatefulWidget {
   final ValueChanged<bool> onHoverZoneChanged;
   final VoidCallback onUnlock;
 
+  /// Where the subtitles sit while the prompt shows: just above the lock.
+  static double subtitleBottomOffset(EvScale s) => s.rem(17.5);
+
   @override
-  State<_EvLockPill> createState() => _EvLockPillState();
+  State<_EvLockPrompt> createState() => _EvLockPromptState();
 }
 
-class _EvLockPillState extends State<_EvLockPill> {
-  bool _pillHovered = false;
+class _EvLockPromptState extends State<_EvLockPrompt> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
     final pal = EvPanelPalette.of(t);
-    final showPill = widget.visible || _pillHovered;
-    final tip = widget.shortcuts.tooltipDotKey('解锁画面', ShortcutAction.toggleScreenLock);
-    final pillRadius = BorderRadius.circular(999);
+    final key = widget.shortcuts.shortLabelFor(ShortcutAction.toggleScreenLock);
 
-    return Positioned(
-      key: const Key('ev_lock_top_bar'),
-      right: 0,
-      top: 0,
-      child: MouseRegion(
-        key: const Key('ev_lock_unlock_zone'),
-        hitTestBehavior: HitTestBehavior.translucent,
-        onEnter: (_) => widget.onHoverZoneChanged(true),
-        onExit: (_) {
-          if (_pillHovered) setState(() => _pillHovered = false);
-          widget.onHoverZoneChanged(false);
-        },
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(s.rem(3.0), s.rem(1.25), s.rem(1.5), s.rem(2.5)),
-          child: IgnorePointer(
-            ignoring: !showPill,
-            child: AnimatedOpacity(
-              key: const Key('ev_lock_unlock_opacity'),
-              opacity: showPill ? 1.0 : 0.0,
-              duration: Duration(milliseconds: showPill ? 200 : 400),
-              curve: Curves.ease,
-              child: Tooltip(
-                message: tip,
-                waitDuration: const Duration(milliseconds: 350),
-                preferBelow: true,
-                verticalOffset: s.rem(1.6),
-                padding: EdgeInsets.symmetric(horizontal: s.rem(0.65), vertical: s.rem(0.4)),
-                decoration: BoxDecoration(
-                  color: const Color.fromRGBO(20, 20, 24, 0.94),
-                  borderRadius: BorderRadius.circular(s.rem(0.5)),
-                ),
-                textStyle: t.bodyStyle(s.rem(0.8125), fontWeight: FontWeight.w500, color: const Color(0xFFF5F5F7)),
-                child: Semantics(
-                  button: true,
-                  label: tip,
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    onEnter: (_) {
-                      setState(() => _pillHovered = true);
-                      widget.onHoverZoneChanged(true);
-                    },
-                    onExit: (_) => setState(() => _pillHovered = false),
-                    child: GestureDetector(
-                      key: const Key('ev_lock_unlock'),
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onUnlock,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: pillRadius,
-                        ),
-                        child: ClipRRect(
-                          borderRadius: pillRadius,
-                          child: BackdropFilter(
-                            filter: ui.ImageFilter.blur(sigmaX: pal.blurSigma, sigmaY: pal.blurSigma),
-                            child: Container(
-                              height: s.rem(2.5),
-                              padding: EdgeInsets.symmetric(horizontal: s.rem(1.0)),
-                              decoration: BoxDecoration(
-                                color: _pillHovered ? pal.glassHoverBg : pal.glassBg,
-                                borderRadius: pillRadius,
-                                border: Border.all(
-                                  color: const Color.fromRGBO(255, 255, 255, 0.14),
-                                  width: 1,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                spacing: s.rem(0.55),
-                                children: [
-                                  EvIcon(
-                                    _pillHovered ? EvIcons.unlock : EvIcons.lock,
-                                    size: s.rem(1.1),
-                                    color: pal.ink,
-                                    forcePaper: false,
-                                  ),
-                                  Text(
-                                    '已锁定',
-                                    style: t.bodyStyle(
-                                      s.rem(0.875),
-                                      fontWeight: FontWeight.w500,
-                                      color: pal.ink,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
+    final button = MouseRegion(
+      key: const Key('ev_lock_unlock_zone'),
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) {
+        setState(() => _hovered = true);
+        widget.onHoverZoneChanged(true);
+      },
+      onExit: (_) {
+        setState(() => _hovered = false);
+        widget.onHoverZoneChanged(false);
+      },
+      child: Semantics(
+        button: true,
+        label: '解锁画面',
+        excludeSemantics: true,
+        child: GestureDetector(
+          key: const Key('ev_lock_unlock'),
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onUnlock,
+          child: AnimatedScale(
+            scale: _hovered ? 1.04 : 1.0,
+            duration: const Duration(milliseconds: 300),
+            curve: EvCurves.spring,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              height: s.rem(3.75),
+              padding: EdgeInsets.symmetric(horizontal: s.rem(2.125)),
+              decoration: BoxDecoration(
+                color: _hovered ? pal.playBtnHoverBg : pal.playBtnBg,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: s.rem(0.75),
+                children: [
+                  Text(
+                    '解锁',
+                    style: t.bodyStyle(s.font(1.3125), fontWeight: FontWeight.w600, color: pal.playBtnFg),
+                  ),
+                  if (key != null)
+                    Container(
+                      padding: EdgeInsets.symmetric(horizontal: s.rem(0.5), vertical: s.rem(0.0625)),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: pal.playBtnFg.withValues(alpha: 0.3), width: 1.5),
+                        borderRadius: BorderRadius.circular(s.rem(0.4375)),
+                      ),
+                      child: Text(
+                        key,
+                        style: t.bodyStyle(s.font(0.9375), fontWeight: FontWeight.w600, color: pal.playBtnFg),
                       ),
                     ),
-                  ),
-                ),
+                ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+
+    return Positioned(
+      key: const Key('ev_lock_layer'),
+      left: 0,
+      right: 0,
+      bottom: s.rem(3.5),
+      child: IgnorePointer(
+        ignoring: !widget.visible,
+        child: AnimatedOpacity(
+          key: const Key('ev_lock_unlock_opacity'),
+          opacity: widget.visible ? 1.0 : 0.0,
+          duration: Duration(milliseconds: widget.visible ? 240 : 400),
+          curve: Curves.ease,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Opens under the pointer to show what the button does.
+              EvIcon(
+                _hovered ? EvIcons.screenUnlock : EvIcons.screenLock,
+                size: s.rem(4.25),
+                color: pal.ink,
+                forcePaper: false,
+              ),
+              SizedBox(height: s.rem(0.5)),
+              Text(
+                '画面已锁定',
+                style: t.bodyStyle(s.font(2.125), fontWeight: FontWeight.w600, color: pal.ink, height: 1.3),
+              ),
+              SizedBox(height: s.rem(1.5)),
+              button,
+            ],
           ),
         ),
       ),

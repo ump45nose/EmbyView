@@ -82,12 +82,11 @@ class EvDownloadSpeedReadout extends StatelessWidget {
   }
 }
 
-/// Top-right compact floating download-speed pill displayed when the OSD
-/// control bar is collapsed and `DownloadSpeedDisplayMode.always` is active.
-/// Rests at subtle opacity (0.78) and rises to 1.0 on hover; tapping toggles
-/// the playback statistics popover.
-class EvCollapsedDownloadSpeedPill extends StatefulWidget {
-  const EvCollapsedDownloadSpeedPill({
+/// Top-right download-speed pill that comes and goes with the control bar when
+/// `DownloadSpeedDisplayMode.withControls` is active. Tapping toggles the
+/// playback statistics popover.
+class EvDownloadSpeedPill extends StatefulWidget {
+  const EvDownloadSpeedPill({
     super.key,
     required this.visible,
     required this.bytesPerSec,
@@ -103,12 +102,12 @@ class EvCollapsedDownloadSpeedPill extends StatefulWidget {
   final VoidCallback? onTap;
 
   @override
-  State<EvCollapsedDownloadSpeedPill> createState() =>
-      _EvCollapsedDownloadSpeedPillState();
+  State<EvDownloadSpeedPill> createState() =>
+      _EvDownloadSpeedPillState();
 }
 
-class _EvCollapsedDownloadSpeedPillState
-    extends State<EvCollapsedDownloadSpeedPill> {
+class _EvDownloadSpeedPillState
+    extends State<EvDownloadSpeedPill> {
   bool _hovered = false;
 
   @override
@@ -171,7 +170,7 @@ class _EvCollapsedDownloadSpeedPillState
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        key: const Key('ev_player_collapsed_speed_pill'),
+        key: const Key('ev_player_speed_pill'),
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: pill,
@@ -208,14 +207,15 @@ class _EvCollapsedDownloadSpeedPillState
         duration: const Duration(milliseconds: 350),
         curve: const Cubic(0.2, 0.8, 0.2, 1.0),
         padding: EdgeInsets.only(
-          top: s.rem(1.25),
+          // Level with the round back button across the top bar.
+          top: s.rem(1.5625),
           right: (widget.panelOpen ? s.rem(29.0) : 0.0) + s.rem(1.5),
         ),
         child: IgnorePointer(
           ignoring: !show,
           child: AnimatedOpacity(
-            key: const Key('ev_player_collapsed_speed_opacity'),
-            opacity: show ? (_hovered ? 1.0 : 0.78) : 0.0,
+            key: const Key('ev_player_speed_opacity'),
+            opacity: show ? 1.0 : 0.0,
             duration: Duration(milliseconds: show ? 220 : 280),
             curve: Curves.ease,
             child: Semantics(
@@ -280,21 +280,25 @@ class _EvSustainedBufferingState extends State<EvSustainedBuffering> {
   Widget build(BuildContext context) => widget.builder(context, _sustained);
 }
 
-/// Top-center mid-playback buffering pill reusing `EvPlayerToast` placement and
-/// dual-theme frosted glass / paper styling.
+/// Mid-playback stall: a white ring at the center of the visible picture with a
+/// line under it, the same as on the phone. On desktop the ring and the line carry
+/// their own soft shadow, so nothing covers the picture; TV keeps the solid base
+/// its overlays use.
 class EvBufferingPill extends StatefulWidget {
   const EvBufferingPill({
     super.key,
     required this.visible,
     required this.displayMode,
     this.bytesPerSec,
-    this.toastVisible = false,
+    this.panelOpen = false,
   });
 
   final bool visible;
   final DownloadSpeedDisplayMode displayMode;
   final int? bytesPerSec;
-  final bool toastVisible;
+
+  /// The side panel covers part of the picture; the ring centers on the rest.
+  final bool panelOpen;
 
   @override
   State<EvBufferingPill> createState() => _EvBufferingPillState();
@@ -351,96 +355,95 @@ class _EvBufferingPillState extends State<EvBufferingPill>
         ? null
         : evFormatDownloadSpeed(widget.bytesPerSec);
     final message = speedLabel != null ? '正在缓冲 · $speedLabel' : '正在缓冲';
-    final cardRadius = BorderRadius.circular(scale.rem(1.125));
+    final ringSize = scale.rem(scale.isBig ? 2.5 : 3.25);
 
-    final surfaceInner = DecoratedBox(
-      decoration: BoxDecoration(
-        color: scale.isBig ? const Color(0xF51A1A1F) : const Color(0x7528282E),
-        borderRadius: cardRadius,
-        border: Border.all(color: pal.glassBorder, width: 1),
-      ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: scale.rem(1.25),
-          vertical: scale.rem(0.95),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: scale.rem(1.85),
-              height: scale.rem(1.85),
-              child: AnimatedBuilder(
-                animation: _spinCtrl,
-                builder: (_, _) => CustomPaint(
-                  painter: _BufferingArcPainter(
-                    progress: _spinCtrl.value,
-                    trackColor: pal.line,
-                    arcColor: pal.accent,
-                  ),
-                ),
+    final ring = SizedBox.square(
+      key: const Key('ev_player_buffering_ring'),
+      dimension: ringSize,
+      child: AnimatedBuilder(
+        animation: _spinCtrl,
+        builder: (_, _) =>
+            CustomPaint(
+              painter: _BufferingArcPainter(
+                progress: _spinCtrl.value,
+                shadow: !scale.isBig,
               ),
             ),
-            SizedBox(height: scale.rem(0.55)),
-            Text(
-              message,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-              style: theme
-                  .bodyStyle(
-                    scale.font(0.875),
-                    fontWeight: FontWeight.w500,
-                    color: pal.ink,
-                  )
-                  .copyWith(fontFeatures: _kTabular),
+      ),
+    );
+    final label = Text(
+      message,
+      maxLines: 1,
+      softWrap: false,
+      style: theme
+          .bodyStyle(
+            scale.font(0.9375),
+            fontWeight: FontWeight.w500,
+            color: pal.ink,
+          )
+          .copyWith(
+            fontFeatures: _kTabular,
+            shadows: scale.isBig
+                ? null
+                : const [
+                    Shadow(blurRadius: 3, color: Color(0x99000000)),
+                    Shadow(blurRadius: 12, color: Color(0x80000000)),
+                  ],
+          ),
+    );
+
+    final Widget surface;
+    if (scale.isBig) {
+      surface = DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xF51A1A1F),
+          borderRadius: BorderRadius.circular(scale.rem(1.125)),
+          border: Border.all(color: pal.glassBorder, width: 1),
+          boxShadow: pal.softShadow(scale),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: scale.rem(1.75),
+            vertical: scale.rem(1.25),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [ring, SizedBox(height: scale.rem(0.75)), label],
+          ),
+        ),
+      );
+    } else {
+      // The ring itself sits at the center; the line hangs below it.
+      final area = scale.rem(18);
+      surface = SizedBox.square(
+        dimension: area,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ring,
+            Positioned(
+              top: (area + ringSize) / 2 + scale.rem(0.875),
+              child: label,
             ),
           ],
         ),
-      ),
-    );
-    final surface = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: cardRadius,
-        boxShadow: pal.softShadow(scale),
-      ),
-      child: scale.isBig
-          ? surfaceInner
-          : ClipRRect(
-              borderRadius: cardRadius,
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(
-                  sigmaX: pal.blurSigma,
-                  sigmaY: pal.blurSigma,
-                ),
-                child: surfaceInner,
-              ),
-            ),
-    );
+      );
+    }
 
     return IgnorePointer(
-      child: Align(
-        alignment: Alignment.center,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: math.max(0.0, scale.size.width - scale.gutter * 2),
-          ),
+      child: AnimatedPadding(
+        duration: const Duration(milliseconds: 350),
+        curve: const Cubic(0.2, 0.8, 0.2, 1.0),
+        padding: EdgeInsets.only(
+          right: widget.panelOpen ? scale.rem(scale.isBig ? 23.0 : 29.0) : 0,
+        ),
+        child: Center(
           child: AnimatedOpacity(
             key: const Key('ev_player_buffering_opacity'),
             opacity: widget.visible ? 1.0 : 0.0,
             duration: const Duration(milliseconds: 240),
             curve: EvCurves.soft,
-            child: AnimatedContainer(
-              key: const Key('ev_player_buffering_pill'),
-              duration: const Duration(milliseconds: 240),
-              curve: const Cubic(0.2, 0.8, 0.2, 1.0),
-              transform: widget.visible
-                  ? Matrix4.identity()
-                  : Matrix4.diagonal3Values(0.94, 0.94, 1.0),
-              transformAlignment: Alignment.center,
-              child: surface,
-            ),
+            child: surface,
           ),
         ),
       ),
@@ -449,41 +452,42 @@ class _EvBufferingPillState extends State<EvBufferingPill>
 }
 
 class _BufferingArcPainter extends CustomPainter {
-  const _BufferingArcPainter({
-    required this.progress,
-    required this.trackColor,
-    required this.arcColor,
-  });
+  const _BufferingArcPainter({required this.progress, required this.shadow});
 
   final double progress;
-  final Color trackColor;
-  final Color arcColor;
+  final bool shadow;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final stroke = math.max(1.5, size.shortestSide * 0.12);
-    final rect = Offset.zero & size;
-    final deflated = rect.deflate(stroke / 2);
-    final trackPaint = Paint()
-      ..color = trackColor
+    final stroke = size.shortestSide * 0.075;
+    final rect = (Offset.zero & size).deflate(stroke / 2);
+    if (shadow) {
+      canvas.drawOval(
+        rect,
+        Paint()
+          ..color = const Color(0x73000000)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke * 1.5
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, stroke * 1.5),
+      );
+    }
+    final paint = Paint()
+      ..color = const Color(0x4DFFFFFF)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
-      ..isAntiAlias = true;
-    canvas.drawOval(deflated, trackPaint);
-
-    final arcPaint = Paint()
-      ..color = arcColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
-    final startAngle = progress * math.pi * 2 - math.pi / 2;
-    canvas.drawArc(deflated, startAngle, math.pi * 0.85, false, arcPaint);
+      ..strokeWidth = stroke;
+    canvas.drawOval(rect, paint);
+    canvas.drawArc(
+      rect,
+      (progress * 2 - 0.5) * math.pi,
+      math.pi * 0.55,
+      false,
+      paint
+        ..color = const Color(0xFFFFFFFF)
+        ..strokeCap = StrokeCap.round,
+    );
   }
 
   @override
   bool shouldRepaint(_BufferingArcPainter oldDelegate) =>
-      oldDelegate.progress != progress ||
-      oldDelegate.trackColor != trackColor ||
-      oldDelegate.arcColor != arcColor;
+      oldDelegate.progress != progress || oldDelegate.shadow != shadow;
 }

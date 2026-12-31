@@ -584,7 +584,10 @@ class MachinePreferences implements EmbyViewPreferences {
       // Missing/unknown values use the current default; stored modes are preserved.
       downloadSpeedDisplay: _enum(
         DownloadSpeedDisplayMode.values,
-        p['downloadSpeedDisplay'],
+        // 'always' (up to build 30000248) showed it over the bare picture.
+        p['downloadSpeedDisplay'] == 'always'
+            ? DownloadSpeedDisplayMode.withControls.name
+            : p['downloadSpeedDisplay'],
         d.downloadSpeedDisplay,
       ),
       videoZoomMode: _enum(VideoZoomMode.values, p['videoZoomMode'], d.videoZoomMode),

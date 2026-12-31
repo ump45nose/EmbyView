@@ -420,7 +420,7 @@ class _EvPlayerControlsState extends State<EvPlayerControls>
             child: _RoundBtn(
               key: const Key('ev_player_lock'),
               size: s.rem(3.0),
-              icon: EvIcons.lock,
+              icon: EvIcons.screenLock,
               iconSize: s.rem(1.375),
               label: '锁定画面',
               tooltip: sc.tooltipDotKey('锁定画面', ShortcutAction.toggleScreenLock),

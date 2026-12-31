@@ -40,6 +40,9 @@ abstract final class EvIcons {
   static const next = EvIconData('next', 'solid_next', solid: true);
   static const more = EvIconData('more', 'solid_more', solid: true);
   static const star = EvIconData('star', 'solid_star', solid: true);
+  // The player's screen lock, the same shape as on the phone.
+  static const screenLock = EvIconData('screen_lock', 'solid_screen_lock', solid: true);
+  static const screenUnlock = EvIconData('screen_unlock', 'solid_screen_unlock', solid: true);
 
   // Actions, player & settings
   static const plus = EvIconData('plus', 'p 12,4.5 12,19.5 | p 4.5,12 19.5,12', cinemaStrokeWidth: 2.3);
@@ -198,7 +201,7 @@ abstract final class EvIcons {
   /// Complete catalog of every defined icon.
   static const List<EvIconData> all = [
     navHome, navAnime, navMovie, navTv, navDoc, navBox, navSearch,
-    play, pause, prev, next, more, star, plus, check, left, right, down, x,
+    play, pause, prev, next, more, star, screenLock, screenUnlock, plus, check, left, right, down, x,
     search, sort, filter, sortTitle, calendar, ratingStar, arrowUp, arrowDown, tag, sun, spark, aisub, cc, audio, image, chapters, vol, mute,
     back10, fwd10, pip, full, gear, users, person, film, wave, key, info,
     shuffle, grid, eps, ok, a4k, learn, repeat, endpause, mask, warn, retry, list,

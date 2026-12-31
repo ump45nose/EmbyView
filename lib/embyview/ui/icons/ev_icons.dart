@@ -180,8 +180,44 @@ class EvIconPainter extends CustomPainter {
         }
       case 'solid_star':
         canvas.drawPath(_solidStarPath, p);
+      case 'solid_screen_lock':
+        _paintScreenLock(canvas, p, open: false);
+      case 'solid_screen_unlock':
+        _paintScreenLock(canvas, p, open: true);
     }
   }
+
+  static void _paintScreenLock(Canvas canvas, Paint fill, {required bool open}) {
+    canvas.save();
+    if (open) {
+      canvas
+        ..translate(7.6, 8.8)
+        ..rotate(-10 * math.pi / 180)
+        ..translate(-7.6, -11);
+    }
+    final shackle = Path()
+      ..moveTo(7.6, 12)
+      ..lineTo(7.6, 7.9)
+      ..arcToPoint(const Offset(16.4, 7.9), radius: const Radius.circular(4.4))
+      ..relativeLineTo(0, open ? 1.5 : 3.1);
+    canvas
+      ..drawPath(
+        shackle,
+        Paint()
+          ..color = fill.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.9
+          ..strokeCap = StrokeCap.round
+          ..isAntiAlias = true,
+      )
+      ..restore()
+      ..drawPath(_lockBodyPath, fill);
+  }
+
+  static final Path _lockBodyPath = Path()
+    ..fillType = PathFillType.evenOdd
+    ..addRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(4.9, 10.6, 14.2, 10), const Radius.circular(2.8)))
+    ..addRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(11.05, 13.45, 1.9, 4.3), const Radius.circular(0.95)));
 
   static final Path _solidPlayPath = Path()
     ..moveTo(7, 4.8)..lineTo(7, 19.2)..cubicTo(7, 20.0, 7.9, 20.5, 8.6, 20.1)

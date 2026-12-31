@@ -355,7 +355,7 @@ void main() {
           hideUnwatchedOverview: false,
           preResolve115: false,
           readAheadBytes: 64 * 1024 * 1024,
-          downloadSpeedDisplay: DownloadSpeedDisplayMode.always,
+          downloadSpeedDisplay: DownloadSpeedDisplayMode.withControls,
           autoPlayNext: false,
           frameRateMode: FrameRateMode.auto,
           defaultVersionRule: DefaultVersionRule.smallestSize,
@@ -390,7 +390,7 @@ void main() {
       expect(saved.hideUnwatchedOverview, false);
       expect(saved.preResolve115, false);
       expect(saved.readAheadBytes, 64 * 1024 * 1024);
-      expect(saved.downloadSpeedDisplay, DownloadSpeedDisplayMode.always);
+      expect(saved.downloadSpeedDisplay, DownloadSpeedDisplayMode.withControls);
       expect(saved.autoPlayNext, false);
       expect(saved.frameRateMode, FrameRateMode.auto);
       expect(saved.defaultVersionRule, DefaultVersionRule.smallestSize);

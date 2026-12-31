@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ConnectionState, Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
@@ -205,68 +205,15 @@ void main() {
     });
   });
 
-  group('EvPlayerPage collapsed speed pill & buffering pill', () {
-    testWidgets('EvCollapsedDownloadSpeedPill rests at 0.78 opacity, rises to 1.0 on hover, and triggers onTap', (
-      tester,
-    ) async {
-      await tester.binding.setSurfaceSize(const Size(1440, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      var tapped = 0;
-
-      await tester.pumpWidget(
-        _shell(
-          EvCollapsedDownloadSpeedPill(
-            visible: true,
-            bytesPerSec: (18.4 * 1024 * 1024).round(),
-            phase: PlaybackPhase.playing,
-            onTap: () => tapped++,
-          ),
-        ),
-      );
-      await tester.pump();
-
-      final pill = find.byKey(const Key('ev_player_collapsed_speed_pill'));
-      expect(pill, findsOneWidget);
-      expect(find.text('18.4 MB/s'), findsOneWidget);
-      expect(
-        tester
-            .widget<AnimatedOpacity>(
-              find.byKey(const Key('ev_player_collapsed_speed_opacity')),
-            )
-            .opacity,
-        closeTo(0.78, 0.01),
-      );
-
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer();
-      await mouse.moveTo(tester.getCenter(pill));
-      await tester.pump();
-      expect(
-        tester
-            .widget<AnimatedOpacity>(
-              find.byKey(const Key('ev_player_collapsed_speed_opacity')),
-            )
-            .opacity,
-        1.0,
-      );
-      await mouse.removePointer();
-
-      await tester.tap(pill);
-      await tester.pump();
-      expect(tapped, 1);
-    });
-
-    testWidgets('shows collapsed top-right speed pill when OSD hides and suppresses duplicate during buffering', (
+  group('EvPlayerPage speed pill & buffering ring', () {
+    testWidgets('speed pill comes and goes with the control bar and gives way to the stall ring', (
       tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(1440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       final session = _FakeSession(
-        _snap(
-          phase: PlaybackPhase.playing,
-          downloadSpeedBytesPerSec: (18.4 * 1024 * 1024).round(),
-        ),
+        _snap(downloadSpeedBytesPerSec: (18.4 * 1024 * 1024).round()),
       );
       addTearDown(session.close);
 
@@ -275,24 +222,26 @@ void main() {
           EvPlayerPage(
             session: session,
             preferences: () => const LocalPreferences(
-              downloadSpeedDisplay: DownloadSpeedDisplayMode.always,
+              downloadSpeedDisplay: DownloadSpeedDisplayMode.withControls,
             ),
           ),
         ),
       );
-      // Let opening finish and OSD auto-hide after idle timer.
+      double opacity(String key) =>
+          tester.widget<AnimatedOpacity>(find.byKey(Key(key))).opacity;
+
+      // Bare picture: no speed.
       await tester.pump(const Duration(seconds: 5));
       await tester.pump(const Duration(milliseconds: 400));
+      expect(opacity('ev_player_speed_opacity'), 0.0);
 
-      final collapsedPill = find.byKey(const Key('ev_player_collapsed_speed_pill'));
-      expect(collapsedPill, findsOneWidget);
-      final opacityWidget = tester.widget<AnimatedOpacity>(
-        find.byKey(const Key('ev_player_collapsed_speed_opacity')),
-      );
-      expect(opacityWidget.opacity, closeTo(0.78, 0.01));
+      // Control bar up: speed in the corner, and it opens the statistics.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(opacity('ev_player_speed_opacity'), 1.0);
+      expect(find.text('18.4 MB/s'), findsOneWidget);
 
-      // Transition to buffering while OSD is collapsed:
-      // collapsed top-right pill hides (opacity 0), top-center buffering pill shows speed.
       session.emit(
         _snap(
           phase: PlaybackPhase.buffering,
@@ -301,22 +250,53 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      double opacity(String key) => tester.widget<AnimatedOpacity>(find.byKey(Key(key))).opacity;
-      // A skip pauses this long; neither pill may flash.
-      expect(opacity('ev_player_collapsed_speed_opacity'), closeTo(0.78, 0.01));
+      // A skip pauses this long; neither may flash.
+      expect(opacity('ev_player_speed_opacity'), 1.0);
       expect(opacity('ev_player_buffering_opacity'), 0.0);
+
       await tester.pump(const Duration(milliseconds: 200));
-
-      final collapsedWhenBuffering = tester.widget<AnimatedOpacity>(
-        find.byKey(const Key('ev_player_collapsed_speed_opacity')),
-      );
-      expect(collapsedWhenBuffering.opacity, 0.0);
-
-      final bufferingOpacity = tester.widget<AnimatedOpacity>(
-        find.byKey(const Key('ev_player_buffering_opacity')),
-      );
-      expect(bufferingOpacity.opacity, 1.0);
+      expect(opacity('ev_player_speed_opacity'), 0.0);
+      expect(opacity('ev_player_buffering_opacity'), 1.0);
       expect(find.text('正在缓冲 · 680 KB/s'), findsOneWidget);
+      expect(
+        tester.getCenter(find.byKey(const Key('ev_player_buffering_ring'))),
+        const Offset(720, 450),
+      );
+
+      session.emit(
+        _snap(downloadSpeedBytesPerSec: (18.4 * 1024 * 1024).round()),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(const Key('ev_player_speed_pill')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('下载速度'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('stall ring centers on the picture beside an open side panel', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        _shell(
+          const EvBufferingPill(
+            visible: true,
+            displayMode: DownloadSpeedDisplayMode.bufferingOnly,
+            bytesPerSec: 680 * 1024,
+            panelOpen: true,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      final center = tester.getCenter(
+        find.byKey(const Key('ev_player_buffering_ring')),
+      );
+      expect(center.dx, lessThan(600));
+      expect(center.dy, 450);
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('hides speed on buffering pill when downloadSpeedDisplay is off', (
@@ -355,7 +335,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byKey(const Key('ev_player_speed_pill')), findsNothing);
-      expect(find.byKey(const Key('ev_player_collapsed_speed_pill')), findsNothing);
       expect(find.text('正在缓冲'), findsOneWidget);
       expect(find.textContaining('680 KB/s'), findsNothing);
     });
@@ -385,10 +364,10 @@ void main() {
 
       expect(find.text('预读缓存'), findsOneWidget);
       expect(find.text('下载速度'), findsOneWidget);
-      expect(find.text('在播放画面显示实时下载速度'), findsOneWidget);
+      expect(find.text('播放时在什么时候显示实时下载速度'), findsOneWidget);
       expect(find.byKey(const Key('ev_speed_display_off')), findsOneWidget);
       expect(find.byKey(const Key('ev_speed_display_buffering')), findsOneWidget);
-      expect(find.byKey(const Key('ev_speed_display_always')), findsOneWidget);
+      expect(find.byKey(const Key('ev_speed_display_with_controls')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('ev_speed_display_buffering')));
       await tester.pump();
