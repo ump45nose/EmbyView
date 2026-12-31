@@ -1064,7 +1064,7 @@ class EvPlaySettingsPane extends StatelessWidget {
             ])),
         EvSettingsRow(
           title: '下载速度',
-          subtitle: '在播放画面显示实时下载速度',
+          subtitle: '播放时在什么时候显示实时下载速度',
           trailing: EvSegmentedControl<DownloadSpeedDisplayMode>(
             value: prefs.downloadSpeedDisplay,
             onChanged: (v) => onUpdatePrefs(prefs.copyWith(downloadSpeedDisplay: v)),
@@ -1077,12 +1077,12 @@ class EvPlaySettingsPane extends StatelessWidget {
               EvSegmentOption(
                 key: Key('ev_speed_display_buffering'),
                 value: DownloadSpeedDisplayMode.bufferingOnly,
-                label: '仅缓冲时',
+                label: '仅卡住时',
               ),
               EvSegmentOption(
-                key: Key('ev_speed_display_always'),
-                value: DownloadSpeedDisplayMode.always,
-                label: '始终显示',
+                key: Key('ev_speed_display_with_controls'),
+                value: DownloadSpeedDisplayMode.withControls,
+                label: '呼出菜单和卡住时',
               ),
             ],
           ),

@@ -1023,50 +1023,62 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_lock_top_bar')), findsNothing);
+    expect(find.byKey(const Key('ev_lock_layer')), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await tester.pumpAndSettle();
 
-    // Locked via K after opening: v2 lock screen shows only top-right 「已锁定」 pill.
-    expect(find.byKey(const Key('ev_lock_top_bar')), findsOneWidget);
+    // Locked via K after opening: only the prompt across the bottom shows, and
+    // the subtitles clear it.
+    expect(find.byKey(const Key('ev_lock_layer')), findsOneWidget);
     expect(find.byKey(const Key('ev_lock_unlock')), findsOneWidget);
     expect(find.byKey(const Key('ev_lock_exit_player')), findsNothing);
+    expect(find.text('画面已锁定'), findsOneWidget);
+    expect(find.textContaining('已锁定画面'), findsNothing);
+    expect(
+      tester.getRect(find.byKey(const Key('ev_learning_word_c1_0'))).bottom,
+      lessThanOrEqualTo(tester.getRect(find.byKey(const Key('ev_lock_layer'))).top),
+    );
+    final subtitleTopWhilePrompted = tester.getRect(find.byKey(const Key('ev_learning_word_c1_0'))).top;
 
-    // After 2.4s idle, the lock pill hides completely (0.0); moving the pointer or
-    // hovering the top-right corner wakes it back to 1.0, and idle hides it again.
+    // After 2.4s idle, the lock prompt hides completely (0.0); moving the pointer or
+    // hovering its area wakes it back to 1.0, and idle hides it again.
     await tester.pump(const Duration(milliseconds: 2500));
     await tester.pumpAndSettle();
-    AnimatedOpacity lockPillOpacity() => tester.widget<AnimatedOpacity>(
+    AnimatedOpacity lockPromptOpacity() => tester.widget<AnimatedOpacity>(
       find.byKey(const Key('ev_lock_unlock_opacity')),
     );
-    expect(lockPillOpacity().opacity, closeTo(0.0, 0.01));
+    expect(lockPromptOpacity().opacity, closeTo(0.0, 0.01));
+    expect(
+      tester.getRect(find.byKey(const Key('ev_learning_word_c1_0'))).top,
+      greaterThan(subtitleTopWhilePrompted),
+    );
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(640, 450));
     await tester.pumpAndSettle();
-    // Moving the pointer in the player wakes the lock pill.
+    // Moving the pointer in the player wakes the lock prompt.
     await mouse.moveTo(const Offset(660, 450));
     await tester.pumpAndSettle();
-    expect(lockPillOpacity().opacity, closeTo(1.0, 0.05));
+    expect(lockPromptOpacity().opacity, closeTo(1.0, 0.05));
 
-    // After pointer stops moving away from the corner, it hides again.
+    // After pointer stops moving away from it, it hides again.
     await tester.pump(const Duration(milliseconds: 2500));
     await tester.pumpAndSettle();
-    expect(lockPillOpacity().opacity, closeTo(0.0, 0.01));
+    expect(lockPromptOpacity().opacity, closeTo(0.0, 0.01));
 
-    // Moving near/over the top-right unlock pill wakes and keeps it visible.
+    // Moving over the unlock button wakes and keeps it visible.
     await mouse.moveTo(tester.getCenter(find.byKey(const Key('ev_lock_unlock'))));
     await tester.pumpAndSettle();
-    expect(lockPillOpacity().opacity, closeTo(1.0, 0.05));
+    expect(lockPromptOpacity().opacity, closeTo(1.0, 0.05));
     await tester.pump(const Duration(milliseconds: 3000));
     await tester.pumpAndSettle();
-    expect(lockPillOpacity().opacity, closeTo(1.0, 0.05));
+    expect(lockPromptOpacity().opacity, closeTo(1.0, 0.05));
 
-    // Leaving the corner hides it again after delay.
+    // Leaving it hides it again after delay.
     await mouse.moveTo(const Offset(640, 450));
     await tester.pump(const Duration(milliseconds: 2500));
     await tester.pumpAndSettle();
-    expect(lockPillOpacity().opacity, closeTo(0.0, 0.01));
+    expect(lockPromptOpacity().opacity, closeTo(0.0, 0.01));
     await mouse.removePointer();
 
     // Clicking a word in Lock mode looks it up & auto-saves WITHOUT pausing playback!
@@ -1089,16 +1101,17 @@ void main() {
     // Unlock via K key restores unlocked state & exposes independent lock icon button.
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_lock_top_bar')), findsNothing);
+    expect(find.byKey(const Key('ev_lock_layer')), findsNothing);
     expect(find.byKey(const Key('ev_player_lock')), findsOneWidget);
 
-    // Re-lock via independent lock icon button, then tap unlock pill to unlock, and back button to exit.
+    // Re-lock via independent lock icon button, then tap the unlock button, and back button to exit.
     await tester.tap(find.byKey(const Key('ev_player_lock')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_lock_top_bar')), findsOneWidget);
+    expect(find.byKey(const Key('ev_lock_layer')), findsOneWidget);
+    expect(find.text('解锁'), findsOneWidget);
     await tester.tap(find.byKey(const Key('ev_lock_unlock')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ev_lock_top_bar')), findsNothing);
+    expect(find.byKey(const Key('ev_lock_layer')), findsNothing);
     await tester.tap(find.byKey(const Key('ev_player_back')));
     await tester.pump();
     expect(exited, isTrue);
@@ -1255,11 +1268,11 @@ void main() {
       pauseDelay: const Duration(days: 1),
     )));
     await tester.pumpAndSettle();
-    if (find.byKey(const Key('ev_lock_top_bar')).evaluate().isEmpty) {
+    if (find.byKey(const Key('ev_lock_layer')).evaluate().isEmpty) {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
       await tester.pumpAndSettle();
     }
-    expect(find.byKey(const Key('ev_lock_top_bar')), findsOneWidget);
+    expect(find.byKey(const Key('ev_lock_layer')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('ev_learning_word_c1_0')));
     await tester.pumpAndSettle();

@@ -1150,14 +1150,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ev_player_lock')));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.byKey(const Key('ev_lock_top_bar')), findsOneWidget);
+    expect(find.byKey(const Key('ev_lock_layer')), findsOneWidget);
 
-    // Pressing Escape while locked must NOT exit player; shows unlock hint toast instead.
+    // Pressing Escape while locked must NOT exit player; the unlock prompt shows instead.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump(const Duration(milliseconds: 200));
     expect(popped, isFalse);
     expect(find.byType(EvPlayerPage), findsOneWidget);
-    expect(find.textContaining('已锁定画面'), findsOneWidget);
+    expect(find.text('画面已锁定'), findsOneWidget);
+    expect(
+      tester.widget<AnimatedOpacity>(find.byKey(const Key('ev_lock_unlock_opacity'))).opacity,
+      1.0,
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();

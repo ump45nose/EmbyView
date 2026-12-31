@@ -17,7 +17,9 @@ enum SecretKind { openAi, assrt, openSubtitles }
 
 enum SubtitleAutoMode { always, foreignOnly, off }
 
-enum DownloadSpeedDisplayMode { off, bufferingOnly, always }
+/// When the player shows the download speed: never, only while playback has
+/// stalled, or then and whenever the control bar is up.
+enum DownloadSpeedDisplayMode { off, bufferingOnly, withControls }
 
 enum BrowseBgmMode { off, movieTheme, preset }
 
