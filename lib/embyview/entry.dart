@@ -557,7 +557,7 @@ Widget buildStageFivePlayerPage(
   if (!androidTv) return page;
   return _AndroidTvPlayerBackGuardScope(
     guard: backGuard,
-    onDispose: () => unawaited(session.setSubtitleSafeInsets(EdgeInsets.zero)),
+    onDispose: () => session.setSubtitleSafeInsets(EdgeInsets.zero).ignore(),
     child: page,
   );
 }

@@ -96,6 +96,8 @@ class EvPlayerChromeLayout {
   );
 }
 
+enum _TvInsetOwner { other, pauseCard, subtitlePopup }
+
 /// Main Stage 5 player control page composing opening transition, video frame,
 /// OSD controls, overlays, bottom info/chapter/cast drawer, and the four-tab
 /// side panel around [PlaybackSession].
@@ -261,30 +263,52 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   _PersonVisit? _personVisit;
   bool _leavingPlayer = false;
   EvPlayerChromeLayout? _lastNotifiedChromeLayout;
-  bool _tvSubtitlePopupVisible = false;
-  bool _pauseInsetsPending = false;
+  _TvInsetOwner _insetOwner = _TvInsetOwner.other;
+  bool _handoffPending = false;
 
   void _notifyChromeLayoutIfChanged(
-    EvPlayerChromeLayout next, {
-    required bool tvSubtitlePopup,
-    required bool tvPauseCard,
-  }) {
-    if (widget.onChromeLayoutChanged == null || next == _lastNotifiedChromeLayout) return;
-    final waitForMove = tvPauseCard && (_tvSubtitlePopupVisible || _pauseInsetsPending);
-    _tvSubtitlePopupVisible = tvSubtitlePopup;
-    _pauseInsetsPending = waitForMove;
+    EvPlayerChromeLayout next,
+    _TvInsetOwner owner,
+  ) {
+    final notify = widget.onChromeLayoutChanged;
+    if (notify == null || (next == _lastNotifiedChromeLayout && owner == _insetOwner)) return;
+    final handoff = owner != _TvInsetOwner.other &&
+        (_handoffPending || (_insetOwner != _TvInsetOwner.other && owner != _insetOwner));
+    _insetOwner = owner;
+    _handoffPending = handoff;
+    // Each accepted layout is a distinct request, even after A -> B -> A.
     _lastNotifiedChromeLayout = next;
     bool current() => mounted && identical(_lastNotifiedChromeLayout, next);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
+    final binding = WidgetsBinding.instance;
+    Future<void> applyInsets(Duration _) async {
       if (!current()) return;
-      await widget.onChromeLayoutChanged?.call(next);
-      if (waitForMove && current()) {
-        // Media3 acknowledges the new margins before Android lays out both
-        // subtitle views. Leave that frame clear before restoring the card.
-        await WidgetsBinding.instance.endOfFrame;
-        if (current()) setState(() => _pauseInsetsPending = false);
+      try {
+        await notify(next);
+      } catch (_) {
+        // Keep the menu usable, but never reveal the title on a failed move.
+        if (handoff && owner == _TvInsetOwner.subtitlePopup && current()) {
+          setState(() => _handoffPending = false);
+        }
+        return;
       }
-    });
+      if (handoff && current()) {
+        // Android lays out both subtitle views after acknowledging the margins.
+        await binding.endOfFrame;
+        if (current()) setState(() => _handoffPending = false);
+      }
+    }
+
+    if (handoff && owner == _TvInsetOwner.subtitlePopup) {
+      // Finish a frame without the title before Media3 moves left. A paused
+      // player may not otherwise schedule another frame.
+      binding.addPostFrameCallback((_) {
+        if (!current()) return;
+        binding.addPostFrameCallback(applyInsets);
+        binding.scheduleFrame();
+      });
+    } else {
+      binding.addPostFrameCallback(applyInsets);
+    }
   }
 
   static String _normalizeSheetTab(String tab) {
@@ -1208,6 +1232,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _resetForGeneration(PlaybackSnapshot next) {
+    _lastNotifiedChromeLayout = null;
+    _insetOwner = _TvInsetOwner.other;
+    _handoffPending = false;
     _pauseTimer?.cancel(); _pauseTimer = null;
     _auroraFlashTimer?.cancel(); _auroraFlashTimer = null;
     _toastTimer?.cancel(); _toastTimer = null;
@@ -2294,7 +2321,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (widget.onChromeLayoutChanged != null &&
         _lastNotifiedChromeLayout != null &&
         _lastNotifiedChromeLayout != const EvPlayerChromeLayout()) {
-      widget.onChromeLayoutChanged!(const EvPlayerChromeLayout());
+      Future<void>.sync(() => widget.onChromeLayoutChanged!(const EvPlayerChromeLayout())).ignore();
     }
     _titles?.removeListener(_onTitlesChanged);
     _deletionMarks?.removeListener(_onDeletionMarks);
@@ -2390,9 +2417,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (widget.onChromeLayoutChanged != null || tvSurface) {
       final panelVisible = _panelOpen && !creditsActive && !isLocked;
       final creditsCardVisible = creditsActive && !failed;
+      var owner = _TvInsetOwner.other;
       if (scale.isBig) {
         final gap = scale.rem(0.5);
         if (reservePauseInfo) {
+          if (tvSurface && !_learningEnabled && _pauseCardVisible) owner = _TvInsetOwner.pauseCard;
           overlayInsets = EdgeInsets.only(
             left: EvPauseOverlay.cardLeft(scale) + EvPauseOverlay.cardWidth(scale) + gap,
           );
@@ -2401,6 +2430,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
             right: EvPlaybackStatsPopover.cardWidth(scale) + scale.gutter + gap,
           );
         } else if (reservesSubtitleSpace) {
+          if (!_learningEnabled && popover == EvPlayerPopoverKind.subs) owner = _TvInsetOwner.subtitlePopup;
           final (left, width) = EvPlayerQuickPopover.horizontalBounds(scale, popover!, anchor);
           final right = scale.size.width - left - width;
           overlayInsets = left >= right
@@ -2422,11 +2452,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           drawerBottomHeight: drawerSubtitleBottom ?? 0,
           viewHeight: scale.size.height,
         ),
-        tvSubtitlePopup: tvSurface && popover == EvPlayerPopoverKind.subs,
-        tvPauseCard: tvSurface && reservePauseInfo && !_learningEnabled && _pauseCardVisible,
+        owner,
       );
     }
-    final showPauseInfo = reservePauseInfo && !_pauseInsetsPending;
+    final showPauseInfo = reservePauseInfo && !_handoffPending;
     final pauseInfoManual = _infoOverlayOpen && !(_pauseCardVisible && !_learningEnabled);
 
     final videoFrame = EvCreditsVideoFrame(
@@ -2620,7 +2649,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ),
             ),
             EvPlayerQuickPopover(
-              kind: popover,
+              kind: _handoffPending ? null : popover,
               snapshot: _snap,
               subtitleSnapshot: _activeSubSnap,
               hasSubtitlePanel: _tracksLogic?.state.hasSubtitlePanel ?? false,

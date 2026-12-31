@@ -874,7 +874,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (_exiting || _sessionClosedForWifiAsk) return;
     if (_lastNativeSubtitleSafeInsets == next) return;
     _lastNativeSubtitleSafeInsets = next;
-    unawaited(widget.session.setSubtitleSafeInsets(next));
+    widget.session.setSubtitleSafeInsets(next).ignore();
   }
 
   void _clearNativeSubtitleSafeInsets({PlaybackSession? session}) {
@@ -885,7 +885,7 @@ class _PhonePlayerPageState extends State<PhonePlayerPage>
     if (session == null) {
       _lastNativeSubtitleSafeInsets = EdgeInsets.zero;
     }
-    unawaited(target.setSubtitleSafeInsets(EdgeInsets.zero));
+    target.setSubtitleSafeInsets(EdgeInsets.zero).ignore();
   }
 
   Future<void> _loadInitialLevels() async {

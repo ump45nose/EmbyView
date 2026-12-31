@@ -6,6 +6,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/playback/playback_failure.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart' hide Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playback_core/playback_core.dart';
@@ -172,6 +173,12 @@ class _Backend extends PlayerBackend implements AetherBackend {
 
 class _Native extends Fake implements EmbyViewNativePlayback {
   _Native(this.backend);
+  Object? insetError;
+  @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
+    if (insetError case final error?) throw error;
+  }
+
   @override
   final AetherBackend backend;
   final events = StreamController<NativePlaybackSnapshot>.broadcast();
@@ -531,6 +538,31 @@ class _Prefs extends Fake implements EmbyViewPreferences {}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('subtitle inset acknowledgement fails when native layout fails', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager, client: _Client(), native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/video')),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    const margins = EdgeInsets.only(left: 1260);
+    final error = PlatformException(code: 'INJECTED');
+    native.insetError = error;
+    await expectLater(session.setSubtitleSafeInsets(margins), throwsA(same(error)));
+    native.insetError = null;
+    await session.setSubtitleSafeInsets(margins);
+  });
+
   for (final route in ['collection', 'zone', 'explicit pick', 'failed pick']) {
     test('natural end with three zone films and a two-film collection: $route', () async {
       final backend = _Backend();

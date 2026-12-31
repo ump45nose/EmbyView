@@ -538,10 +538,17 @@ void main() {
       ));
       bool cardVisible() => tester.widget<EvPauseOverlay>(find.byType(EvPauseOverlay)).visible;
       Future<void> openSubtitles() async {
+        final moves = session.subtitleSafeInsetsHistory.length;
         await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+        await tester.pump();
+        // The outgoing title must clear a frame before Media3 moves left.
+        expect(cardVisible(), isFalse);
+        expect(session.subtitleSafeInsetsHistory, hasLength(moves));
+        expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
         await tester.pumpAndSettle();
         expect(cardVisible(), isFalse);
         expect(session.subtitleSafeInsetsHistory.last.right, greaterThan(0));
+        expect(find.byKey(const Key('ev_player_popover_subs')), findsOneWidget);
       }
       Future<Completer<void>> closeSubtitles() async {
         final move = session.pauseInsetsGate = Completer<void>();
@@ -574,6 +581,38 @@ void main() {
       second.complete();
       await tester.pump();
       expect(cardVisible(), isFalse);
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+
+      await openSubtitles();
+      final failed = await closeSubtitles();
+      failed.completeError(PlatformException(code: 'INJECTED'));
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isFalse);
+
+      // Reverse again before the frame scheduled to move the subtitles.
+      await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+      await tester.pump();
+      final moves = session.subtitleSafeInsetsHistory.length;
+      final retry = await closeSubtitles();
+      expect(session.subtitleSafeInsetsHistory, hasLength(moves + 1));
+      retry.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+
+      // A delayed opening must not uncover either overlay during a later close.
+      final opening = session.popupInsetsGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+      await tester.pumpAndSettle();
+      expect(session.subtitleSafeInsetsHistory.last.right, greaterThan(0));
+      expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
+      expect(cardVisible(), isFalse);
+      final closing = await closeSubtitles();
+      opening.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isFalse);
+      expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
+      closing.complete();
       await tester.pumpAndSettle();
       expect(cardVisible(), isTrue);
 
@@ -815,6 +854,7 @@ class _FakePlaybackSession implements PlaybackSession {
   final _changes = StreamController<PlaybackSnapshot>.broadcast();
   final List<EdgeInsets> subtitleSafeInsetsHistory = [];
   Completer<void>? pauseInsetsGate;
+  Completer<void>? popupInsetsGate;
 
   @override
   PlaybackSnapshot get snapshot => _snap;
@@ -858,6 +898,7 @@ class _FakePlaybackSession implements PlaybackSession {
   Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
     subtitleSafeInsetsHistory.add(insets);
     if (insets.left > 0) await pauseInsetsGate?.future;
+    if (insets.right > 0) await popupInsetsGate?.future;
   }
   @override
   Future<void> selectAudio(String trackId) async {}

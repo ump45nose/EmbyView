@@ -1656,10 +1656,10 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
 
   @override
   Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
-    if (!_current) return;
-    try {
-      await _owner.native.setSubtitleSafeInsets(insets);
-    } catch (_) {}
+    // The TV pause card treats completion as acknowledgement from the player.
+    if (!_current) throw StateError('Inactive subtitle session');
+    await _owner.native.setSubtitleSafeInsets(insets);
+    if (!_current) throw StateError('Inactive subtitle session');
   }
 
   @override
