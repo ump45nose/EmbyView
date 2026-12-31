@@ -25,6 +25,7 @@ class EvPlayerQuickPopover extends StatefulWidget {
     this.reservesSubtitleSpace = false,
     this.highlightedIndex = -1,
     this.anchorRect,
+    this.rightLimit,
     this.returnFocusNode,
     required this.onSelectSubtitle,
     this.onSelectSecondarySubtitle,
@@ -55,6 +56,8 @@ class EvPlayerQuickPopover extends StatefulWidget {
   final bool reservesSubtitleSpace;
   final int highlightedIndex;
   final Rect? anchorRect;
+  /// Right edge of the pause card when its column is shared with the menu.
+  final double? rightLimit;
   final FocusNode? returnFocusNode;
   final ValueChanged<String?> onSelectSubtitle;
   final ValueChanged<String?>? onSelectSecondarySubtitle;
@@ -271,7 +274,10 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     final vh = s.size.height > 0 ? s.size.height : 900.0;
     final maxH = math.max(s.rem(14.0), vh - s.rem(12.0));
 
-    final (left, clampedW) = EvPlayerQuickPopover.horizontalBounds(s, kind, widget.anchorRect);
+    final (anchorLeft, clampedW) = EvPlayerQuickPopover.horizontalBounds(s, kind, widget.anchorRect);
+    final left = widget.rightLimit == null
+        ? anchorLeft
+        : math.max(0.0, math.min(anchorLeft, widget.rightLimit! - clampedW));
 
     final Widget body = switch (kind) {
       EvPlayerPopoverKind.subs => _buildSubs(t, s, pal, maxH),

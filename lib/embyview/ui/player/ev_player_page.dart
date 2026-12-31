@@ -280,7 +280,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _lastNotifiedChromeLayout = next;
     bool current() => mounted && identical(_lastNotifiedChromeLayout, next);
     final binding = WidgetsBinding.instance;
-    Future<void> applyInsets(Duration _) async {
+    binding.addPostFrameCallback((_) async {
       if (!current()) return;
       try {
         await notify(next);
@@ -296,19 +296,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         await binding.endOfFrame;
         if (current()) setState(() => _handoffPending = false);
       }
-    }
-
-    if (handoff && owner == _TvInsetOwner.subtitlePopup) {
-      // Finish a frame without the title before Media3 moves left. A paused
-      // player may not otherwise schedule another frame.
-      binding.addPostFrameCallback((_) {
-        if (!current()) return;
-        binding.addPostFrameCallback(applyInsets);
-        binding.scheduleFrame();
-      });
-    } else {
-      binding.addPostFrameCallback(applyInsets);
-    }
+    });
   }
 
   static String _normalizeSheetTab(String tab) {
@@ -2403,6 +2391,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final popover = popoverActive && showControls ? _activePopover : null;
     final anchor = _anchorRectForPopover(popover);
     final tvSurface = scale.isBig && widget.transparentVideoSurface;
+    // Flutter's surface and Android's subtitle views are composed independently.
+    // Put both paused overlays in the same column so even a stale frame is safe.
+    final pausedSubtitleMenu = tvSurface && !_learningEnabled &&
+        _snap.phase == PlaybackPhase.paused && popover == EvPlayerPopoverKind.subs;
+    final pauseRight = EvPauseOverlay.cardLeft(scale) + EvPauseOverlay.cardWidth(scale);
     final reservesSubtitleSpace = tvSurface &&
         (popover == EvPlayerPopoverKind.subs || popover == EvPlayerPopoverKind.speed);
     final drawerSubtitleBottom = sheetActive
@@ -2420,11 +2413,13 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
       var owner = _TvInsetOwner.other;
       if (scale.isBig) {
         final gap = scale.rem(0.5);
-        if (reservePauseInfo) {
-          if (tvSurface && !_learningEnabled && _pauseCardVisible) owner = _TvInsetOwner.pauseCard;
-          overlayInsets = EdgeInsets.only(
-            left: EvPauseOverlay.cardLeft(scale) + EvPauseOverlay.cardWidth(scale) + gap,
-          );
+        if (reservePauseInfo || pausedSubtitleMenu) {
+          if (pausedSubtitleMenu) {
+            owner = _TvInsetOwner.subtitlePopup;
+          } else if (tvSurface && !_learningEnabled && _pauseCardVisible) {
+            owner = _TvInsetOwner.pauseCard;
+          }
+          overlayInsets = EdgeInsets.only(left: pauseRight + gap);
         } else if (statsPopoverOpen) {
           overlayInsets = EdgeInsets.only(
             right: EvPlaybackStatsPopover.cardWidth(scale) + scale.gutter + gap,
@@ -2657,6 +2652,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               statsOpen: _statsOpen,
               reservesSubtitleSpace: reservesSubtitleSpace,
               anchorRect: anchor,
+              rightLimit: pausedSubtitleMenu ? pauseRight : null,
               returnFocusNode: _returnFocusForPopover(_activePopover),
               onSelectSubtitle: (id) {
                 unawaited(_selectTrack(id));
