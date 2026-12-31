@@ -523,7 +523,7 @@ class _Prefs extends Fake implements EmbyViewPreferences {}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  for (final route in ['collection', 'zone', 'explicit pick']) {
+  for (final route in ['collection', 'zone', 'explicit pick', 'failed pick']) {
     test('natural end with three zone films and a two-film collection: $route', () async {
       final backend = _Backend();
       final client = _Client();
@@ -572,8 +572,44 @@ void main() {
       expect(titles.wall!.cardAt(2)!.id, 'movie-c');
       expect(titles.ownsOrder, route == 'zone');
       expect(session.snapshot.nextEpisode?.id, 'movie-b');
+      if (route == 'failed pick') {
+        backend.failOpen = true;
+        await titles.play(titles.wall!.playTargetAt(1)!, 1);
+        await pumpEventQueue(times: 50);
+        expect(backend.urls.length, greaterThan(1));
+        expect(session.snapshot.item?.id, 'movie-b');
+        expect(session.snapshot.phase, PlaybackPhase.failed);
+        expect(session.snapshot.firstFrameLatency, isNull);
+        expect(titles.ownsOrder, isFalse);
+        expect(titles.switching, isFalse);
+        expect(titles.next, isNull);
+        expect(session.snapshot.nextEpisode, isNull);
+        expect(session.snapshot.target.queueItemIds, ['movie-a', 'movie-b']);
+        expect(manager.queueService.items.map((row) => row['Id']), ['movie-a', 'movie-b']);
+        expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a']);
+        // A late native frame from the failed open is not a successful pick.
+        native.events.add(NativePlaybackSnapshot(sourceGeneration: native.generation, firstFrame: true));
+        await pumpEventQueue();
+        expect(titles.ownsOrder, isFalse);
+        expect(titles.next, isNull);
+        backend.failOpen = false;
+        await session.retryOpen();
+        await firstFrame();
+        expect(session.snapshot.item?.id, 'movie-b');
+        expect(titles.ownsOrder, isFalse);
+        expect(session.snapshot.nextEpisode, isNull);
+        expect(manager.queueService.items.map((row) => row['Id']), ['movie-a', 'movie-b']);
+        await finish();
+        expect(session.snapshot.phase, PlaybackPhase.ended);
+        expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a', 'movie-b']);
+        return;
+      }
       if (route == 'explicit pick') {
         expect(await titles.play(titles.wall!.playTargetAt(1)!, 1), isNull);
+        await pumpEventQueue();
+        expect(session.snapshot.firstFrameLatency, isNull);
+        expect(titles.ownsOrder, isFalse);
+        expect(titles.next, isNull);
       } else {
         await finish();
       }

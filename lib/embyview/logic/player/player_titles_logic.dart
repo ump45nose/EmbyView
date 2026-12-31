@@ -37,7 +37,7 @@ final class PlayerTitlesLogic extends ChangeNotifier {
   int? _place;
   int _turn = 0;
   String? _pendingId, _searchedFor, _reloadedFor;
-  bool _fixedQueue = false;
+  bool _fixedQueue = false, _pickAccepted = false;
   bool _ownsOrder, _searching = false, _started = false, _disposed = false;
 
   /// Titles that did not load since the last one that did, such as files
@@ -79,6 +79,7 @@ final class PlayerTitlesLogic extends ChangeNotifier {
     if (_disposed || identical(session, _session)) return;
     unawaited(_changes?.cancel());
     _session = session;
+    _pickAccepted = false;
     // An explicit list without a wall belongs to the session (e.g. a
     // collection). Its last title is a boundary, even for a one-film list.
     _fixedQueue = !_ownsOrder && session.snapshot.target.queueItemIds.isNotEmpty;
@@ -103,19 +104,20 @@ final class PlayerTitlesLogic extends ChangeNotifier {
     final Object? session = _session;
     if (session is! PlaybackTitleControl) return '当前不能换片';
     final turn = ++_turn;
-    _pendingId = target.itemId == _item?.id ? null : target.itemId;
+    _pickAccepted = false;
+    _pendingId = target.itemId;
     _setPlace(target.itemId, index);
     try {
       await session.playTitle(target);
       if (_disposed || turn != _turn || !identical(session, _session)) return null;
-      if (!_ownsOrder) {
-        _ownsOrder = true;
-        notifyListeners();
-      }
-      // Switching empties the queue, even when it ends on the title it left.
+      // A completed command can still be waiting for video, or have failed
+      // through the playback stream. Only the chosen film's first frame counts.
+      final snapshot = _session!.snapshot;
+      _pickAccepted = true;
       _queued = null;
+      _finishPick(snapshot);
       _syncQueue();
-      return null;
+      return snapshot.phase == PlaybackPhase.failed ? snapshot.failure?.reason : null;
     } catch (error) {
       if (_disposed || turn != _turn || !identical(session, _session)) return null;
       _unavailable.add(target.itemId);
@@ -125,6 +127,24 @@ final class PlayerTitlesLogic extends ChangeNotifier {
       notifyListeners();
       return error is EmbyViewFailure ? error.reason : '换片失败，请重试';
     }
+  }
+
+  static bool _hasPicture(PlaybackSnapshot snapshot) =>
+      snapshot.firstFrameLatency != null &&
+      (snapshot.phase == PlaybackPhase.playing ||
+          snapshot.phase == PlaybackPhase.paused ||
+          snapshot.phase == PlaybackPhase.buffering);
+
+  void _finishPick(PlaybackSnapshot snapshot) {
+    if (_pendingId == null || _pendingId != snapshot.target.itemId) return;
+    if (snapshot.phase == PlaybackPhase.failed || snapshot.phase == PlaybackPhase.ended) {
+      _pendingId = null;
+    } else {
+      if (!_pickAccepted || snapshot.item?.id != _pendingId || !_hasPicture(snapshot)) return;
+      _pendingId = null;
+      _ownsOrder = true;
+    }
+    notifyListeners();
   }
 
   bool _canFollow(MediaCard card) =>
@@ -202,13 +222,13 @@ final class PlayerTitlesLogic extends ChangeNotifier {
       _item = item;
       _started = false;
       _queued = null;
-      if (_pendingId == item.id) _pendingId = null;
       if (_pendingId == null && _placeId != item.id) {
         _locate();
         notifyListeners();
       }
     }
-    if (!_started && snapshot.firstFrameLatency != null) {
+    _finishPick(snapshot);
+    if (!_started && _hasPicture(snapshot)) {
       _started = true;
       _unavailable.clear();
       _syncQueue();
