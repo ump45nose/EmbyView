@@ -132,8 +132,15 @@ PhoneSearchState mapPhoneSearchState({
     );
   }
 
-  final hasCommittedResults =
-      !composing && results != null && resultQuery.isNotEmpty;
+  // 组字期间只显示与输入框当前文字一致、且有结果的临时预览；
+  // 没有结果时不显示「没有结果」，也不显示旧结果。
+  final previewHits = results != null &&
+      resultQuery == trimmed &&
+      (results.bestMatch != null ||
+          results.groups.any((g) => g.items.isNotEmpty));
+  final hasCommittedResults = results != null &&
+      resultQuery.isNotEmpty &&
+      (!composing || previewHits);
 
   final bestCard = hasCommittedResults ? results.bestMatch : null;
   final bestMatch = bestCard == null

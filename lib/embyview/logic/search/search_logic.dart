@@ -233,7 +233,18 @@ final class SearchLogic extends ChangeNotifier {
     });
   }
 
-  void updateInput(String value, {bool composing = false}) {
+  /// [previewWhileComposing]: while the input method still holds an unfinished
+  /// word (`composing`), run a debounced temporary query so the results can be
+  /// previewed. It never commits: the query is not recorded in history, the
+  /// input and the composing state are left to the input method, and any later
+  /// input drops an older request, so a stale preview cannot replace newer
+  /// results. Letters typed with a pinyin keyboard look the same as an English
+  /// word, so a pinyin syllable may also trigger one preview query.
+  void updateInput(
+    String value, {
+    bool composing = false,
+    bool previewWhileComposing = false,
+  }) {
     if (_disposed) return;
     _cancelTimers();
     ++_searchGen;
@@ -254,7 +265,15 @@ final class SearchLogic extends ChangeNotifier {
         focusedItemKey: queryChanged ? null : state.focusedItemKey,
       ),
     );
-    if (composing) return;
+    if (composing) {
+      if (previewWhileComposing && term.isNotEmpty) {
+        _debounce = Timer(
+          const Duration(milliseconds: 300),
+          () => unawaited(_search(term, allowComposing: true)),
+        );
+      }
+      return;
+    }
     if (term.isEmpty) {
       _emit(
         state.copyWith(
