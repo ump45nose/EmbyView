@@ -473,6 +473,7 @@ final class LearningLogic extends ChangeNotifier {
   LiveNativeSubtitleCue? _lastNativeCue;
   String? _autoPairedTrackKey;
   bool _autoPairing = false;
+  PlaybackTrack? _awaitingPairText;
   List<SubtitleTrackState> _panelTracks = const [];
 
   /// What the paired Chinese track has really delivered so far: a Chinese
@@ -757,6 +758,7 @@ final class LearningLogic extends ChangeNotifier {
     _captureEnabled = false;
     _nativeSuppressed = false;
     _autoPairedTrackKey = null;
+    _awaitingPairText = null;
     _resetPairedTrack();
     _liveTranslations.clear();
     _translatingKeys.clear();
@@ -795,6 +797,7 @@ final class LearningLogic extends ChangeNotifier {
       _lastNativeCue = null;
       _resetPairedTrack();
       if (primarySwitched) {
+        _awaitingPairText = null;
         ++_epoch;
         _pendingWordSaves.clear();
         _autoTranslateTimer?.cancel();
@@ -1021,6 +1024,7 @@ final class LearningLogic extends ChangeNotifier {
 
     if (_enabled) {
       _tryAutoPairBilingualTrack(play);
+      _confirmPairText(play, validSub);
       if (_maskMode == LearningMaskMode.bilingual) {
         _scheduleBilingualAutoTranslate();
       }
@@ -1099,28 +1103,71 @@ final class LearningLogic extends ChangeNotifier {
     final primary = play.subtitleTracks
         .where((t) => t.id == primaryId)
         .firstOrNull;
-    if (primary == null || _isBitmapFormat(primary.format)) return;
+    if (primary == null) {
+      _autoPairedTrackKey = null;
+      return;
+    }
 
     final primaryIsZh =
         isChineseLanguageCode(primary.language) ||
         isChineseLanguageCode(primary.name);
     final candidates = play.subtitleTracks.where((t) {
-      if (t.id == primaryId || _isBitmapFormat(t.format)) return false;
+      if (t.id == primaryId || !t.supportsSecondarySubtitle || _isBitmapFormat(t.format)) {
+        return false;
+      }
       final isZh =
           isChineseLanguageCode(t.language) || isChineseLanguageCode(t.name);
       return primaryIsZh ? !isZh : isZh;
     });
-    final pick = candidates.firstOrNull;
-    if (pick == null) return;
+    final pick = _isBitmapFormat(primary.format) ? null : candidates.firstOrNull;
+    final epoch = _epoch;
+    bool stillCurrent() => _current(epoch) && _enabled &&
+        _autoPairedTrackKey == pairKey &&
+        _session.snapshot.selectedSubtitleId == primaryId;
+    if (pick == null) {
+      // Let the mode-entry notice finish first.
+      scheduleMicrotask(() {
+        if (stillCurrent() && _session.snapshot.secondarySubtitleId == null) {
+          _message('没有可叠加的双语字幕');
+        }
+      });
+      return;
+    }
     _autoPairing = true;
     unawaited(
-      _command(() => _session.selectSecondarySubtitle(pick.id)).whenComplete(() {
+      _command(() => _session.selectSecondarySubtitle(pick.id)).then((ok) {
         if (_disposed || _autoPairedTrackKey != pairKey) return;
         _autoPairing = false;
+        if (!stillCurrent()) return;
+        if (ok && _session.snapshot.secondarySubtitleId == pick.id) {
+          _awaitingPairText = pick;
+          _confirmPairText(_session.snapshot, _panel?.snapshot);
+        }
         // A failed pairing falls back to live translation, also while paused.
         _scheduleBilingualAutoTranslate();
       }),
     );
+  }
+
+  // A renderer may accept a selection while the stream is still loading.
+  // Only the selected track's own dialogue confirms a successful pairing.
+  void _confirmPairText(PlaybackSnapshot play, SubtitleSnapshot? sub) {
+    final pick = _awaitingPairText;
+    if (pick == null) return;
+    if (play.secondarySubtitleId != pick.id ||
+        _autoPairedTrackKey != '${play.generation}:${play.selectedSubtitleId}' ||
+        play.phase == PlaybackPhase.failed || play.phase == PlaybackPhase.ended) {
+      _awaitingPairText = null;
+      return;
+    }
+    final fromDocument = sub != null &&
+        sub.generation == play.generation &&
+        sub.secondaryTrackId == pick.id &&
+        sub.secondaryCues?.any((cue) => cue.text.trim().isNotEmpty) == true;
+    if (!fromDocument && play.liveNativeSubtitle?.secondaryText?.trim().isNotEmpty != true) {
+      return;
+    }
+    _awaitingPairText = null;
     _message('已自动组合双语字幕：${pick.name}');
   }
 
@@ -1463,6 +1510,7 @@ final class LearningLogic extends ChangeNotifier {
     _enabled = value;
     if (!_enabled) {
       ++_epoch;
+      _awaitingPairText = null;
       _finishVoice(cancel: true, notify: false);
       _pendingPause = null;
       _clearPendingCue();
