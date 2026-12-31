@@ -4816,6 +4816,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
     final result = await repo.invalidateAndDelete(itemId,
       expectedGeneration: expectedGeneration,
+      requireSynced: requireSession,
       allowed: () => !requireSession || (!SyncService.phoneOperationCancelled &&
           (repo.userId == null || repo.userId == _client.userId)));
     if (!result.removed) return false;

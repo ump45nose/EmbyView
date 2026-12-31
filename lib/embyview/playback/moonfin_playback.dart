@@ -849,6 +849,7 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
       _adjacentLoad = null;
       _target = PlayTarget(
         itemId: id,
+        queueItemIds: _target.queueItemIds.contains(id) ? _target.queueItemIds : const [],
         seriesId: raw['SeriesId'] as String?,
         seasonId: raw['SeasonId'] as String?,
         episodeNumber: (raw['IndexNumber'] as num?)?.toInt(),
@@ -1655,10 +1656,10 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
 
   @override
   Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
-    if (!_current) return;
-    try {
-      await _owner.native.setSubtitleSafeInsets(insets);
-    } catch (_) {}
+    // The TV pause card treats completion as acknowledgement from the player.
+    if (!_current) throw StateError('Inactive subtitle session');
+    await _owner.native.setSubtitleSafeInsets(insets);
+    if (!_current) throw StateError('Inactive subtitle session');
   }
 
   @override
@@ -2358,10 +2359,18 @@ class MoonfinPlaybackSession implements PlaybackSession, PlaybackQueueControl, P
     bool current() => _current && turn == _titleTurn;
     final raw = await _owner.client.itemsApi.getItem(target.itemId);
     if (!current()) return;
+    // Picking a member of the current queue must not discard its order
+    // before the new source opens. A failed open can still be retried here.
+    final queued = _manager.queueService.items;
+    final index = _target.queueItemIds.contains(target.itemId)
+        ? queued.indexWhere((row) => playbackItemId(row) == target.itemId)
+        : -1;
+    final items = index < 0 ? [raw] : (queued.toList()..[index] = raw);
     ++_titleSwitches;
     try {
       await _control(() => _manager.playItems(
-        [raw],
+        items,
+        startIndex: index < 0 ? 0 : index,
         startPosition:
             target.startAt ?? ticks((raw['UserData'] as Map?)?['PlaybackPositionTicks']) ?? Duration.zero,
         mediaSourceId: target.mediaSourceId,

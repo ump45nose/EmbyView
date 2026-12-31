@@ -223,6 +223,25 @@ void main() {
       expect(await service.run(client, serverId: 'server-a'), 0);
     });
 
+    test(
+      'rechecks pending progress while removing an earlier download',
+      () async {
+        await enable();
+        await download('m1');
+        await download('m2');
+        service = build(
+          deleteDownload: (item, {required serverId}) async {
+            deleted.add(item.id);
+            await repo.updatePlaybackPosition('m2', 42);
+            return true;
+          },
+        );
+        expect(await service.run(client, serverId: 'server-a'), 1);
+        expect(deleted, ['m1']);
+        expect((await repo.getUnsyncedProgress()).single.itemId, 'm2');
+      },
+    );
+
     test('skips a row with unreadable metadata and carries on', () async {
       await enable();
       await download('broken', metadataJson: '');

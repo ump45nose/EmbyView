@@ -537,6 +537,41 @@ void main() {
       );
     });
 
+    for (final blank in ['', '   ']) {
+      testWidgets('地址留空（"${blank.isEmpty ? '空' : '纯空格'}"）只提示请填写服务器地址，不请求服务器', (tester) async {
+        _setPhoneViewport(tester);
+        final backend = _ScriptedLoginBackend(
+          connectHandler: (addr) async => throw StateError('不应请求服务器: $addr'),
+        );
+        await tester.pumpWidget(
+          _wrapPhone(PhoneLoginView(backend: backend, initialAddresses: const [''])),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('ev_phone_login_addr_input_0')),
+          blank,
+        );
+        await tester.pump();
+
+        await tester.tap(find.byKey(const Key('ev_phone_login_connect_btn')));
+        await tester.pumpAndSettle();
+
+        expect(backend.connectedAddresses, isEmpty);
+        expect(find.text('请填写服务器地址'), findsOneWidget);
+        expect(find.byKey(const Key('ev_phone_login_server_err_alert')), findsNothing);
+        expect(find.text('连不上'), findsNothing);
+        expect(find.text('请确认服务器地址和网络状态'), findsNothing);
+
+        // 再输入内容后错误消失。
+        await tester.enterText(
+          find.byKey(const Key('ev_phone_login_addr_input_0')),
+          'http://nas.local:8096',
+        );
+        await tester.pump();
+        expect(find.text('请填写服务器地址'), findsNothing);
+      });
+    }
+
     testWidgets('重新进入登录页读回目标地址，选发现服务器整组替换', (tester) async {
       _setPhoneViewport(tester);
       const primary = 'http://primary.local:8096';

@@ -39,9 +39,11 @@ class _OrderedListing extends _Listing implements OrderedWallListing {
 
 class _ZoneData extends _Data implements TitleWallSource {
   _ZoneData(super.cards, {this.lookup});
+  int lookups = 0;
   final Future<void>? lookup;
   @override
   Future<WallQuery?> titleWallFor(String itemId) async {
+    lookups++;
     await lookup;
     return _query;
   }
@@ -85,7 +87,14 @@ class _Session implements PlaybackSession {
 }
 
 class _LiveSession implements PlaybackSession, PlaybackTitleControl {
-  _LiveSession(MediaCard card) : snapshot = _of(card, 1);
+  _LiveSession(MediaCard card, {List<String> queue = const [], MediaCard? next})
+      : snapshot = _of(card, 1, queue: queue, next: next);
+  int steps = 0;
+  @override
+  Future<void> playNext({bool finishCurrent = false}) async {
+    steps++;
+    if (snapshot.nextEpisode case final card?) show(card);
+  }
   final asked = <PlayTarget>[];
   final gone = <String>{};
   (String, List<String>)? queued;
@@ -99,9 +108,12 @@ class _LiveSession implements PlaybackSession, PlaybackTitleControl {
     if (!holdTitles) show(_film(int.parse(target.itemId.substring(1))));
   }
 
-  static PlaybackSnapshot _of(MediaCard card, int generation, {bool started = true}) => PlaybackSnapshot(
+  static PlaybackSnapshot _of(MediaCard card, int generation, {
+    bool started = true, List<String> queue = const [], MediaCard? next,
+  }) => PlaybackSnapshot(
     generation: generation,
-    target: PlayTarget(itemId: card.id),
+    target: PlayTarget(itemId: card.id, queueItemIds: queue),
+    nextEpisode: next,
     item: card,
     phase: PlaybackPhase.playing,
     firstFrameLatency: started ? Duration.zero : null,
@@ -352,6 +364,8 @@ void main() {
     Future<({EvShellController shell, _Data data, _LiveSession session, PlayerTitlesLogic titles})> pumpPlayer(
       WidgetTester tester, {
       int playing = 100,
+      List<String> queue = const [],
+      MediaCard? next,
       Future<void>? lookup,
       ShortcutBindings shortcuts = const ShortcutBindings.defaults(),
       CardArtwork? art,
@@ -364,7 +378,7 @@ void main() {
       final services = EmbyViewServices(
         preferences: _Preferences(), accounts: _Accounts(), sessionId: 's', data: data,
       );
-      final session = _LiveSession(_film(playing));
+      final session = _LiveSession(_film(playing), queue: queue, next: next);
       final titles = PlayerTitlesLogic(services: services);
       final shell = EvShellController(initial: const EvHomeDestination());
       await tester.pumpWidget(
@@ -402,6 +416,76 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 5));
     }
+
+    for (final direct in [true, false]) {
+      testWidgets('collection stops at its last film even with zone neighbours, direct=$direct', (tester) async {
+        final app = await pumpPlayer(tester,
+          queue: direct ? ['m100'] : ['m100', 'm120'],
+          next: direct ? null : _film(120),
+        );
+        final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await pointer.addPointer(location: const Offset(300, 300));
+        await pointer.moveTo(const Offset(320, 320));
+        await tester.pump(const Duration(milliseconds: 400));
+        if (!direct) {
+          await tester.tap(find.byKey(const Key('ev_player_next')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(app.session.snapshot.item!.id, 'm120');
+        }
+        expect((app.data as _ZoneData).lookups, 1);
+        expect(app.titles.wall, isNotNull);
+        expect(app.titles.ownsOrder, isFalse);
+        expect(app.titles.next, isNull);
+        expect(app.titles.opening, isFalse);
+        expect(find.byKey(const Key('ev_player_next')), findsNothing);
+        await _press(tester, LogicalKeyboardKey.keyN);
+        expect(app.shell.handleMenuAction(EvMenuAction.nextEpisode), isTrue);
+        await tester.pump();
+        expect(app.session.asked, isEmpty);
+        expect(app.session.queued, isNull);
+        expect(app.session.steps, direct ? 0 : 1);
+        await pointer.removePointer();
+        await close(tester);
+      });
+    }
+
+    testWidgets('a failed pick leaves the collection in control', (tester) async {
+      final app = await pumpPlayer(tester, queue: ['m100']);
+      app.session.gone.add('m101');
+      final wall = app.titles.wall!;
+      expect(await app.titles.play(wall.playTargetAt(101)!, 101), '没有找到影片');
+      await tester.pump();
+      expect(app.titles.ownsOrder, isFalse);
+      expect(app.titles.next, isNull);
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.session.asked.map((t) => t.itemId), ['m101']);
+      expect(app.session.queued, isNull);
+      await close(tester);
+    });
+
+    testWidgets('only choosing from the list releases a collection boundary', (tester) async {
+      final app = await pumpPlayer(tester, queue: ['m100']);
+      Future<void> openList() async {
+        expect(app.shell.handleMenuAction(EvMenuAction.pickList), isTrue);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byKey(const Key('ev_pick_list')), findsOneWidget);
+      }
+      await openList();
+      await _press(tester, LogicalKeyboardKey.escape);
+      expect(app.titles.ownsOrder, isFalse);
+      expect(app.session.queued, isNull);
+      await openList();
+      await tester.tap(find.byKey(const ValueKey('ev_pick_m101')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(app.titles.ownsOrder, isTrue);
+      expect(app.session.queued?.$2.first, 'm102');
+      await _press(tester, LogicalKeyboardKey.keyN);
+      expect(app.session.asked.map((t) => t.itemId), ['m101', 'm102']);
+      await close(tester);
+    });
 
     testWidgets('N and ⇧N step through the zone of a film opened elsewhere', (tester) async {
       final app = await pumpPlayer(tester);

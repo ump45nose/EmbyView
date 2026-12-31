@@ -51,6 +51,7 @@ class EvPlayerChromeLayout {
     this.creditsVisible = false,
     this.creditsRightWidth = 0,
     this.drawerBottomHeight = 0,
+    this.overlayInsets = EdgeInsets.zero,
     this.viewHeight = 0,
   });
 
@@ -61,6 +62,7 @@ class EvPlayerChromeLayout {
   final bool creditsVisible;
   final double creditsRightWidth;
   final double drawerBottomHeight;
+  final EdgeInsets overlayInsets;
 
   /// Hosts that inset by a share of the window need a report when it resizes.
   final double viewHeight;
@@ -76,6 +78,7 @@ class EvPlayerChromeLayout {
           creditsVisible == other.creditsVisible &&
           creditsRightWidth == other.creditsRightWidth &&
           drawerBottomHeight == other.drawerBottomHeight &&
+          overlayInsets == other.overlayInsets &&
           viewHeight == other.viewHeight;
 
   @override
@@ -87,9 +90,12 @@ class EvPlayerChromeLayout {
     creditsVisible,
     creditsRightWidth,
     drawerBottomHeight,
+    overlayInsets,
     viewHeight,
   );
 }
+
+enum _TvInsetOwner { other, pauseCard, subtitlePopup }
 
 /// Main Stage 5 player control page composing opening transition, video frame,
 /// OSD controls, overlays, bottom info/chapter/cast drawer, and the four-tab
@@ -143,7 +149,7 @@ class EvPlayerPage extends StatefulWidget {
   final bool initialLearningEnabled;
   final bool initialPanelOpen, initialSheetOpen, holdOpening, autoTickCredits, autoTickRetry;
   final bool transparentVideoSurface;
-  final ValueChanged<EvPlayerChromeLayout>? onChromeLayoutChanged;
+  final FutureOr<void> Function(EvPlayerChromeLayout)? onChromeLayoutChanged;
   final int retryCountdownSeconds;
   final String initialPanelTab, initialSheetTab;
   final String? initialLowerTab;
@@ -256,15 +262,38 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   _PersonVisit? _personVisit;
   bool _leavingPlayer = false;
   EvPlayerChromeLayout? _lastNotifiedChromeLayout;
+  _TvInsetOwner _insetOwner = _TvInsetOwner.other;
+  bool _handoffPending = false;
 
-  void _notifyChromeLayoutIfChanged(EvPlayerChromeLayout next) {
-    final cb = widget.onChromeLayoutChanged;
-    if (cb == null || next == _lastNotifiedChromeLayout) return;
+  void _notifyChromeLayoutIfChanged(
+    EvPlayerChromeLayout next,
+    _TvInsetOwner owner,
+  ) {
+    final notify = widget.onChromeLayoutChanged;
+    if (notify == null || (next == _lastNotifiedChromeLayout && owner == _insetOwner)) return;
+    final handoff = owner != _TvInsetOwner.other &&
+        (_handoffPending || (_insetOwner != _TvInsetOwner.other && owner != _insetOwner));
+    _insetOwner = owner;
+    _handoffPending = handoff;
+    // Each accepted layout is a distinct request, even after A -> B -> A.
     _lastNotifiedChromeLayout = next;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.onChromeLayoutChanged == null) return;
-      if (_lastNotifiedChromeLayout == next) {
-        widget.onChromeLayoutChanged!(next);
+    bool current() => mounted && identical(_lastNotifiedChromeLayout, next);
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) async {
+      if (!current()) return;
+      try {
+        await notify(next);
+      } catch (_) {
+        // Keep the menu usable, but never reveal the title on a failed move.
+        if (handoff && owner == _TvInsetOwner.subtitlePopup && current()) {
+          setState(() => _handoffPending = false);
+        }
+        return;
+      }
+      if (handoff && current()) {
+        // Android lays out both subtitle views after acknowledging the margins.
+        await binding.endOfFrame;
+        if (current()) setState(() => _handoffPending = false);
       }
     });
   }
@@ -584,8 +613,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   /// item before or after.
   bool _stepsThroughTitles(int delta) {
     final titles = _titles;
-    if (titles?.wall == null) return false;
-    return titles!.ownsOrder ||
+    if (titles == null || titles.wall == null || titles.followsSessionQueue) return false;
+    return titles.ownsOrder ||
         (delta < 0 ? _snap.previousEpisode : _snap.nextEpisode) == null;
   }
 
@@ -618,6 +647,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   Future<void> _stepFromBar(int delta) async {
+    if (!_canStep(delta)) return;
     // The bar's own next button leaves an episode's watched state alone.
     if (delta > 0 && !_stepsThroughTitles(delta)) return widget.session.playNext();
     _step(delta);
@@ -652,7 +682,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _reclaimPlayerFocus();
     if (card.kind != MediaKind.movie) {
       EvPlayer.replaceActiveTarget(context, widget.session, target);
-    } else if (card.id != _snap.item?.id || _titles!.switching) {
+    } else if (card.id != _snap.item?.id || _titles!.switching || _titles!.followsSessionQueue) {
       _reportTitleError(_titles!.play(target, index));
     }
   }
@@ -803,6 +833,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   Future<void> _handleBarButton(PlayerBarButton button) async {
     switch (button.id) {
       case PlayerBarButtonId.information:
+        _pauseTimer?.cancel();
+        _pauseTimer = null;
         setState(() {
           _infoOverlayOpen = true;
           _panelOpen = false;
@@ -1064,14 +1096,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final msg = st.notice;
     if (msg == null || st.noticeRevision == _lastLearningNoticeRev) return;
     _lastLearningNoticeRev = st.noticeRevision;
-    logic.clearNotice();
+    final onExpired = logic.clearNotice();
     if (_creditsActive || _barState.hasOpenThing) return;
     final icon = (msg.startsWith('上一句') || msg.startsWith('已经是第一句') || msg.startsWith('重播本句'))
         ? EvIcons.prevCue
         : (msg.startsWith('下一句') || msg.startsWith('已经是最后一句'))
             ? EvIcons.nextCue
             : EvIcons.book;
-    _showToast(msg, icon: icon);
+    _showToast(msg, icon: icon, onExpired: onExpired);
   }
 
   void _setScreenLocked(bool value) {
@@ -1179,6 +1211,9 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _resetForGeneration(PlaybackSnapshot next) {
+    _lastNotifiedChromeLayout = null;
+    _insetOwner = _TvInsetOwner.other;
+    _handoffPending = false;
     _pauseTimer?.cancel(); _pauseTimer = null;
     _auroraFlashTimer?.cancel(); _auroraFlashTimer = null;
     _toastTimer?.cancel(); _toastTimer = null;
@@ -1333,11 +1368,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   }
 
   void _syncPauseState(PlaybackSnapshot snap) {
-    if (snap.phase == PlaybackPhase.paused && !_creditsActive && !_sheetOpen && _personVisit == null) {
+    if (snap.phase == PlaybackPhase.paused && !_creditsActive && !_sheetOpen && !_infoOverlayOpen && _personVisit == null) {
       if (!_pauseCardVisible && _pauseTimer == null) {
         _pauseTimer = Timer(widget.pauseDelay, () {
           _pauseTimer = null;
-          if (mounted && _snap.phase == PlaybackPhase.paused && !_creditsActive && !_sheetOpen && _personVisit == null) {
+          if (mounted && _snap.phase == PlaybackPhase.paused && !_creditsActive && !_sheetOpen && !_infoOverlayOpen && _personVisit == null) {
             setState(() => _pauseCardVisible = true);
             _ensureSheetDataLoaded();
           }
@@ -1414,10 +1449,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (err != null) _showToast(err);
   }
 
-  void _showToast(String message, {EvIconData? icon}) {
+  void _showToast(String message, {EvIconData? icon, VoidCallback? onExpired}) {
     _toastTimer?.cancel();
     setState(() { _toastMessage = message; _toastIcon = icon; _toastVisible = true; });
-    _toastTimer = Timer(const Duration(milliseconds: 3200), () { if (mounted) setState(() => _toastVisible = false); });
+    _toastTimer = Timer(const Duration(milliseconds: 3200), () {
+      if (!mounted) return;
+      setState(() => _toastVisible = false);
+      if (!_creditsActive && !_barState.hasOpenThing) onExpired?.call();
+    });
   }
 
   void _togglePlayPause() { unawaited(_snap.phase == PlaybackPhase.playing ? widget.session.pause() : widget.session.resume()); _pokeControls(); }
@@ -2261,7 +2300,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (widget.onChromeLayoutChanged != null &&
         _lastNotifiedChromeLayout != null &&
         _lastNotifiedChromeLayout != const EvPlayerChromeLayout()) {
-      widget.onChromeLayoutChanged!(const EvPlayerChromeLayout());
+      Future<void>.sync(() => widget.onChromeLayoutChanged!(const EvPlayerChromeLayout())).ignore();
     }
     _titles?.removeListener(_onTitlesChanged);
     _deletionMarks?.removeListener(_onDeletionMarks);
@@ -2338,7 +2377,18 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
         ? origSize.width / origSize.height
         : 16 / 9;
 
-    final sheetActive = _sheetActive, popoverActive = _popoverActive, showPauseInfo = _showPauseInfo;
+    final sheetActive = _sheetActive, popoverActive = _popoverActive;
+    final reservePauseInfo = _showPauseInfo && !(scale.isBig && (statsPopoverOpen || _panelOpen));
+    final popover = popoverActive && showControls ? _activePopover : null;
+    final anchor = _anchorRectForPopover(popover);
+    final tvSurface = scale.isBig && widget.transparentVideoSurface;
+    // Flutter's surface and Android's subtitle views are composed independently.
+    // Put both paused overlays in the same column so even a stale frame is safe.
+    final pausedSubtitleMenu = tvSurface && !_learningEnabled &&
+        _snap.phase == PlaybackPhase.paused && popover == EvPlayerPopoverKind.subs;
+    final pauseRight = EvPauseOverlay.cardLeft(scale) + EvPauseOverlay.cardWidth(scale);
+    final reservesSubtitleSpace = tvSurface &&
+        (popover == EvPlayerPopoverKind.subs || popover == EvPlayerPopoverKind.speed);
     final lockLayerActive = isLocked && openingDone && !creditsActive && !failed;
     final lockPromptVisible = lockLayerActive && (_lockPromptShown || _lockPromptHovered);
     final drawerSubtitleBottom = sheetActive
@@ -2349,11 +2399,36 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
             hasMultiSeason: (_flowState?.seasons.length ?? 0) > 1,
           )
         : (lockPromptVisible ? _EvLockPrompt.subtitleBottomOffset(scale) : null);
-    if (widget.onChromeLayoutChanged != null) {
+    var overlayInsets = EdgeInsets.zero;
+    if (widget.onChromeLayoutChanged != null || tvSurface) {
       final panelVisible = _panelOpen && !creditsActive && !isLocked;
       final creditsCardVisible = creditsActive && !failed;
+      var owner = _TvInsetOwner.other;
+      if (scale.isBig) {
+        final gap = scale.rem(0.5);
+        if (reservePauseInfo || pausedSubtitleMenu) {
+          if (pausedSubtitleMenu) {
+            owner = _TvInsetOwner.subtitlePopup;
+          } else if (tvSurface && !_learningEnabled && _pauseCardVisible) {
+            owner = _TvInsetOwner.pauseCard;
+          }
+          overlayInsets = EdgeInsets.only(left: pauseRight + gap);
+        } else if (statsPopoverOpen) {
+          overlayInsets = EdgeInsets.only(
+            right: EvPlaybackStatsPopover.cardWidth(scale) + scale.gutter + gap,
+          );
+        } else if (reservesSubtitleSpace) {
+          if (!_learningEnabled && popover == EvPlayerPopoverKind.subs) owner = _TvInsetOwner.subtitlePopup;
+          final (left, width) = EvPlayerQuickPopover.horizontalBounds(scale, popover!, anchor);
+          final right = scale.size.width - left - width;
+          overlayInsets = left >= right
+              ? EdgeInsets.only(right: scale.size.width - left + gap)
+              : EdgeInsets.only(left: left + width + gap);
+        }
+      }
       _notifyChromeLayoutIfChanged(
         EvPlayerChromeLayout(
+          overlayInsets: overlayInsets,
           controlsVisible: showControls,
           controlsHeight: showControls ? scale.rem(10.5) : 0,
           sidePanelOpen: panelVisible,
@@ -2365,8 +2440,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           drawerBottomHeight: drawerSubtitleBottom ?? 0,
           viewHeight: scale.size.height,
         ),
+        owner,
       );
     }
+    final showPauseInfo = reservePauseInfo && !_handoffPending;
     final pauseInfoManual = _infoOverlayOpen && !(_pauseCardVisible && !_learningEnabled);
 
     final videoFrame = EvCreditsVideoFrame(
@@ -2487,10 +2564,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 controller: _learningLogic!,
                 controlsVisible: showControls,
                 panelOpen: _panelOpen,
+                overlayInsets: tvSurface ? overlayInsets : EdgeInsets.zero,
                 bottomOffset: drawerSubtitleBottom,
                 scrubHovering: _scrubActive,
                 creditsActive: creditsActive,
-                hidden: showPauseInfo || _personVisit != null || _notebookOpen,
+                hidden: (showPauseInfo && !tvSurface) || _personVisit != null || _notebookOpen,
                 onOpenSubtitlesTab: isLocked ? null : () => _togglePanelTab('subs'),
                 onStartAiSubtitles: !isLocked && (_tracksLogic?.state.hasSubtitlePanel ?? false) ? _triggerAiSubtitleFromMenu : null,
                 onOpenLearningPanel: isLocked
@@ -2561,13 +2639,15 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               ),
             ),
             EvPlayerQuickPopover(
-              kind: popoverActive && showControls ? _activePopover : null,
+              kind: _handoffPending ? null : popover,
               snapshot: _snap,
               subtitleSnapshot: _activeSubSnap,
               hasSubtitlePanel: _tracksLogic?.state.hasSubtitlePanel ?? false,
               vocabCount: _learnState?.vocab.length ?? 0,
               statsOpen: _statsOpen,
-              anchorRect: _anchorRectForPopover(_activePopover),
+              reservesSubtitleSpace: reservesSubtitleSpace,
+              anchorRect: anchor,
+              rightLimit: pausedSubtitleMenu ? pauseRight : null,
               returnFocusNode: _returnFocusForPopover(_activePopover),
               onSelectSubtitle: (id) {
                 unawaited(_selectTrack(id));

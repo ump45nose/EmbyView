@@ -6,13 +6,19 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/playback/playback_failure.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/widgets.dart' hide Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:moonfin/playback/aether_backend.dart';
 import 'package:moonfin/ui/widgets/aether_video_view.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
+import 'package:moonfin/embyview/contracts/accounts.dart';
+import 'package:moonfin/embyview/contracts/services.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
+import 'package:moonfin/embyview/logic/player/player_titles_logic.dart';
+import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
@@ -167,6 +173,12 @@ class _Backend extends PlayerBackend implements AetherBackend {
 
 class _Native extends Fake implements EmbyViewNativePlayback {
   _Native(this.backend);
+  Object? insetError;
+  @override
+  Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
+    if (insetError case final error?) throw error;
+  }
+
   @override
   final AetherBackend backend;
   final events = StreamController<NativePlaybackSnapshot>.broadcast();
@@ -251,6 +263,13 @@ class _Native extends Fake implements EmbyViewNativePlayback {
     generation = sourceGeneration;
     animeOptions.add(anime4k);
   }
+}
+
+class _CueNative extends _Native {
+  _CueNative(super.backend);
+  final cues = StreamController<({int sourceGeneration, LiveNativeSubtitleCue? cue})>.broadcast();
+  @override
+  Stream<({int sourceGeneration, LiveNativeSubtitleCue? cue})> get subtitleCues => cues.stream;
 }
 
 class _Audio extends Fake implements NativePlaybackAudioInput {
@@ -487,12 +506,232 @@ class _AdjacentData extends Fake implements EmbyViewData, AdjacentEpisodeSource 
   }
 }
 
+class _Zone extends Fake implements EmbyViewData, TitleWallSource, OrderedWallListing {
+  static const WallQuery query = (
+    scope: WallScope.zone('movies'), sort: WallSort.title, sortOrder: null,
+    watched: WatchFilter.all, genreId: null, years: null, technology: null,
+  );
+  final cards = [
+    for (final id in ['movie-a', 'movie-b', 'movie-c'])
+      MediaCard(id: id, title: id, kind: MediaKind.movie),
+  ];
+  @override
+  Future<WallQuery?> titleWallFor(String itemId) async => query;
+  @override
+  Future<WallListing> openWall(WallQuery query) async => this;
+  @override
+  Future<WallFacets> wallFacets(WallQuery query) async => const WallFacets();
+  @override
+  WallInfo get info => WallInfo(total: cards.length, letterOffsets: const {});
+  @override
+  int? indexOf(String itemId) {
+    final index = cards.indexWhere((card) => card.id == itemId);
+    return index < 0 ? null : index;
+  }
+  @override
+  Future<Page<MediaCard>> page({required int offset, required int limit}) async =>
+      Page(items: cards.skip(offset).take(limit).toList(), total: cards.length);
+}
+
+class _Accounts extends Fake implements EmbyViewAccounts {}
+class _Prefs extends Fake implements EmbyViewPreferences {}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('subtitle inset acknowledgement fails when native layout fails', () async {
+    final backend = _Backend();
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _Native(backend);
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager, client: _Client(), native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/video')),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    const margins = EdgeInsets.only(left: 1260);
+    final error = PlatformException(code: 'INJECTED');
+    native.insetError = error;
+    await expectLater(session.setSubtitleSafeInsets(margins), throwsA(same(error)));
+    native.insetError = null;
+    await session.setSubtitleSafeInsets(margins);
+  });
+
+  for (final route in ['collection', 'zone', 'explicit pick', 'failed pick']) {
+    test('natural end with three zone films and a two-film collection: $route', () async {
+      final backend = _Backend();
+      final client = _Client();
+      var now = DateTime.utc(2026);
+      final manager = PlaybackManager()..setBackend(backend);
+      manager.clock = () => now;
+      final native = _Native(backend);
+      final adapter = MoonfinPlaybackAdapter(
+        manager: manager, client: client, native: native, audioInput: _Audio(),
+        redirectCache: PlaybackRedirectCache(
+          request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/video')),
+        ),
+      );
+      final services = EmbyViewServices(preferences: _Prefs(), accounts: _Accounts(), data: _Zone());
+      final wall = WallLogic(services: services, initialQuery: _Zone.query);
+      await wall.reload();
+      await pumpEventQueue();
+      final titles = PlayerTitlesLogic(services: services, wall: route == 'zone' ? wall : null);
+      addTearDown(() async {
+        titles.dispose();
+        wall.dispose();
+        await adapter.dispose();
+        await native.events.close();
+        manager.dispose();
+      });
+      final session = adapter.open(route == 'zone'
+          ? wall.playTargetAt(0)!
+          : const PlayTarget(itemId: 'movie-a', queueItemIds: ['movie-a', 'movie-b']));
+      titles.attach(session);
+      Future<void> firstFrame() async {
+        await pumpEventQueue(times: 30);
+        native.events.add(NativePlaybackSnapshot(sourceGeneration: native.generation, firstFrame: true));
+        await pumpEventQueue(times: 30);
+        expect(session.snapshot.firstFrameLatency, isNotNull);
+      }
+      Future<void> finish() async {
+        backend.durations.add(const Duration(minutes: 30));
+        backend.at = const Duration(minutes: 30);
+        backend.positions.add(backend.at);
+        await pumpEventQueue(times: 10);
+        now = now.add(const Duration(minutes: 30));
+        backend.completed.add(true);
+        await pumpEventQueue(times: 50);
+      }
+      await firstFrame();
+      expect(titles.wall!.cardAt(2)!.id, 'movie-c');
+      expect(titles.ownsOrder, route == 'zone');
+      expect(session.snapshot.nextEpisode?.id, 'movie-b');
+      if (route == 'failed pick') {
+        backend.failOpen = true;
+        await titles.play(titles.wall!.playTargetAt(1)!, 1);
+        await pumpEventQueue(times: 50);
+        expect(backend.urls.length, greaterThan(1));
+        expect(session.snapshot.item?.id, 'movie-b');
+        expect(session.snapshot.phase, PlaybackPhase.failed);
+        expect(session.snapshot.firstFrameLatency, isNull);
+        expect(titles.ownsOrder, isFalse);
+        expect(titles.switching, isFalse);
+        expect(titles.next, isNull);
+        expect(session.snapshot.nextEpisode, isNull);
+        expect(session.snapshot.target.queueItemIds, ['movie-a', 'movie-b']);
+        expect(manager.queueService.items.map((row) => row['Id']), ['movie-a', 'movie-b']);
+        expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a']);
+        // A late native frame from the failed open is not a successful pick.
+        native.events.add(NativePlaybackSnapshot(sourceGeneration: native.generation, firstFrame: true));
+        await pumpEventQueue();
+        expect(titles.ownsOrder, isFalse);
+        expect(titles.next, isNull);
+        backend.failOpen = false;
+        await titles.step(1);
+        await pumpEventQueue(times: 40);
+        expect(session.snapshot.item?.id, 'movie-b');
+        expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a']);
+        await session.retryOpen();
+        await firstFrame();
+        expect(session.snapshot.item?.id, 'movie-b');
+        expect(titles.ownsOrder, isFalse);
+        expect(session.snapshot.nextEpisode, isNull);
+        expect(manager.queueService.items.map((row) => row['Id']), ['movie-a', 'movie-b']);
+        await finish();
+        expect(session.snapshot.phase, PlaybackPhase.ended);
+        expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a', 'movie-b']);
+        return;
+      }
+      if (route == 'explicit pick') {
+        expect(await titles.play(titles.wall!.playTargetAt(1)!, 1), isNull);
+        await pumpEventQueue();
+        expect(session.snapshot.firstFrameLatency, isNull);
+        expect(titles.ownsOrder, isFalse);
+        expect(titles.next, isNull);
+      } else {
+        await finish();
+      }
+      await firstFrame();
+      expect(session.snapshot.item?.id, 'movie-b');
+      expect(titles.ownsOrder, route != 'collection');
+      expect(session.snapshot.nextEpisode?.id, route == 'collection' ? null : 'movie-c');
+      await finish();
+      expect(client.playbackApi.starts.map((s) => s['ItemId']),
+          ['movie-a', 'movie-b', if (route != 'collection') 'movie-c']);
+      expect(client.playbackApi.stops.map((s) => s['ItemId']), ['movie-a', 'movie-b']);
+      if (route == 'collection') expect(session.snapshot.phase, PlaybackPhase.ended);
+    });
+  }
+
+  test('native dialogue queued before a seek cannot confirm the pair at the new position', () async {
+    final backend = _Backend()..emitPositions = true;
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _CueNative(backend);
+    final client = _Client();
+    client.playbackApi.subtitles = [
+      {'Type': 'Subtitle', 'Index': 2, 'Codec': 'subrip', 'Language': 'eng'},
+      {'Type': 'Subtitle', 'Index': 5, 'Codec': 'webvtt', 'Language': 'zh'},
+    ];
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/video')),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.cues.close();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    native.events.add(NativePlaybackSnapshot(sourceGeneration: native.generation, firstFrame: true));
+    await pumpEventQueue();
+    final generation = session.snapshot.generation;
+    await session.selectSubtitle('$generation:2');
+    await session.seek(const Duration(seconds: 11));
+    await pumpEventQueue();
+    final learning = LearningLogic(session: session, initialEnabled: true);
+    addTearDown(learning.dispose);
+    final confirmations = <int>{};
+    learning.addListener(() {
+      if (learning.state.notice?.contains('已自动组合') == true) {
+        confirmations.add(session.snapshot.position.inSeconds);
+      }
+    });
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.secondarySubtitleId, '$generation:5');
+    expect(session.snapshot.position.inSeconds, 11);
+    void emit(int start) => native.cues.add((
+      sourceGeneration: native.generation,
+      cue: LiveNativeSubtitleCue(
+        id: 'line-$start', start: Duration(seconds: start), end: Duration(seconds: start + 4),
+        primaryText: 'Line $start', secondaryText: '台词 $start',
+      ),
+    ));
+    emit(10);
+    await session.seek(const Duration(seconds: 85));
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.position.inSeconds, 85);
+    expect(confirmations, isEmpty);
+    emit(84);
+    await pumpEventQueue();
+    expect(confirmations, {85});
+  });
+
   test('real movie collection session advances A to B through player flow and ends without a next item', () async {
     final backend = _Backend();
     final client = _Client();
+    var now = DateTime.utc(2026);
     final manager = PlaybackManager()..setBackend(backend);
+    manager.clock = () => now;
     final native = _Native(backend);
     final adapter = MoonfinPlaybackAdapter(
       manager: manager,
@@ -523,6 +762,7 @@ void main() {
     await pumpEventQueue(times: 30);
     expect(session.snapshot.target.itemId, 'movie-b');
     expect(session.snapshot.item?.id, 'movie-b');
+    expect(session.snapshot.target.queueItemIds, ['movie-a', 'movie-b']);
     expect(session.snapshot.nextEpisode, isNull);
     expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a', 'movie-b']);
     expect(client.playbackApi.stops, hasLength(1));
@@ -532,6 +772,17 @@ void main() {
     await flow.playNext();
     expect(client.playbackApi.starts, hasLength(2));
     expect(client.playbackApi.stops, hasLength(1));
+    expect(backend.urls, hasLength(2));
+
+    backend.durations.add(const Duration(minutes: 30));
+    backend.at = const Duration(minutes: 30);
+    backend.positions.add(backend.at);
+    await pumpEventQueue(times: 10);
+    now = now.add(const Duration(minutes: 30));
+    backend.completed.add(true);
+    await pumpEventQueue(times: 40);
+    expect(client.playbackApi.starts, hasLength(2));
+    expect(client.playbackApi.stops.last['ItemId'], 'movie-b');
     expect(backend.urls, hasLength(2));
   });
 

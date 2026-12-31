@@ -629,11 +629,11 @@ void main() {
   group('a ready-made Chinese track is never replaced by live translation', () {
     const en = PlaybackTrack(
       id: 'en', name: 'English', language: 'eng', format: 'subrip',
-      source: PlaybackTrackSource.embedded,
+      source: PlaybackTrackSource.embedded, supportsSecondarySubtitle: true,
     );
     const zh = PlaybackTrack(
       id: 'zh', name: 'Chinese Simplified', language: 'chi', format: 'subrip',
-      source: PlaybackTrackSource.embedded,
+      source: PlaybackTrackSource.embedded, supportsSecondarySubtitle: true,
     );
     // Longer than the 180 ms delay before a live translation request.
     Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 260));
@@ -676,6 +676,131 @@ void main() {
       // Keeps a request in flight, as a slow translation service would.
       service.delayedTranslation = Completer<String>();
     });
+
+    const ass = PlaybackTrack(
+      id: 'ass', name: '中文特效', language: 'zh', format: 'ass',
+      source: PlaybackTrackSource.embedded,
+    );
+    const pgs = PlaybackTrack(
+      id: 'pgs', name: '中文图片', language: 'zh', format: 'pgssub',
+      source: PlaybackTrackSource.embedded,
+    );
+
+    test('auto pair skips unsupported tracks and waits for the active track', () async {
+      session.delaySecondary = Completer<void>();
+      play(secondary: null, tracks: const [en, ass, pgs, zh]);
+      expect(session.calls.where((c) => c.startsWith('secondary:')), ['secondary:zh']);
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      play();
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      session.delaySecondary!.complete();
+      await flush();
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      play(line: (10, 14, null, '翻过山脊'));
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      play(line: (10, 14, 'Cross that ridge.', '翻过山脊'));
+      expect(logic.state.notice, '已自动组合双语字幕：Chinese Simplified');
+      final revision = logic.state.noticeRevision;
+      play(line: (15, 18, 'Go.', '走吧。'));
+      expect(logic.state.noticeRevision, revision);
+    });
+
+    test('auto pair ignores stale native dialogue after a seek while selection completes', () async {
+      session.delaySecondary = Completer<void>();
+      play(secondary: null);
+      play(line: (10, 14, 'Before seeking.', '拖动前。'));
+      await session.seek(const Duration(seconds: 75));
+      play(seconds: 75, line: (10, 14, 'Before seeking.', '拖动前。'));
+      session.delaySecondary!.complete();
+      await flush();
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      play(seconds: 75, line: (80, 84, 'A later line.', '下一句。'));
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      play(seconds: 75, line: (74, 78, 'After seeking.', '拖动后。'));
+      expect(logic.state.notice, contains('已自动组合'));
+    });
+
+    test('auto pair waits for the current interval with an offset and an open native cue', () async {
+      logic.setSubtitleOffset(const Duration(seconds: 2));
+      session.delaySecondary = Completer<void>();
+      play(secondary: null);
+      play();
+      session.delaySecondary!.complete();
+      await flush();
+      // At the end of the old interval (14 s + 2 s), do not reuse that line.
+      play(seconds: 16, line: (10, 14, 'Before.', '上一句。'));
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+      // Media3 reports an initial point before it learns the end of a cue.
+      play(seconds: 16, line: (14, 14, 'Now.', '这一句。'));
+      expect(logic.state.notice, contains('已自动组合'));
+    });
+
+    test('auto pair accepts matching document text and ignores other tracks', () async {
+      session.delaySecondary = Completer<void>();
+      play(secondary: null);
+      play();
+      session.delaySecondary!.complete();
+      await flush();
+      for (final id in ['old', 'zh']) {
+        panel.snapshot = SubtitleSnapshot(
+          generation: 2, selectedTrackId: 'en', secondaryTrackId: id,
+          cues: const [
+            SubtitleCue(id: 'e', start: Duration(seconds: 10), end: Duration(seconds: 14), text: 'Hello'),
+          ],
+          secondaryCues: const [
+            SubtitleCue(id: 'z', start: Duration(seconds: 10), end: Duration(seconds: 14), text: '你好'),
+          ],
+        );
+        play(seconds: 5);
+        expect(logic.state.notice, isNot(contains('已自动组合')));
+        play();
+        expect(logic.state.notice?.contains('已自动组合') == true, id == 'zh');
+      }
+    });
+
+    test('clearing the selected pair cancels a pending notice', () async {
+      session.delaySecondary = Completer<void>();
+      play(secondary: null);
+      play();
+      session.delaySecondary!.complete();
+      await flush();
+      play(secondary: null);
+      play(line: (10, 14, 'Go.', '走吧。'));
+      expect(logic.state.notice, isNot(contains('已自动组合')));
+    });
+
+    test('auto pair reports unavailable tracks once without selecting them', () async {
+      play(secondary: null, tracks: const [en, ass, pgs]);
+      await flush();
+      expect(session.calls.where((c) => c.startsWith('secondary:')), isEmpty);
+      expect(logic.state.notice, contains('没有可叠加'));
+      final revision = logic.state.noticeRevision;
+      play(secondary: null, tracks: const [en, ass, pgs]);
+      await flush();
+      expect(logic.state.noticeRevision, revision);
+    });
+
+    for (final outcome in ['ignored', 'disabled', 'failed', 'switched']) {
+      test('auto pair never claims success when $outcome', () async {
+        final messages = <String?>[];
+        logic.addListener(() => messages.add(logic.state.notice));
+        session.delaySecondary = Completer<void>();
+        play(secondary: null);
+        if (outcome == 'disabled') {
+          logic.setEnabled(false);
+          play();
+        }
+        if (outcome == 'switched') session.emit(10, gen: 3);
+        if (outcome == 'failed') {
+          session.delaySecondary!.completeError(const EmbyViewFailure('无法叠加'));
+        } else {
+          session.delaySecondary!.complete();
+        }
+        await flush();
+        expect(messages.whereType<String>().where((m) => m.contains('已自动组合')), isEmpty);
+        if (outcome == 'failed') expect(logic.state.notice, '无法叠加');
+      });
+    }
 
     test('Chinese line that starts late', () async {
       play(line: (10, 14, 'Cross that ridge.', null));

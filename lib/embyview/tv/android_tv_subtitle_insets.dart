@@ -32,10 +32,9 @@ EdgeInsets _androidTvCanvasInsets(EvPlayerChromeLayout layout) {
   if (layout.drawerBottomHeight > 0) {
     return EdgeInsets.only(bottom: layout.drawerBottomHeight);
   }
-  if (layout.controlsVisible && layout.controlsHeight > 0) {
-    return EdgeInsets.only(bottom: layout.controlsHeight);
-  }
-  return EdgeInsets.zero;
+  return layout.overlayInsets.copyWith(
+    bottom: layout.controlsVisible ? layout.controlsHeight : 0,
+  );
 }
 
 /// Mac and Windows draw the controls and the drawer over a full-window picture,

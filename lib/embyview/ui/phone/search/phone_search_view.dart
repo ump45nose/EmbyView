@@ -147,6 +147,13 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
     _syncingController = false;
   }
 
+  /// 组字区里只有字母数字：英文联想词，或还没选字的拼音（两者在文本上分不出来）。
+  /// 只做临时预览查询，不提交、不记历史、不动组字区与焦点。
+  static bool _asciiComposing(TextEditingValue v) =>
+      v.composing.isValid &&
+      !v.composing.isCollapsed &&
+      RegExp(r'^[A-Za-z0-9]+$').hasMatch(v.composing.textInside(v.text));
+
   void _onControllerChanged() {
     if (_syncingController) return;
     final val = _controller.value;
@@ -155,7 +162,11 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
     if (text == _lastText && composing == _lastComposing) return;
     _lastText = text;
     _lastComposing = composing;
-    _logic.updateInput(text, composing: composing);
+    _logic.updateInput(
+      text,
+      composing: composing,
+      previewWhileComposing: _asciiComposing(val),
+    );
   }
 
   void _onSubmitted(String value) {
@@ -187,6 +198,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
   }
 
   void _onTapPerson(PhoneSearchPersonResult person) {
+    _logic.beginPreviewNavigation();
     _focusNode.unfocus();
     unawaited(_logic.selectResult());
     widget.onOpenPerson?.call(
@@ -197,6 +209,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
   }
 
   void _onTapMedia(MediaCard card) {
+    _logic.beginPreviewNavigation();
     _focusNode.unfocus();
     unawaited(_logic.selectResult());
     if (card.kind == MediaKind.collection) {
@@ -207,6 +220,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
   }
 
   Future<void> _onPlayBestMatch(MediaCard card) async {
+    _logic.beginPreviewNavigation();
     _focusNode.unfocus();
     await _logic.prepareBestMatch(card);
     if (!mounted) return;
@@ -264,6 +278,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
           searchError: s.searchError,
           playingCardId: s.playingCardId,
           playError: s.playError,
+          resultIsPreview: s.resultIsPreview,
           downloadBadge: downloads?.active.length ?? 0,
           devicePixelRatio: dpr,
         );

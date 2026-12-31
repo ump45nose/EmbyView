@@ -16,6 +16,7 @@ final class SearchState {
     this.activeQuery = '',
     this.resultQuery = '',
     this.composing = false,
+    this.resultIsPreview = false,
     this.landing,
     this.results,
     this.people = const [],
@@ -32,6 +33,10 @@ final class SearchState {
   });
   final String query, initials, activeQuery, resultQuery;
   final bool composing, loadingLanding, searching, loadingMore;
+
+  /// The current [results] came from a temporary query run while the input
+  /// method still held an unfinished word.
+  final bool resultIsPreview;
   final SearchLanding? landing;
   final SearchResults? results;
   final List<PersonCredit> people;
@@ -52,6 +57,7 @@ final class SearchState {
     String? activeQuery,
     String? resultQuery,
     bool? composing,
+    bool? resultIsPreview,
     Object? landing = _unset,
     Object? results = _unset,
     List<PersonCredit>? people,
@@ -71,6 +77,7 @@ final class SearchState {
     activeQuery: activeQuery ?? this.activeQuery,
     resultQuery: resultQuery ?? this.resultQuery,
     composing: composing ?? this.composing,
+    resultIsPreview: resultIsPreview ?? this.resultIsPreview,
     landing: identical(landing, _unset)
         ? this.landing
         : landing as SearchLanding?,
@@ -134,6 +141,7 @@ final class SearchLogic extends ChangeNotifier {
   Timer? _debounce, _history;
   int _searchGen = 0, _landingGen = 0, _playGen = 0;
   bool _disposed = false, _searched = false;
+  String? _previewNavTerm;
   void _emit(SearchState s) {
     if (!_disposed) {
       _state = s;
@@ -233,12 +241,35 @@ final class SearchLogic extends ChangeNotifier {
     });
   }
 
-  void updateInput(String value, {bool composing = false}) {
+  /// [previewWhileComposing]: while the input method still holds an unfinished
+  /// word (`composing`), run a debounced temporary query so the results can be
+  /// previewed. It never commits: the query is not recorded in history, the
+  /// input and the composing state are left to the input method, and any later
+  /// input drops an older request, so a stale preview cannot replace newer
+  /// results. Letters typed with a pinyin keyboard look the same as an English
+  /// word, so a pinyin syllable may also trigger one preview query.
+  void updateInput(
+    String value, {
+    bool composing = false,
+    bool previewWhileComposing = false,
+  }) {
     if (_disposed) return;
+    final term = value.trim();
+    final navTerm = _previewNavTerm;
+    if (navTerm != null) {
+      if (!composing && term == navTerm) {
+        // Leaving the page from a preview unfocuses the field, and the input
+        // method then ends composing with the same text. That is not new
+        // input: no query, no history, and it must not cancel the playback or
+        // navigation that the tap just started.
+        _emit(state.copyWith(query: value, composing: false));
+        return;
+      }
+      _previewNavTerm = null; // any real edit ends the marker
+    }
     _cancelTimers();
     ++_searchGen;
     ++_playGen;
-    final term = value.trim();
     final queryChanged = value != state.query || state.initials.isNotEmpty;
     _emit(
       state.copyWith(
@@ -254,7 +285,15 @@ final class SearchLogic extends ChangeNotifier {
         focusedItemKey: queryChanged ? null : state.focusedItemKey,
       ),
     );
-    if (composing) return;
+    if (composing) {
+      if (previewWhileComposing && term.isNotEmpty) {
+        _debounce = Timer(
+          const Duration(milliseconds: 300),
+          () => unawaited(_search(term, allowComposing: true)),
+        );
+      }
+      return;
+    }
     if (term.isEmpty) {
       _emit(
         state.copyWith(
@@ -345,8 +384,19 @@ final class SearchLogic extends ChangeNotifier {
     await _search(term, allowComposing: !recordHistory);
   }
 
+  /// Call before leaving the page from a result tapped while the input method
+  /// still holds an unfinished word (a preview). The word is not committed:
+  /// it is not recorded in history and not queried again.
+  void beginPreviewNavigation() {
+    if (_disposed || !state.composing) return;
+    _debounce?.cancel();
+    _history?.cancel();
+    _previewNavTerm = state.query.trim();
+  }
+
   Future<void> selectResult() async {
     if (_disposed || state.composing || state.resultQuery.isEmpty) return;
+    if (_previewNavTerm != null && state.query.trim() == _previewNavTerm) return;
     if (state.query.trim() == state.resultQuery) _history?.cancel();
     await _record(state.resultQuery);
   }
@@ -472,6 +522,7 @@ final class SearchLogic extends ChangeNotifier {
       _emit(
         state.copyWith(
           resultQuery: term,
+          resultIsPreview: state.composing,
           results: result,
           people: people,
           searching: false,

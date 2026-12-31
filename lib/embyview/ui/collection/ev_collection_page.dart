@@ -16,11 +16,13 @@ class EvCollectionPage extends StatefulWidget {
     super.key,
     required this.collectionId,
     this.onOpenItem,
+    this.onOpenFilm,
     this.onPlayTarget,
   });
 
   final String collectionId;
   final ValueChanged<String>? onOpenItem;
+  final void Function(String id, List<String> queue)? onOpenFilm;
   final void Function(PlayTarget target, CardArtwork art, Rect? origin)? onPlayTarget;
 
   @override
@@ -308,7 +310,10 @@ class _EvCollectionPageState extends State<EvCollectionPage> {
       );
     }
 
-    final openItem = widget.onOpenItem ?? _scope?.shell.onOpenDetail;
+    final openFilm = widget.onOpenFilm;
+    final ValueChanged<String>? openItem = openFilm == null
+        ? widget.onOpenItem ?? _scope?.shell.onOpenDetail
+        : (id) => openFilm(id, _logic!.queueFrom(id));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

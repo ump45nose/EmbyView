@@ -766,6 +766,59 @@ class SyncService extends ChangeNotifier {
     }
   }
 
+  // A proxy can return its own 404 on the exact same URL. Require a
+  // positive item-specific error, even for JSON and plain-text responses.
+  static bool _confirmsMissingItem(Object? body, String itemId) {
+    if (body is Map) {
+      final status = body['ResponseStatus'] ?? body['responseStatus'] ?? body;
+      if (status is! Map) return false;
+      for (final fields in [body, status]) {
+        final id = fields['ItemId'] ?? fields['itemId'];
+        if (id != null && id.toString() != itemId) return false;
+      }
+      final code = status['ErrorCode'] ?? status['errorCode'] ?? status['code'];
+      if (code == 'ItemNotFound' || code == 'ItemNotFoundException') {
+        return true;
+      }
+      body = status['Message'] ?? status['message'];
+    }
+    if (body is! String) return false;
+    final message = body.trim();
+    final text = message.toLowerCase();
+    return text == 'item not found' ||
+        text == 'item not found.' ||
+        text == 'item does not exist' ||
+        text == 'item does not exist.' ||
+        (text.startsWith('item not found: ') &&
+            message.substring('item not found: '.length) == itemId);
+  }
+
+  static Future<Map<String, dynamic>?> _readProgressItem(
+    MediaServerClient client,
+    DownloadedItem row,
+  ) async {
+    try {
+      return await readPhoneItem(client, row.itemId);
+    } on DioException catch (error) {
+      final response = error.response;
+      if (error.type != DioExceptionType.badResponse ||
+          response == null ||
+          response.statusCode != 404 ||
+          error.requestOptions.method != 'GET') {
+        rethrow;
+      }
+      final user = row.parsedMetadata['EmbyViewOfflineUserId'] ?? client.userId;
+      final type = response.headers.value('content-type')?.toLowerCase();
+      if (user == null ||
+          !response.realUri.path.endsWith('/Users/$user/Items/${row.itemId}') ||
+          type?.contains('text/html') == true ||
+          !_confirmsMissingItem(response.data, row.itemId)) {
+        rethrow;
+      }
+      return null;
+    }
+  }
+
   // EmbyView: timestamp and legacy records share write, exact readback and
   // compare-and-set. Only the choice of winner and played flag differ.
   static Future<bool> _resolvePhoneRecord(
@@ -777,7 +830,8 @@ class SyncService extends ChangeNotifier {
     final row = trace.row;
     final recordedAt = trace.recordedAt;
     if (serverData == null) {
-      final item = await readPhoneItem(client, row.itemId);
+      final item = await _readProgressItem(client, row);
+      if (item == null) return _retireMissingItem(repo, trace);
       serverData = (item['UserData'] as Map?)?.cast<String, dynamic>();
     }
     if (phoneOperationCancelled) return trace.failed('cancelled');
@@ -839,7 +893,8 @@ class SyncService extends ChangeNotifier {
         await library.updatePlayedPosition(row.itemId, positionTicks: ticks);
       }
       trace.stage = 'readback';
-      final item = await readPhoneItem(client, row.itemId);
+      final item = await _readProgressItem(client, row);
+      if (item == null) return _retireMissingItem(repo, trace);
       if (phoneOperationCancelled) return trace.failed('cancelled');
       final actual = (item['UserData'] as Map?)?.cast<String, dynamic>();
       final actualTicks = (actual?['PlaybackPositionTicks'] as num?)?.toInt();
@@ -865,13 +920,37 @@ class SyncService extends ChangeNotifier {
           : (serverData['PlaybackPositionTicks'] as num?)?.toInt() ?? 0;
       resolvedData = serverData;
     }
-    if (phoneOperationCancelled) return trace.failed('cancelled');
-    trace.stage = 'commit';
-    final committed = await repo.commitPhoneProgress(
-      row,
+    return _commitProgress(
+      repo,
+      trace,
       ticks,
       mergeServerUserData(row.metadataJson, resolvedData),
+      localWins ? 'written' : 'adopted',
     );
+  }
+
+  static Future<bool> _retireMissingItem(
+    OfflineRepository repo,
+    _PhoneAttempt trace,
+  ) => _commitProgress(
+    repo,
+    trace,
+    trace.row.playbackPositionTicks,
+    trace.row.metadataJson,
+    'missing',
+  );
+
+  static Future<bool> _commitProgress(
+    OfflineRepository repo,
+    _PhoneAttempt trace,
+    int ticks,
+    String metadata,
+    String result,
+  ) async {
+    if (phoneOperationCancelled) return trace.failed('cancelled');
+    trace.stage = 'commit';
+    final row = trace.row;
+    final committed = await repo.commitPhoneProgress(row, ticks, metadata);
     if (!committed) {
       trace.stage = 'commit_rejected';
       final current = await repo.getItem(row.itemId);
@@ -880,13 +959,10 @@ class SyncService extends ChangeNotifier {
           !current.progressSynced &&
           current.serverId == row.serverId &&
           (current.playbackPositionTicks != row.playbackPositionTicks ||
-              phoneRecordedAt(current) != recordedAt);
+              phoneRecordedAt(current) != trace.recordedAt);
       return trace.failed(trace.stage);
     }
-    trace.log('progress_synced', {
-      ...trace.fields,
-      'result': localWins ? 'written' : 'adopted',
-    });
+    trace.log('progress_synced', {...trace.fields, 'result': result});
     return true;
   }
 

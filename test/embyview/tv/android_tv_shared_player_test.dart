@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide ThemeMode;
+import 'package:flutter/rendering.dart' show RenderAnimatedOpacity;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/embyview/embyview.dart';
@@ -14,6 +15,7 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_pause_overlay.dart';
 import 'package:moonfin/util/tv_ui_scale.dart';
 
 void main() {
@@ -402,6 +404,360 @@ void main() {
       },
     );
 
+    for (final paired in [false, true]) {
+      testWidgets('TV learning cue clears popovers and returns (paired=$paired)', (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final session = _FakePlaybackSession(PlaybackSnapshot(
+          generation: 1,
+          target: const PlayTarget(itemId: 'item-tv-1'),
+          phase: PlaybackPhase.paused,
+          position: const Duration(seconds: 26),
+          duration: const Duration(minutes: 45),
+          firstFrameLatency: const Duration(milliseconds: 120),
+          audioTracks: const [
+            PlaybackTrack(id: 'a', name: 'English', language: 'eng', source: PlaybackTrackSource.embedded),
+          ],
+          selectedAudioId: 'a',
+          subtitleTracks: [
+            PlaybackTrack(id: 's', name: 'SRT', language: paired ? 'eng' : 'und', source: PlaybackTrackSource.embyExternal),
+            if (paired) const PlaybackTrack(id: 'zh', name: '中文', language: 'chi', source: PlaybackTrackSource.embyExternal),
+          ],
+          selectedSubtitleId: 's',
+          secondarySubtitleId: paired ? 'zh' : null,
+          liveNativeSubtitle: LiveNativeSubtitleCue(
+            id: 'paused',
+            start: const Duration(seconds: 24),
+            end: const Duration(seconds: 28),
+            primaryText: paired ? 'English line' : '中文字幕',
+            secondaryText: paired ? '中文译文' : null,
+          ),
+        ));
+        addTearDown(session.dispose);
+        await tester.pumpWidget(MaterialApp(
+          home: EvThemeScope(
+            themeMode: ThemeMode.cinema,
+            sizeClass: EvSizeClass.big,
+            isAndroidTv: true,
+            child: Builder(builder: (ctx) =>
+                buildStageFivePlayerPage(ctx, session, isAndroidTvOverride: true)),
+          ),
+        ));
+        Future<void> settle() async {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 900));
+          await tester.pump();
+        }
+        Finder byKey(String name) => find.byKey(Key(name));
+        final cue = byKey('ev_learning_cue_paused');
+        final translation = byKey('ev_learning_cue_translation');
+        Future<void> tap(String name) async {
+          await tester.tap(byKey(name));
+          await settle();
+        }
+        void check(String name, {bool learning = true}) {
+          final panel = tester.getRect(byKey(name));
+          final safe = session.subtitleSafeInsetsHistory.last.deflateRect(
+            const Rect.fromLTWH(0, 0, 1920, 1080),
+          );
+          expect(safe.overlaps(panel), isFalse);
+          if (!learning) {
+            expect(cue, findsNothing);
+            return;
+          }
+          expect(translation, paired ? findsOneWidget : findsNothing);
+          final lines = find.descendant(of: cue, matching: find.byType(Text));
+          expect(lines, findsWidgets);
+          for (final text in tester.widgetList<Text>(lines)) {
+            final bounds = tester.getRect(find.byWidget(text));
+            expect(bounds.overlaps(panel), isFalse, reason: '${text.data} $bounds vs $name $panel');
+          }
+          expect(tester.getCenter(cue).dx, closeTo(safe.center.dx, 1));
+        }
+        await settle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await settle();
+        final original = tester.getRect(cue);
+        expect(original.center.dx, closeTo(960, 1));
+        await tap('ev_player_info');
+        check('ev_player_pause_card');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle();
+        expect(tester.getRect(cue), original);
+        await tester.tap(byKey('ev_player_tab_subs'));
+        await tester.pump();
+        check('ev_player_popover_subs');
+        await tester.pump(const Duration(seconds: 3));
+        check('ev_player_popover_subs');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle();
+        expect(tester.getRect(cue), original);
+        await tap('ev_player_speed');
+        check('ev_player_popover_speed');
+        await tester.tap(byKey('ev_pop_speed_stats'));
+        for (final ms in [0, 70, 70, 3000]) {
+          await tester.pump(Duration(milliseconds: ms));
+          expect(byKey('ev_player_popover_speed'), findsNothing);
+          check('ev_stats_popover');
+        }
+        await tap('ev_stats_popover_close');
+        expect(tester.getRect(cue), original);
+        await tap('ev_player_learning');
+        await tap('ev_pop_learn_exit');
+        expect(cue, findsNothing);
+        final barOnly = session.subtitleSafeInsetsHistory.last;
+        await tap('ev_player_tab_subs');
+        check('ev_player_popover_subs', learning: false);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle();
+        expect(session.subtitleSafeInsetsHistory.last, barOnly);
+        await tap('ev_player_speed');
+        await tap('ev_pop_speed_stats');
+        check('ev_stats_popover', learning: false);
+        await tap('ev_stats_popover_close');
+        expect(session.subtitleSafeInsetsHistory.last, barOnly);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 5));
+      });
+    }
+
+    testWidgets('TV pause card waits for native subtitles when closing the subtitle popup', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final session = _FakePlaybackSession(_playingSnapshot());
+      addTearDown(session.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: EvThemeScope(
+          themeMode: ThemeMode.cinema,
+          sizeClass: EvSizeClass.big,
+          isAndroidTv: true,
+          child: Builder(builder: (ctx) =>
+              buildStageFivePlayerPage(ctx, session, isAndroidTvOverride: true)),
+        ),
+      ));
+      bool cardVisible() => tester.widget<EvPauseOverlay>(find.byType(EvPauseOverlay)).visible;
+      double paintedOpacity() => tester.renderObject<RenderAnimatedOpacity>(
+        find.ancestor(
+          of: find.byKey(const Key('ev_player_pause_card')),
+          matching: find.byType(FadeTransition),
+        ).first,
+      ).opacity.value;
+      late EdgeInsets pausedInsets;
+      late Rect pauseCard;
+      final popup = find.byKey(const Key('ev_player_popover_subs'));
+      void checkSharedArea() {
+        // Even a stale Flutter surface with the whole old card must be safe.
+        final subtitles = pausedInsets.deflateRect(const Rect.fromLTWH(0, 0, 1920, 1080));
+        expect(subtitles.overlaps(pauseCard), isFalse);
+        expect(subtitles.width, greaterThan(480));
+        expect(session.subtitleSafeInsetsHistory.last, pausedInsets);
+        if (popup.evaluate().isNotEmpty) {
+          final menu = tester.getRect(popup);
+          expect(menu.left, greaterThanOrEqualTo(0));
+          expect(menu.right, lessThanOrEqualTo(pauseCard.right + 0.01));
+          expect(subtitles.overlaps(menu), isFalse);
+        }
+      }
+      Future<void> openSubtitles() async {
+        final moves = session.subtitleSafeInsetsHistory.length;
+        await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+        await tester.pump();
+        // Inspect the render object, not just the target of AnimatedOpacity.
+        expect(cardVisible(), isFalse);
+        expect(paintedOpacity(), 0);
+        checkSharedArea();
+        for (final ms in [16, 16, 128, 100]) {
+          await tester.pump(Duration(milliseconds: ms));
+          expect(paintedOpacity(), 0);
+          checkSharedArea();
+        }
+        await tester.pumpAndSettle();
+        expect(cardVisible(), isFalse);
+        expect(popup, findsOneWidget);
+        expect(find.byKey(const Key('ev_pop_sub_s1')).hitTestable(), findsOneWidget);
+        expect(session.subtitleSafeInsetsHistory.skip(moves), everyElement(pausedInsets));
+        checkSharedArea();
+      }
+      Future<Completer<void>> closeSubtitles() async {
+        final move = session.nextInsetsGate = Completer<void>();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
+        checkSharedArea();
+        expect(cardVisible(), isFalse);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(cardVisible(), isFalse);
+        return move;
+      }
+
+      await tester.pumpAndSettle();
+      await session.pause();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+      expect(paintedOpacity(), 1);
+      pausedInsets = session.subtitleSafeInsetsHistory.last;
+      pauseCard = tester.getRect(find.byKey(const Key('ev_player_pause_card')));
+      expect(pausedInsets.left, greaterThan(0));
+      await openSubtitles();
+      await tester.tap(find.byKey(const Key('ev_pop_sub_s1')));
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+      expect(popup, findsNothing);
+      checkSharedArea();
+      await openSubtitles();
+      final first = await closeSubtitles();
+      // A stale acknowledgement for an identical layout cannot release the
+      // next handoff when the viewer quickly reopens and closes the popup.
+      await openSubtitles();
+      final second = await closeSubtitles();
+      first.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isFalse);
+      second.complete();
+      await tester.pump();
+      expect(cardVisible(), isFalse);
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+
+      await openSubtitles();
+      final failed = await closeSubtitles();
+      failed.completeError(PlatformException(code: 'INJECTED'));
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isFalse);
+
+      // Reverse again while the menu is opening.
+      await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      final moves = session.subtitleSafeInsetsHistory.length;
+      final retry = await closeSubtitles();
+      expect(session.subtitleSafeInsetsHistory, hasLength(moves + 1));
+      retry.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+
+      // A delayed opening must not uncover either overlay during a later close.
+      final opening = session.nextInsetsGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 260));
+      await tester.pumpAndSettle();
+      checkSharedArea();
+      expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
+      expect(cardVisible(), isFalse);
+      final closing = await closeSubtitles();
+      opening.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isFalse);
+      expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
+      closing.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+
+      await openSubtitles();
+      final interrupted = await closeSubtitles();
+      await session.resume();
+      await tester.pump();
+      interrupted.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isFalse);
+      expect(session.subtitleSafeInsetsHistory.last.left, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('TV subtitles clear pause, film info, quick subtitles and stats, then return', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final session = _FakePlaybackSession(_playingSnapshot());
+      addTearDown(session.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: EvThemeScope(
+          themeMode: ThemeMode.cinema,
+          sizeClass: EvSizeClass.big,
+          isAndroidTv: true,
+          child: Builder(builder: (ctx) =>
+              buildStageFivePlayerPage(ctx, session, isAndroidTvOverride: true)),
+        ),
+      ));
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+        await tester.pump();
+      }
+      EdgeInsets insets() => session.subtitleSafeInsetsHistory.last;
+      void expectClear(String key) {
+        final card = tester.getRect(find.byKey(Key(key)));
+        final area = insets().deflateRect(const Rect.fromLTWH(0, 0, 1920, 1080));
+        expect(area.width, greaterThan(480));
+        expect(area.overlaps(card), isFalse, reason: '$key $card, subtitles $area');
+      }
+      Future<void> tap(String key) async {
+        await tester.tap(find.byKey(Key(key)));
+        await settle();
+      }
+      await settle();
+      await session.pause();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await settle();
+      expectClear('ev_player_pause_card');
+      await session.resume();
+      await settle();
+      expect(insets(), EdgeInsets.zero);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle();
+      final barOnly = insets();
+      expect(barOnly.bottom, greaterThan(0));
+      expect(session.snapshot.phase, PlaybackPhase.playing);
+      await tap('ev_player_tab_subs');
+      expectClear('ev_player_popover_subs');
+      expect(insets().right, greaterThan(0));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      expect(insets(), barOnly);
+
+      await tap('ev_player_info');
+      expectClear('ev_player_pause_card');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      expect(insets(), barOnly);
+      await tap('ev_player_tab_subs');
+      expectClear('ev_player_popover_subs');
+      expect(session.snapshot.phase, PlaybackPhase.paused);
+      expect(insets().left, greaterThan(0));
+      expect(insets().bottom, barOnly.bottom);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
+      await settle();
+      expect(insets(), barOnly);
+      await tap('ev_player_speed');
+      expectClear('ev_player_popover_speed');
+      await tester.tap(find.byKey(const Key('ev_pop_speed_stats')));
+      await tester.pump();
+      // The outgoing speed card used to linger above the statistics for
+      // 140 ms, after the subtitle area had already widened.
+      for (final ms in [0, 70, 90]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(find.byKey(const Key('ev_player_popover_speed')), findsNothing);
+        expectClear('ev_stats_popover');
+      }
+      await settle();
+      expectClear('ev_stats_popover');
+      await tap('ev_stats_popover_close');
+      expect(insets(), barOnly);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     testWidgets(
       'Android TV shared player reports chrome layout to session.setSubtitleSafeInsets across bar, side panel, credits and dispose',
       (tester) async {
@@ -550,6 +906,7 @@ class _FakePlaybackSession implements PlaybackSession {
   PlaybackSnapshot _snap;
   final _changes = StreamController<PlaybackSnapshot>.broadcast();
   final List<EdgeInsets> subtitleSafeInsetsHistory = [];
+  Completer<void>? nextInsetsGate;
 
   @override
   PlaybackSnapshot get snapshot => _snap;
@@ -592,6 +949,9 @@ class _FakePlaybackSession implements PlaybackSession {
   @override
   Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
     subtitleSafeInsetsHistory.add(insets);
+    final gate = nextInsetsGate;
+    nextInsetsGate = null;
+    await gate?.future;
   }
   @override
   Future<void> selectAudio(String trackId) async {}
@@ -618,8 +978,6 @@ class _FakePlaybackSession implements PlaybackSession {
   @override
   Future<void> playNext({bool finishCurrent = false}) async {}
   @override
-  Future<void> playPrevious() async {}
-  @override
   Future<void> dismissCreditsPrompt() async {}
   @override
   Future<void> retryOpen() async {}
@@ -642,6 +1000,8 @@ class _FakePlaybackSession implements PlaybackSession {
         subtitleTracks: _snap.subtitleTracks,
         selectedAudioId: _snap.selectedAudioId,
         selectedSubtitleId: _snap.selectedSubtitleId,
+        secondarySubtitleId: _snap.secondarySubtitleId,
+        liveNativeSubtitle: _snap.liveNativeSubtitle,
       );
 }
 

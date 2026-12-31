@@ -473,6 +473,8 @@ final class LearningLogic extends ChangeNotifier {
   LiveNativeSubtitleCue? _lastNativeCue;
   String? _autoPairedTrackKey;
   bool _autoPairing = false;
+  PlaybackTrack? _awaitingPairText;
+  VoidCallback? _afterEntryHint;
   List<SubtitleTrackState> _panelTracks = const [];
 
   /// What the paired Chinese track has really delivered so far: a Chinese
@@ -626,6 +628,7 @@ final class LearningLogic extends ChangeNotifier {
   }
 
   void _resetPairedTrack() {
+    _afterEntryHint = null;
     _autoPairing = false;
     _pairedChineseSeen = false;
     _pairedChineseAbsent = false;
@@ -757,6 +760,7 @@ final class LearningLogic extends ChangeNotifier {
     _captureEnabled = false;
     _nativeSuppressed = false;
     _autoPairedTrackKey = null;
+    _awaitingPairText = null;
     _resetPairedTrack();
     _liveTranslations.clear();
     _translatingKeys.clear();
@@ -795,6 +799,7 @@ final class LearningLogic extends ChangeNotifier {
       _lastNativeCue = null;
       _resetPairedTrack();
       if (primarySwitched) {
+        _awaitingPairText = null;
         ++_epoch;
         _pendingWordSaves.clear();
         _autoTranslateTimer?.cancel();
@@ -1021,6 +1026,7 @@ final class LearningLogic extends ChangeNotifier {
 
     if (_enabled) {
       _tryAutoPairBilingualTrack(play);
+      _confirmPairText(play, validSub);
       if (_maskMode == LearningMaskMode.bilingual) {
         _scheduleBilingualAutoTranslate();
       }
@@ -1042,7 +1048,7 @@ final class LearningLogic extends ChangeNotifier {
     if (!_isForeignWithSubtitles(play)) return;
     _autoEnabledItemId = itemId;
     if (_enabled) return;
-    setEnabled(true);
+    _setEnabled(true, autoEntering: true);
     final key = _shortcutLabels[ShortcutAction.toggleLearningMode];
     _message(
       key == null ? '外语片已自动进入学习模式 · 点控制栏学习按钮退出' : '外语片已自动进入学习模式 · 按 $key 退出',
@@ -1086,7 +1092,10 @@ final class LearningLogic extends ChangeNotifier {
         f == 'sup';
   }
 
-  void _tryAutoPairBilingualTrack(PlaybackSnapshot? play) {
+  void _tryAutoPairBilingualTrack(
+    PlaybackSnapshot? play, {
+    bool autoEntering = false,
+  }) {
     if (!autoPairBilingualTrack || !_enabled || play == null) return;
     final primaryId = play.selectedSubtitleId;
     if (primaryId == null) return;
@@ -1099,28 +1108,95 @@ final class LearningLogic extends ChangeNotifier {
     final primary = play.subtitleTracks
         .where((t) => t.id == primaryId)
         .firstOrNull;
-    if (primary == null || _isBitmapFormat(primary.format)) return;
+    if (primary == null) {
+      _autoPairedTrackKey = null;
+      return;
+    }
 
     final primaryIsZh =
         isChineseLanguageCode(primary.language) ||
         isChineseLanguageCode(primary.name);
     final candidates = play.subtitleTracks.where((t) {
-      if (t.id == primaryId || _isBitmapFormat(t.format)) return false;
+      if (t.id == primaryId || !t.supportsSecondarySubtitle || _isBitmapFormat(t.format)) {
+        return false;
+      }
       final isZh =
           isChineseLanguageCode(t.language) || isChineseLanguageCode(t.name);
       return primaryIsZh ? !isZh : isZh;
     });
-    final pick = candidates.firstOrNull;
-    if (pick == null) return;
+    final pick = _isBitmapFormat(primary.format) ? null : candidates.firstOrNull;
+    final epoch = _epoch;
+    bool stillCurrent() => _current(epoch) && _enabled &&
+        _autoPairedTrackKey == pairKey &&
+        _session.snapshot.selectedSubtitleId == primaryId;
+    if (pick == null) {
+      void reportUnavailable() {
+        if (!stillCurrent()) return;
+        final current = _session.snapshot;
+        if (current.secondarySubtitleId != null ||
+            current.phase == PlaybackPhase.ended ||
+            current.phase == PlaybackPhase.failed) return;
+        _message('没有可叠加的双语字幕');
+      }
+
+      // Only the exit hint's own expiry may surface this follow-up. A second
+      // timer would overwrite a newer playback error or user action.
+      if (autoEntering) {
+        _afterEntryHint = reportUnavailable;
+      } else {
+        scheduleMicrotask(reportUnavailable);
+      }
+      return;
+    }
     _autoPairing = true;
     unawaited(
-      _command(() => _session.selectSecondarySubtitle(pick.id)).whenComplete(() {
+      _command(() => _session.selectSecondarySubtitle(pick.id)).then((ok) {
         if (_disposed || _autoPairedTrackKey != pairKey) return;
         _autoPairing = false;
+        if (!stillCurrent()) return;
+        if (ok && _session.snapshot.secondarySubtitleId == pick.id) {
+          _awaitingPairText = pick;
+          _confirmPairText(_session.snapshot, _panel?.snapshot);
+        }
         // A failed pairing falls back to live translation, also while paused.
         _scheduleBilingualAutoTranslate();
       }),
     );
+  }
+
+  // A renderer may accept a selection while the stream is still loading.
+  // Only the selected track's own dialogue confirms a successful pairing.
+  void _confirmPairText(PlaybackSnapshot play, SubtitleSnapshot? sub) {
+    final pick = _awaitingPairText;
+    if (pick == null) return;
+    if (play.secondarySubtitleId != pick.id ||
+        _autoPairedTrackKey != '${play.generation}:${play.selectedSubtitleId}' ||
+        play.phase == PlaybackPhase.failed || play.phase == PlaybackPhase.ended) {
+      _awaitingPairText = null;
+      return;
+    }
+    // Wait for the same two lines the learning overlay can show. A loaded
+    // document can contain dialogue minutes before the first matching cue.
+    // activeCue can retain the last native line while a seek is in flight.
+    // It must not confirm a pair at the new position.
+    final position = play.position - _subtitleOffset;
+    final cue = activeCue;
+    if (cue == null ||
+        position < cue.start || position >= cue.end ||
+        cue.foreignText.trim().isEmpty ||
+        cue.translation?.trim().isNotEmpty != true) {
+      return;
+    }
+    final fromDocument = sub != null &&
+        sub.generation == play.generation &&
+        sub.secondaryTrackId == pick.id &&
+        _matchPairedTranslation(sub.secondaryCues, cue.start, cue.end) != null;
+    final native = play.liveNativeSubtitle;
+    final fromNative = native != null &&
+        position >= native.start && position < _nativeCueEnd(native) &&
+        native.secondaryText?.trim().isNotEmpty == true;
+    if (!fromDocument && !fromNative) return;
+    _awaitingPairText = null;
     _message('已自动组合双语字幕：${pick.name}');
   }
 
@@ -1253,6 +1329,10 @@ final class LearningLogic extends ChangeNotifier {
     return text.isEmpty ? null : text;
   }
 
+  static Duration _nativeCueEnd(LiveNativeSubtitleCue cue) => cue.end > cue.start
+      ? cue.end
+      : cue.start + const Duration(seconds: 3);
+
   BilingualCue? _bilingualFromNativeCue(
     LiveNativeSubtitleCue cue,
     String? priLang,
@@ -1262,9 +1342,7 @@ final class LearningLogic extends ChangeNotifier {
     final pRaw = cue.primaryText?.trim() ?? '',
         sRaw = cue.secondaryText?.trim() ?? '';
     if (pRaw.isEmpty && sRaw.isEmpty) return null;
-    final end = cue.end > cue.start
-        ? cue.end
-        : cue.start + const Duration(seconds: 3);
+    final end = _nativeCueEnd(cue);
     if (pRaw.isNotEmpty && sRaw.isNotEmpty) {
       final pZh = isChineseLanguageCode(priLang),
           sZh = isChineseLanguageCode(secLang);
@@ -1458,11 +1536,15 @@ final class LearningLogic extends ChangeNotifier {
     _notify();
   }
 
-  void setEnabled(bool value) {
+  void setEnabled(bool value) => _setEnabled(value);
+
+  void _setEnabled(bool value, {bool autoEntering = false}) {
     if (_disposed || _enabled == value) return;
     _enabled = value;
     if (!_enabled) {
       ++_epoch;
+      _afterEntryHint = null;
+      _awaitingPairText = null;
       _finishVoice(cancel: true, notify: false);
       _pendingPause = null;
       _clearPendingCue();
@@ -1491,7 +1573,7 @@ final class LearningLogic extends ChangeNotifier {
       closeLookup(resumeIfPausedByLookup: false);
     } else {
       _autoTranslateAuthFailed = false;
-      _tryAutoPairBilingualTrack(_lastPlay);
+      _tryAutoPairBilingualTrack(_lastPlay, autoEntering: autoEntering);
       if (_maskMode == LearningMaskMode.bilingual) {
         _scheduleBilingualAutoTranslate();
       }
@@ -2387,11 +2469,15 @@ final class LearningLogic extends ChangeNotifier {
     return item.title.trim().isNotEmpty ? item.title.trim() : '影片';
   }
 
-  void clearNotice() {
-    if (_disposed || _notice == null) return;
+  /// The caller may run the follow-up if this notice expires uninterrupted.
+  VoidCallback? clearNotice() {
+    if (_disposed || _notice == null) return null;
+    final followUp = _afterEntryHint;
+    _afterEntryHint = null;
     _notice = null;
     _state = _state.copyWith(notice: null);
     notifyListeners();
+    return followUp;
   }
 
   void _notify() {
@@ -2456,6 +2542,7 @@ final class LearningLogic extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     ++_epoch;
+    _afterEntryHint = null;
     _autoTranslateTimer?.cancel();
     _finishVoice(cancel: true);
     unawaited(_playSub.cancel());

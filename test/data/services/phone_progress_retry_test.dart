@@ -52,12 +52,12 @@ const _row = DownloadedItem(
   downloadSource: 'manual',
 );
 
-DioException _http(int code) {
-  final request = RequestOptions(path: _secret, data: 'privateBody');
+DioException _http(int code, {String path = _secret, Object? data}) {
+  final request = RequestOptions(path: path, data: 'privateBody');
   return DioException.badResponse(
     statusCode: code,
     requestOptions: request,
-    response: Response(requestOptions: request, statusCode: code),
+    response: Response(requestOptions: request, statusCode: code, data: data),
   );
 }
 
@@ -542,6 +542,58 @@ void main() {
     }),
   );
 
+  for (final (name, reply, missing) in [
+    (
+      '条目错误码',
+      {
+        'ResponseStatus': {'ErrorCode': 'ItemNotFoundException'},
+      },
+      true,
+    ),
+    ('明确不存在', {'message': 'Item does not exist.'}, true),
+    ('另一条目', {'ItemId': '43', 'Message': 'Item not found'}, false),
+    ('路由错误', {'message': 'Route for item not found'}, false),
+    ('无错误说明', null, false),
+  ]) {
+    test('单条查询 404 只按明确回复退出待同步 $name', () {
+      fakeAsync((clock) {
+        final f = _Fixture();
+        when(() => f.client.userId).thenReturn('SecretUser');
+        f.readError = _http(
+          404,
+          path: '/Users/SecretUser/Items/42',
+          data: reply,
+        );
+        f.run(clock);
+        expect(f.pending.isEmpty, missing);
+        expect(f.writes, 0);
+        expect(f.reads, 1);
+      });
+    });
+  }
+
+  test('单条查询回读确认条目不存在，保留本地位置并退出待同步', () {
+    fakeAsync((clock) {
+      final f = _Fixture();
+      when(() => f.client.userId).thenReturn('SecretUser');
+      when(() => f.library.updatePlayedPosition('42', positionTicks: 100))
+          .thenAnswer((_) async {
+            f.readError = _http(
+              404,
+              path: '/Users/SecretUser/Items/42',
+              data: 'Item not found: 42',
+            );
+          });
+      f.run(clock);
+      expect(f.reads, 2);
+      expect(f.committed, 100);
+      expect(f.pending, isEmpty);
+      expect(f.events.where((e) => e['result'] == 'missing'), hasLength(1));
+      expect(clock.nonPeriodicTimerCount, 0);
+    });
+  });
+
+  // A generic endpoint 404 does not confirm that this item is missing.
   for (final code in [401, 403, 404, 408, 429, 500, 503]) {
     test(
       'HTTP $code 只重试短暂错误，最多三次',

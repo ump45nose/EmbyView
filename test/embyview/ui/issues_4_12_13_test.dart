@@ -285,7 +285,10 @@ void main() {
 
     final prefs = _Prefs(), accounts = _Accounts(), immersion = _Immersion(), playback = _Playback();
     final data = _FakeData(
-      details: {'22258': MediaDetail(card: m2, collection: membership)},
+      details: {
+        '22258': MediaDetail(card: m2, collection: membership),
+        '22875': MediaDetail(card: m3, collection: membership),
+      },
       collections: {'45707': col3, '48055': col8},
     );
     final services = EmbyViewServices(
@@ -327,6 +330,21 @@ void main() {
     expect(colPlayBtn.tooltip, contains('接着看第 2 部'));
     expect(find.byKey(const Key('ev_collection_grid')), findsOneWidget);
     expect(find.byKey(const Key('ev_collection_horizontal_track')), findsNothing);
+
+    // Entering through the final film's detail keeps the collection boundary.
+    final lastFilm = find.byKey(const Key('ev_collection_film_22875'));
+    await tester.ensureVisible(lastFilm);
+    await settle();
+    await tester.tap(lastFilm);
+    await settle();
+    final previousBuilder = EvPlayer.pageBuilder;
+    addTearDown(() => EvPlayer.pageBuilder = previousBuilder);
+    EvPlayer.pageBuilder = (_, session, {origin, art}) => const SizedBox(key: Key('last-film'));
+    await tester.tap(find.byKey(const Key('ev_detail_play_btn')));
+    await settle();
+    expect(playback.opened.single.queueItemIds, ['22875']);
+    Navigator.of(tester.element(find.byKey(const Key('last-film')))).pop();
+    await settle();
 
     // Long collection (> 6 items) uses horizontal scroll track
     final playedTargets = <PlayTarget>[];

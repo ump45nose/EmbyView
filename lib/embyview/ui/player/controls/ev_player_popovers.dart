@@ -22,8 +22,10 @@ class EvPlayerQuickPopover extends StatefulWidget {
     this.hasSubtitlePanel = false,
     this.vocabCount = 0,
     this.statsOpen = false,
+    this.reservesSubtitleSpace = false,
     this.highlightedIndex = -1,
     this.anchorRect,
+    this.rightLimit,
     this.returnFocusNode,
     required this.onSelectSubtitle,
     this.onSelectSecondarySubtitle,
@@ -51,8 +53,11 @@ class EvPlayerQuickPopover extends StatefulWidget {
   final bool hasSubtitlePanel;
   final int vocabCount;
   final bool statsOpen;
+  final bool reservesSubtitleSpace;
   final int highlightedIndex;
   final Rect? anchorRect;
+  /// Right edge of the pause card when its column is shared with the menu.
+  final double? rightLimit;
   final FocusNode? returnFocusNode;
   final ValueChanged<String?> onSelectSubtitle;
   final ValueChanged<String?>? onSelectSecondarySubtitle;
@@ -72,6 +77,26 @@ class EvPlayerQuickPopover extends StatefulWidget {
   final VoidCallback? onOpenLearningSettings;
   final VoidCallback? onExitLearning;
   final VoidCallback onClose;
+
+  /// The player reserves the wider side of the anchored popup for subtitles.
+  static (double, double) horizontalBounds(EvScale s, EvPlayerPopoverKind kind, Rect? anchor) {
+    final vw = s.size.width > 0 ? s.size.width : 1440.0;
+    final double width = switch (kind) {
+      EvPlayerPopoverKind.subs => s.rem(23.0),
+      EvPlayerPopoverKind.audio => s.rem(21.0),
+      EvPlayerPopoverKind.speed => s.isBig ? s.rem(28.5) : s.rem(25.5),
+      EvPlayerPopoverKind.learn => s.rem(20.0),
+    };
+    final clampedW = math.min(width, math.max(s.rem(16.0), vw - 32.0));
+
+    final margin = s.isBig ? s.rem(3.0) : s.rem(1.5);
+    final left = anchor == null
+        ? vw - clampedW - s.rem(s.isBig ? 5.75 : 3.0)
+        : (anchor.center.dx - clampedW / 2).clamp(
+            margin, math.max(margin, vw - clampedW - margin),
+          ).toDouble();
+    return (left, clampedW);
+  }
 
   static int selectableCount(
     EvPlayerPopoverKind? kind,
@@ -135,7 +160,9 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
         }
       }
     } else if (old.kind != null) {
-      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      // TV returns the native subtitle area on this frame. Keeping the old
+      // card during the fade would cover text, especially on entry to stats.
+      if (old.reservesSubtitleSpace || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
         _ctrl.value = 0.0;
         _renderedKind = null;
       } else {
@@ -244,17 +271,13 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     final t = EvTheme.of(context);
     final s = EvScale.of(context);
     final pal = EvPanelPalette.of(t);
-    final vw = s.size.width > 0 ? s.size.width : 1440.0;
     final vh = s.size.height > 0 ? s.size.height : 900.0;
     final maxH = math.max(s.rem(14.0), vh - s.rem(12.0));
 
-    final double width = switch (kind) {
-      EvPlayerPopoverKind.subs => s.rem(23.0),
-      EvPlayerPopoverKind.audio => s.rem(21.0),
-      EvPlayerPopoverKind.speed => s.isBig ? s.rem(28.5) : s.rem(25.5),
-      EvPlayerPopoverKind.learn => s.rem(20.0),
-    };
-    final clampedW = math.min(width, math.max(s.rem(16.0), vw - 32.0));
+    final (anchorLeft, clampedW) = EvPlayerQuickPopover.horizontalBounds(s, kind, widget.anchorRect);
+    final left = widget.rightLimit == null
+        ? anchorLeft
+        : math.max(0.0, math.min(anchorLeft, widget.rightLimit! - clampedW));
 
     final Widget body = switch (kind) {
       EvPlayerPopoverKind.subs => _buildSubs(t, s, pal, maxH),
@@ -321,22 +344,9 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
     }
 
     final anchor = widget.anchorRect;
-    final double? posLeft;
-    final double? posRight;
-    final double posBottom;
-    if (anchor != null) {
-      final margin = s.isBig ? s.rem(3.0) : s.rem(1.5);
-      posLeft = (anchor.center.dx - clampedW / 2).clamp(
-        margin,
-        math.max(margin, vw - clampedW - margin),
-      );
-      posRight = null;
-      posBottom = math.max(s.rem(5.6), vh - anchor.top + s.rem(0.875));
-    } else {
-      posLeft = null;
-      posRight = s.isBig ? s.rem(5.75) : s.rem(3.0);
-      posBottom = s.rem(5.8);
-    }
+    final posBottom = anchor == null
+        ? s.rem(5.8)
+        : math.max(s.rem(5.6), vh - anchor.top + s.rem(0.875));
 
     return Positioned.fill(
       child: IgnorePointer(
@@ -356,8 +366,7 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
               ),
             ),
             Positioned(
-              left: posLeft,
-              right: posRight,
+              left: left,
               bottom: posBottom,
               child: AnimatedBuilder(
                 animation: _ctrl,

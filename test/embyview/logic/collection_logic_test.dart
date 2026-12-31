@@ -108,6 +108,8 @@ void main() {
     await logic.load();
     expect(logic.state.next!.item.card.id, 'a');
     expect(logic.primaryTarget(sequential: true)!.queueItemIds, ['a', 'b']);
+    expect(logic.primaryTarget()!.queueItemIds, ['a']);
+    expect(logic.queueFrom('b'), ['b']);
     data.fail = true;
     await logic.toggleAllPlayed();
     expect(data.changes, [('a', true), ('b', true)]);

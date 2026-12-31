@@ -220,6 +220,7 @@ class RemoveWatchedService {
       final current = await _rowOn(item.id, client, serverId);
       if (SyncService.phoneOperationCancelled ||
           current == null ||
+          !current.progressSynced ||
           current.downloadStatus != 2 ||
           current.downloadedAt != downloadedAt[item.id] ||
           current.jobGeneration != generations[item.id]) {
