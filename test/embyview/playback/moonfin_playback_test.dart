@@ -15,6 +15,7 @@ import 'package:moonfin/ui/widgets/aether_video_view.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
 import 'package:moonfin/embyview/contracts/accounts.dart';
 import 'package:moonfin/embyview/contracts/services.dart';
+import 'package:moonfin/embyview/logic/learning/learning_logic.dart';
 import 'package:moonfin/embyview/logic/player/player_titles_logic.dart';
 import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
@@ -255,6 +256,13 @@ class _Native extends Fake implements EmbyViewNativePlayback {
     generation = sourceGeneration;
     animeOptions.add(anime4k);
   }
+}
+
+class _CueNative extends _Native {
+  _CueNative(super.backend);
+  final cues = StreamController<({int sourceGeneration, LiveNativeSubtitleCue? cue})>.broadcast();
+  @override
+  Stream<({int sourceGeneration, LiveNativeSubtitleCue? cue})> get subtitleCues => cues.stream;
 }
 
 class _Audio extends Fake implements NativePlaybackAudioInput {
@@ -593,6 +601,10 @@ void main() {
         expect(titles.ownsOrder, isFalse);
         expect(titles.next, isNull);
         backend.failOpen = false;
+        await titles.step(1);
+        await pumpEventQueue(times: 40);
+        expect(session.snapshot.item?.id, 'movie-b');
+        expect(client.playbackApi.starts.map((s) => s['ItemId']), ['movie-a']);
         await session.retryOpen();
         await firstFrame();
         expect(session.snapshot.item?.id, 'movie-b');
@@ -624,6 +636,63 @@ void main() {
       if (route == 'collection') expect(session.snapshot.phase, PlaybackPhase.ended);
     });
   }
+
+  test('native dialogue queued before a seek cannot confirm the pair at the new position', () async {
+    final backend = _Backend()..emitPositions = true;
+    final manager = PlaybackManager()..setBackend(backend);
+    final native = _CueNative(backend);
+    final client = _Client();
+    client.playbackApi.subtitles = [
+      {'Type': 'Subtitle', 'Index': 2, 'Codec': 'subrip', 'Language': 'eng'},
+      {'Type': 'Subtitle', 'Index': 5, 'Codec': 'webvtt', 'Language': 'zh'},
+    ];
+    final adapter = MoonfinPlaybackAdapter(
+      manager: manager, client: client, native: native, audioInput: _Audio(),
+      redirectCache: PlaybackRedirectCache(
+        request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/video')),
+      ),
+    );
+    addTearDown(() async {
+      await adapter.dispose();
+      await native.cues.close();
+      await native.events.close();
+      manager.dispose();
+    });
+    final session = adapter.open(const PlayTarget(itemId: 'movie'));
+    await pumpEventQueue(times: 30);
+    native.events.add(NativePlaybackSnapshot(sourceGeneration: native.generation, firstFrame: true));
+    await pumpEventQueue();
+    final generation = session.snapshot.generation;
+    await session.selectSubtitle('$generation:2');
+    await session.seek(const Duration(seconds: 11));
+    await pumpEventQueue();
+    final learning = LearningLogic(session: session, initialEnabled: true);
+    addTearDown(learning.dispose);
+    final confirmations = <int>{};
+    learning.addListener(() {
+      if (learning.state.notice?.contains('已自动组合') == true) {
+        confirmations.add(session.snapshot.position.inSeconds);
+      }
+    });
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.secondarySubtitleId, '$generation:5');
+    expect(session.snapshot.position.inSeconds, 11);
+    void emit(int start) => native.cues.add((
+      sourceGeneration: native.generation,
+      cue: LiveNativeSubtitleCue(
+        id: 'line-$start', start: Duration(seconds: start), end: Duration(seconds: start + 4),
+        primaryText: 'Line $start', secondaryText: '台词 $start',
+      ),
+    ));
+    emit(10);
+    await session.seek(const Duration(seconds: 85));
+    await pumpEventQueue(times: 30);
+    expect(session.snapshot.position.inSeconds, 85);
+    expect(confirmations, isEmpty);
+    emit(84);
+    await pumpEventQueue();
+    expect(confirmations, {85});
+  });
 
   test('real movie collection session advances A to B through player flow and ends without a next item', () async {
     final backend = _Backend();
