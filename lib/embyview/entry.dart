@@ -548,12 +548,10 @@ Widget buildStageFivePlayerPage(
     art: art,
     clipCapturer: native is MacClipNativePlayback ? native : null,
     transparentVideoSurface: androidTv,
-    onChromeLayoutChanged: (layout) => unawaited(
-      session.setSubtitleSafeInsets(
-        androidTv
-            ? resolveAndroidTvSubtitleSafeInsets(layout, canvasScale: canvasScale)
-            : resolveDesktopSubtitleSafeInsets(layout),
-      ),
+    onChromeLayoutChanged: (layout) => session.setSubtitleSafeInsets(
+      androidTv
+          ? resolveAndroidTvSubtitleSafeInsets(layout, canvasScale: canvasScale)
+          : resolveDesktopSubtitleSafeInsets(layout),
     ),
   );
   if (!androidTv) return page;

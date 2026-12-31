@@ -14,6 +14,7 @@ import 'package:moonfin/embyview/ui/player/controls/ev_player_controls.dart';
 import 'package:moonfin/embyview/ui/player/ev_player_page.dart';
 import 'package:moonfin/embyview/ui/player/open/ev_player_opening.dart';
 import 'package:moonfin/embyview/ui/player/overlays/ev_credits_overlay.dart';
+import 'package:moonfin/embyview/ui/player/overlays/ev_pause_overlay.dart';
 import 'package:moonfin/util/tv_ui_scale.dart';
 
 void main() {
@@ -520,6 +521,74 @@ void main() {
       });
     }
 
+    testWidgets('TV pause card waits for native subtitles when closing the subtitle popup', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final session = _FakePlaybackSession(_playingSnapshot());
+      addTearDown(session.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: EvThemeScope(
+          themeMode: ThemeMode.cinema,
+          sizeClass: EvSizeClass.big,
+          isAndroidTv: true,
+          child: Builder(builder: (ctx) =>
+              buildStageFivePlayerPage(ctx, session, isAndroidTvOverride: true)),
+        ),
+      ));
+      bool cardVisible() => tester.widget<EvPauseOverlay>(find.byType(EvPauseOverlay)).visible;
+      Future<void> openSubtitles() async {
+        await tester.tap(find.byKey(const Key('ev_player_tab_subs')));
+        await tester.pumpAndSettle();
+        expect(cardVisible(), isFalse);
+        expect(session.subtitleSafeInsetsHistory.last.right, greaterThan(0));
+      }
+      Future<Completer<void>> closeSubtitles() async {
+        final move = session.pauseInsetsGate = Completer<void>();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
+        expect(session.subtitleSafeInsetsHistory.last.left, greaterThan(0));
+        expect(cardVisible(), isFalse);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(cardVisible(), isFalse);
+        return move;
+      }
+
+      await tester.pumpAndSettle();
+      await session.pause();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+      await openSubtitles();
+      final first = await closeSubtitles();
+      // A stale acknowledgement for an identical layout cannot release the
+      // next handoff when the viewer quickly reopens and closes the popup.
+      await openSubtitles();
+      final second = await closeSubtitles();
+      first.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isFalse);
+      second.complete();
+      await tester.pump();
+      expect(cardVisible(), isFalse);
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isTrue);
+
+      await openSubtitles();
+      final interrupted = await closeSubtitles();
+      await session.resume();
+      await tester.pump();
+      interrupted.complete();
+      await tester.pumpAndSettle();
+      expect(cardVisible(), isFalse);
+      expect(session.subtitleSafeInsetsHistory.last.left, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 2));
+    });
+
     testWidgets('TV subtitles clear pause, film info, quick subtitles and stats, then return', (tester) async {
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1;
@@ -745,6 +814,7 @@ class _FakePlaybackSession implements PlaybackSession {
   PlaybackSnapshot _snap;
   final _changes = StreamController<PlaybackSnapshot>.broadcast();
   final List<EdgeInsets> subtitleSafeInsetsHistory = [];
+  Completer<void>? pauseInsetsGate;
 
   @override
   PlaybackSnapshot get snapshot => _snap;
@@ -787,6 +857,7 @@ class _FakePlaybackSession implements PlaybackSession {
   @override
   Future<void> setSubtitleSafeInsets(EdgeInsets insets) async {
     subtitleSafeInsetsHistory.add(insets);
+    if (insets.left > 0) await pauseInsetsGate?.future;
   }
   @override
   Future<void> selectAudio(String trackId) async {}
