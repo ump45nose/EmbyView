@@ -69,6 +69,7 @@ class _Stage7FakeData extends FakeData {
   final List<int> searchOffsets = [];
   final List<String> recordedTerms = [];
   SearchResults Function(String term, int offset)? onSearch;
+  Future<SearchResults> Function(String term, int offset)? onSearchAsync;
   MediaDetail Function(String itemId)? onDetail;
 
   @override
@@ -123,6 +124,7 @@ class _Stage7FakeData extends FakeData {
   }) async {
     searchCalls.add(query);
     searchOffsets.add(offset);
+    if (onSearchAsync != null) return onSearchAsync!(query, offset);
     if (onSearch != null) return onSearch!(query, offset);
     return const SearchResults();
   }
@@ -706,6 +708,77 @@ void main() {
       await tester.tap(find.byKey(const Key('ev_phone_search_person_p1')));
       await tester.pump();
       expect(openedPeople, ['p1']);
+    });
+
+    testWidgets('手机搜索：英文输入（已提交的字母）不按搜索键也实时出结果', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final data = _Stage7FakeData()
+        ..onSearch = (term, offset) => SearchResults(
+              groups: [
+                SearchGroup(
+                  libraryId: 'movies',
+                  name: '电影',
+                  items: [MediaCard(id: 'inception', kind: MediaKind.movie, title: 'Inception', year: 2010)],
+                  total: 1,
+                ),
+              ],
+              total: 1,
+            );
+      await tester.pumpWidget(_wrap(PhoneSearchView(services: _services(data))));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('ev_phone_search_input')), 'Incep');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(data.searchCalls, ['Incep']);
+      expect(find.byKey(const Key('ev_phone_search_media_inception')), findsOneWidget);
+    });
+
+    testWidgets('手机搜索：连续输入时旧请求晚到，不覆盖新结果', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final slow = Completer<SearchResults>();
+      SearchResults one(String id, String title) => SearchResults(
+            groups: [
+              SearchGroup(
+                libraryId: 'movies',
+                name: '电影',
+                items: [MediaCard(id: id, kind: MediaKind.movie, title: title, year: 2010)],
+                total: 1,
+              ),
+            ],
+            total: 1,
+          );
+      final data = _Stage7FakeData()
+        ..onSearchAsync = (term, offset) {
+          if (term == 'in') return slow.future;
+          return Future.value(one('inception', 'Inception'));
+        };
+      await tester.pumpWidget(_wrap(PhoneSearchView(services: _services(data))));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('ev_phone_search_input')), 'in');
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(data.searchCalls, ['in']);
+      await tester.enterText(find.byKey(const Key('ev_phone_search_input')), 'inc');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(data.searchCalls, ['in', 'inc']);
+      expect(find.byKey(const Key('ev_phone_search_media_inception')), findsOneWidget);
+
+      // 「in」的旧请求这时才回来。
+      slow.complete(one('interstellar', 'Interstellar'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_search_media_interstellar')), findsNothing);
+      expect(find.byKey(const Key('ev_phone_search_media_inception')), findsOneWidget);
     });
 
     testWidgets('EvPhoneHost wires search -> bestMatch wifi ask and search -> person -> detail back stack', (tester) async {

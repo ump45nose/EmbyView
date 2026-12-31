@@ -90,7 +90,12 @@ PhoneLoginState mapPhoneLoginState({
       ),
   ];
 
-  final failedCount = mappedAddresses.where((a) => a.error != null).length;
+  // 「连不上」横幅只对应真实的连接失败；地址留空这类本地校验只在输入框下提示，
+  // 不请求服务器，也不叠加横幅。
+  final failedCount = [
+    for (final d in addressDrafts)
+      if (failures[d.url.trim()] != null) d,
+  ].length;
   String? serverErrorTitle;
   String? serverErrorDetail;
   if (!busy &&
