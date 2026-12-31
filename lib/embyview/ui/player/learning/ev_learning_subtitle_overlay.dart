@@ -20,6 +20,7 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
     required this.controller,
     required this.controlsVisible,
     required this.panelOpen,
+    this.overlayInsets = EdgeInsets.zero,
     this.bottomOffset,
     this.scrubHovering = false,
     this.creditsActive = false,
@@ -32,6 +33,7 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
   final LearningLogic controller;
   final bool controlsVisible;
   final bool panelOpen;
+  final EdgeInsets overlayInsets;
   final double? bottomOffset;
   final bool scrubHovering;
   final bool creditsActive;
@@ -99,11 +101,16 @@ class EvLearningSubtitleOverlay extends StatelessWidget {
                   ),
                 ),
               if (showCueBox)
-                _InteractiveCueBox(
-                  cue: cue,
-                  controller: ctrl,
-                  theme: theme,
-                  scale: scale,
+                // Apply the TV card bounds on this frame, without waiting for
+                // the 350 ms controls animation to move the subtitle.
+                Padding(
+                  padding: overlayInsets,
+                  child: _InteractiveCueBox(
+                    cue: cue,
+                    controller: ctrl,
+                    theme: theme,
+                    scale: scale,
+                  ),
                 ),
             ],
           ),

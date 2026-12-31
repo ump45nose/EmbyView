@@ -2362,7 +2362,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final showPauseInfo = _showPauseInfo && !(scale.isBig && (statsPopoverOpen || _panelOpen));
     final popover = popoverActive && showControls ? _activePopover : null;
     final anchor = _anchorRectForPopover(popover);
-    final reservesSubtitleSpace = scale.isBig && widget.transparentVideoSurface &&
+    final tvSurface = scale.isBig && widget.transparentVideoSurface;
+    final reservesSubtitleSpace = tvSurface &&
         (popover == EvPlayerPopoverKind.subs || popover == EvPlayerPopoverKind.speed);
     final drawerSubtitleBottom = sheetActive
         ? EvPlayerBottomSheet.subtitleBottomOffset(
@@ -2372,10 +2373,10 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
             hasMultiSeason: (_flowState?.seasons.length ?? 0) > 1,
           )
         : null;
-    if (widget.onChromeLayoutChanged != null) {
+    var overlayInsets = EdgeInsets.zero;
+    if (widget.onChromeLayoutChanged != null || tvSurface) {
       final panelVisible = _panelOpen && !creditsActive && !isLocked;
       final creditsCardVisible = creditsActive && !failed;
-      var overlayInsets = EdgeInsets.zero;
       if (scale.isBig) {
         final gap = scale.rem(0.5);
         if (showPauseInfo) {
@@ -2528,10 +2529,11 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
                 controller: _learningLogic!,
                 controlsVisible: showControls,
                 panelOpen: _panelOpen,
+                overlayInsets: tvSurface ? overlayInsets : EdgeInsets.zero,
                 bottomOffset: drawerSubtitleBottom,
                 scrubHovering: _scrubActive,
                 creditsActive: creditsActive,
-                hidden: showPauseInfo || _personVisit != null || _notebookOpen,
+                hidden: (showPauseInfo && !tvSurface) || _personVisit != null || _notebookOpen,
                 onOpenSubtitlesTab: isLocked ? null : () => _togglePanelTab('subs'),
                 onStartAiSubtitles: !isLocked && (_tracksLogic?.state.hasSubtitlePanel ?? false) ? _triggerAiSubtitleFromMenu : null,
                 onOpenLearningPanel: isLocked
