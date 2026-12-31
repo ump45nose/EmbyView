@@ -911,6 +911,176 @@ void main() {
       expect(data.recordedTerms, ['诺兰']);
     });
 
+    // 组字预览里点结果：能导航，但未提交的组字原词不进历史、不重复查询。
+    for (final target in ['media', 'person', 'best']) {
+      testWidgets('手机搜索：点组字预览里的${{'media': '影片', 'person': '人物', 'best': '最佳匹配播放'}[target]}，不记历史、不重查，返回后仍在', (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        final data = _Stage7FakeData()
+          ..onSearch = (term, offset) => const SearchResults(
+                bestMatch: MediaCard(id: 'inception', kind: MediaKind.movie, title: 'Inception', year: 2010),
+                groups: [
+                  SearchGroup(
+                    libraryId: 'people',
+                    name: '人物',
+                    items: [MediaCard(id: 'p1', kind: MediaKind.movie, title: 'Christopher Nolan', rating: '导演')],
+                    total: 1,
+                  ),
+                  SearchGroup(
+                    libraryId: 'movies',
+                    name: '电影',
+                    items: [MediaCard(id: 'inception', kind: MediaKind.movie, title: 'Inception', year: 2010)],
+                    total: 1,
+                  ),
+                ],
+                total: 1,
+              );
+        final opened = <String>[];
+        final people = <String>[];
+        final played = <PlayTarget>[];
+        await tester.pumpWidget(
+          _wrap(
+            PhoneSearchView(
+              services: _services(data),
+              onOpenDetail: opened.add,
+              onOpenPerson: (id, {name, roleHint}) => people.add(id),
+              onPlayTarget: (t, {art}) async => played.add(t),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.showKeyboard(find.byKey(const Key('ev_phone_search_input')));
+        final editable = tester.widget<EditableText>(find.byKey(const Key('ev_phone_search_input')));
+        editable.controller.value = const TextEditingValue(
+          text: 'Incep',
+          selection: TextSelection.collapsed(offset: 5),
+          composing: TextRange(start: 0, end: 5),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+        expect(data.searchCalls, ['Incep']);
+
+        final key = {
+          'media': 'ev_phone_search_media_inception',
+          'person': 'ev_phone_search_person_p1',
+          'best': 'ev_phone_search_best_play',
+        }[target]!;
+        await tester.tap(find.byKey(Key(key)));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 1800));
+
+        expect(opened.length + people.length + played.length, 1);
+        expect(data.recordedTerms, isEmpty);
+        expect(data.searchCalls, ['Incep']);
+        // 返回后：文字与预览结果仍在，没有被清掉或重查。
+        expect(editable.controller.text, 'Incep');
+        expect(find.byKey(const Key('ev_phone_search_media_inception')), findsOneWidget);
+      });
+    }
+
+    testWidgets('手机搜索：选字上屏后，旧预览立刻不可见不可点（不等新查询发出）', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      SearchResults one(String id) => SearchResults(
+            groups: [
+              SearchGroup(
+                libraryId: 'movies',
+                name: '电影',
+                items: [MediaCard(id: id, kind: MediaKind.movie, title: id, year: 2014)],
+                total: 1,
+              ),
+            ],
+            total: 1,
+          );
+      final data = _Stage7FakeData()
+        ..onSearchAsync = (term, offset) async {
+          if (term == 'nl') return one('old');
+          await Future<void>.delayed(const Duration(milliseconds: 800));
+          return one('new');
+        };
+      final opened = <String>[];
+      await tester.pumpWidget(_wrap(PhoneSearchView(services: _services(data), onOpenDetail: opened.add)));
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(find.byKey(const Key('ev_phone_search_input')));
+      final editable = tester.widget<EditableText>(find.byKey(const Key('ev_phone_search_input')));
+      editable.controller.value = const TextEditingValue(
+        text: 'nl',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_search_media_old')), findsOneWidget);
+
+      editable.controller.value = const TextEditingValue(
+        text: '诺兰',
+        selection: TextSelection.collapsed(offset: 2),
+      );
+      for (final ms in [1, 50, 100]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(find.byKey(const Key('ev_phone_search_media_old')), findsNothing, reason: '+${ms}ms');
+      }
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_search_media_new')), findsOneWidget);
+      expect(opened, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1800));
+      expect(data.recordedTerms, ['诺兰']);
+    });
+
+    testWidgets('手机搜索：组字预览不显示「加载更多」（组字期间不能翻页）', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final data = _Stage7FakeData()
+        ..onSearch = (term, offset) => const SearchResults(
+              groups: [
+                SearchGroup(
+                  libraryId: 'movies',
+                  name: '电影',
+                  items: [MediaCard(id: 'a', kind: MediaKind.movie, title: 'Aa')],
+                  total: 2,
+                  nextOffset: 1,
+                ),
+              ],
+              total: 2,
+              nextOffset: 1,
+            );
+      await tester.pumpWidget(_wrap(PhoneSearchView(services: _services(data))));
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(find.byKey(const Key('ev_phone_search_input')));
+      final editable = tester.widget<EditableText>(find.byKey(const Key('ev_phone_search_input')));
+      editable.controller.value = const TextEditingValue(
+        text: 'aa',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_search_media_a')), findsOneWidget);
+      expect(find.byKey(const Key('ev_phone_search_load_more')), findsNothing);
+      // 提交后恢复。
+      editable.controller.value = const TextEditingValue(
+        text: 'aa ',
+        selection: TextSelection.collapsed(offset: 3),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ev_phone_search_load_more')), findsOneWidget);
+    });
+
     testWidgets('手机搜索：连续输入时旧请求晚到，不覆盖新结果', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;

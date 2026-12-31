@@ -198,6 +198,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
   }
 
   void _onTapPerson(PhoneSearchPersonResult person) {
+    _logic.beginPreviewNavigation();
     _focusNode.unfocus();
     unawaited(_logic.selectResult());
     widget.onOpenPerson?.call(
@@ -208,6 +209,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
   }
 
   void _onTapMedia(MediaCard card) {
+    _logic.beginPreviewNavigation();
     _focusNode.unfocus();
     unawaited(_logic.selectResult());
     if (card.kind == MediaKind.collection) {
@@ -218,6 +220,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
   }
 
   Future<void> _onPlayBestMatch(MediaCard card) async {
+    _logic.beginPreviewNavigation();
     _focusNode.unfocus();
     await _logic.prepareBestMatch(card);
     if (!mounted) return;
@@ -275,6 +278,7 @@ class _PhoneSearchViewState extends State<PhoneSearchView> {
           searchError: s.searchError,
           playingCardId: s.playingCardId,
           playError: s.playError,
+          resultIsPreview: s.resultIsPreview,
           downloadBadge: downloads?.active.length ?? 0,
           devicePixelRatio: dpr,
         );

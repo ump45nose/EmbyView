@@ -52,6 +52,7 @@ PhoneSearchState mapPhoneSearchState({
   required String? searchError,
   required String? playingCardId,
   required String? playError,
+  bool resultIsPreview = false,
   int downloadBadge = 0,
   double devicePixelRatio = 2.0,
 }) {
@@ -138,8 +139,12 @@ PhoneSearchState mapPhoneSearchState({
       resultQuery == trimmed &&
       (results.bestMatch != null ||
           results.groups.any((g) => g.items.isNotEmpty));
+  // 预览来的结果，输入框文字一变（例如选字上屏）立刻不可见、不可点，
+  // 不等新查询发出；非预览的旧结果行为不变。
+  final stalePreview = !composing && resultIsPreview && resultQuery != trimmed;
   final hasCommittedResults = results != null &&
       resultQuery.isNotEmpty &&
+      !stalePreview &&
       (!composing || previewHits);
 
   final bestCard = hasCommittedResults ? results.bestMatch : null;
@@ -203,6 +208,9 @@ PhoneSearchState mapPhoneSearchState({
       mediaTotal = mappedMedia.length;
     }
   }
+
+  // 组字期间的预览不能翻页（loadMore 在组字期间不可用），不显示「加载更多」。
+  if (composing) hasMore = false;
 
   return PhoneSearchState(
     query: query,
