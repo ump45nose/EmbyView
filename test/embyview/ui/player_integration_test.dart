@@ -444,7 +444,12 @@ void main() {
     expect(find.text(notice.message), findsOneWidget);
     session.emit(session._copy(subtitleSelectionNotice: notice));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 3400));
+    // The original learning hint would have expired by now. Its follow-up
+    // must neither replace this error nor restart the toast lifetime.
+    await tester.pump(const Duration(milliseconds: 2300));
+    expect(find.text(notice.message), findsOneWidget);
+    expect(tester.widget<EvPlayerToast>(find.byType(EvPlayerToast)).visible, isTrue);
+    await tester.pump(const Duration(milliseconds: 1100));
     expect(tester.widget<EvPlayerToast>(find.byType(EvPlayerToast)).visible, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();

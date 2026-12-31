@@ -1079,14 +1079,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final msg = st.notice;
     if (msg == null || st.noticeRevision == _lastLearningNoticeRev) return;
     _lastLearningNoticeRev = st.noticeRevision;
-    logic.clearNotice();
+    final onExpired = logic.clearNotice();
     if (_creditsActive || _barState.hasOpenThing) return;
     final icon = (msg.startsWith('上一句') || msg.startsWith('已经是第一句') || msg.startsWith('重播本句'))
         ? EvIcons.prevCue
         : (msg.startsWith('下一句') || msg.startsWith('已经是最后一句'))
             ? EvIcons.nextCue
             : EvIcons.book;
-    _showToast(msg, icon: icon);
+    _showToast(msg, icon: icon, onExpired: onExpired);
   }
 
   void _setScreenLocked(bool value) {
@@ -1430,10 +1430,14 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     if (err != null) _showToast(err);
   }
 
-  void _showToast(String message, {EvIconData? icon}) {
+  void _showToast(String message, {EvIconData? icon, VoidCallback? onExpired}) {
     _toastTimer?.cancel();
     setState(() { _toastMessage = message; _toastIcon = icon; _toastVisible = true; });
-    _toastTimer = Timer(const Duration(milliseconds: 3200), () { if (mounted) setState(() => _toastVisible = false); });
+    _toastTimer = Timer(const Duration(milliseconds: 3200), () {
+      if (!mounted) return;
+      setState(() => _toastVisible = false);
+      if (!_creditsActive && !_barState.hasOpenThing) onExpired?.call();
+    });
   }
 
   void _togglePlayPause() { unawaited(_snap.phase == PlaybackPhase.playing ? widget.session.pause() : widget.session.resume()); _pokeControls(); }

@@ -474,7 +474,7 @@ final class LearningLogic extends ChangeNotifier {
   String? _autoPairedTrackKey;
   bool _autoPairing = false;
   PlaybackTrack? _awaitingPairText;
-  Timer? _unavailablePairTimer;
+  VoidCallback? _afterEntryHint;
   List<SubtitleTrackState> _panelTracks = const [];
 
   /// What the paired Chinese track has really delivered so far: a Chinese
@@ -628,7 +628,7 @@ final class LearningLogic extends ChangeNotifier {
   }
 
   void _resetPairedTrack() {
-    _unavailablePairTimer?.cancel();
+    _afterEntryHint = null;
     _autoPairing = false;
     _pairedChineseSeen = false;
     _pairedChineseAbsent = false;
@@ -1131,21 +1131,18 @@ final class LearningLogic extends ChangeNotifier {
         _session.snapshot.selectedSubtitleId == primaryId;
     if (pick == null) {
       void reportUnavailable() {
+        if (!stillCurrent()) return;
         final current = _session.snapshot;
-        if (!stillCurrent() ||
-            current.secondarySubtitleId != null ||
+        if (current.secondarySubtitleId != null ||
             current.phase == PlaybackPhase.ended ||
             current.phase == PlaybackPhase.failed) return;
         _message('没有可叠加的双语字幕');
       }
 
-      // Auto-entry teaches the exit shortcut. A microtask would replace that
-      // toast before its first frame. Keep manual pairing feedback immediate.
+      // Only the exit hint's own expiry may surface this follow-up. A second
+      // timer would overwrite a newer playback error or user action.
       if (autoEntering) {
-        _unavailablePairTimer = Timer(
-          const Duration(milliseconds: 3200),
-          reportUnavailable,
-        );
+        _afterEntryHint = reportUnavailable;
       } else {
         scheduleMicrotask(reportUnavailable);
       }
@@ -1546,7 +1543,7 @@ final class LearningLogic extends ChangeNotifier {
     _enabled = value;
     if (!_enabled) {
       ++_epoch;
-      _unavailablePairTimer?.cancel();
+      _afterEntryHint = null;
       _awaitingPairText = null;
       _finishVoice(cancel: true, notify: false);
       _pendingPause = null;
@@ -2472,11 +2469,15 @@ final class LearningLogic extends ChangeNotifier {
     return item.title.trim().isNotEmpty ? item.title.trim() : '影片';
   }
 
-  void clearNotice() {
-    if (_disposed || _notice == null) return;
+  /// The caller may run the follow-up if this notice expires uninterrupted.
+  VoidCallback? clearNotice() {
+    if (_disposed || _notice == null) return null;
+    final followUp = _afterEntryHint;
+    _afterEntryHint = null;
     _notice = null;
     _state = _state.copyWith(notice: null);
     notifyListeners();
+    return followUp;
   }
 
   void _notify() {
@@ -2541,7 +2542,7 @@ final class LearningLogic extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     ++_epoch;
-    _unavailablePairTimer?.cancel();
+    _afterEntryHint = null;
     _autoTranslateTimer?.cancel();
     _finishVoice(cancel: true);
     unawaited(_playSub.cancel());
