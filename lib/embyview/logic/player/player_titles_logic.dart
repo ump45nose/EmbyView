@@ -55,8 +55,7 @@ final class PlayerTitlesLogic extends ChangeNotifier {
   bool get opening {
     final item = _item;
     final Object? data = _services?.data;
-    return !_fixedQueue &&
-        wall == null &&
+    return wall == null &&
         item?.kind == MediaKind.movie &&
         data is TitleWallSource &&
         (_searching || _searchedFor != item!.id);
@@ -66,6 +65,9 @@ final class PlayerTitlesLogic extends ChangeNotifier {
   /// queue, such as a collection, keeps that queue's order until a title is
   /// chosen here.
   bool get ownsOrder => wall != null && _ownsOrder;
+
+  /// A browsable zone must not supply missing neighbours at a collection edge.
+  bool get followsSessionQueue => _fixedQueue && !_ownsOrder;
 
   /// Whether another title was asked for and is not playing yet.
   bool get switching => _pendingId != null;
@@ -79,7 +81,7 @@ final class PlayerTitlesLogic extends ChangeNotifier {
     _session = session;
     // An explicit list without a wall belongs to the session (e.g. a
     // collection). Its last title is a boundary, even for a one-film list.
-    _fixedQueue = _wall == null && session.snapshot.target.queueItemIds.isNotEmpty;
+    _fixedQueue = !_ownsOrder && session.snapshot.target.queueItemIds.isNotEmpty;
     _pendingId = null;
     _queued = null;
     _started = false;
@@ -101,18 +103,22 @@ final class PlayerTitlesLogic extends ChangeNotifier {
     final Object? session = _session;
     if (session is! PlaybackTitleControl) return '当前不能换片';
     final turn = ++_turn;
-    _ownsOrder = true;
     _pendingId = target.itemId == _item?.id ? null : target.itemId;
     _setPlace(target.itemId, index);
     try {
       await session.playTitle(target);
+      if (_disposed || turn != _turn || !identical(session, _session)) return null;
+      if (!_ownsOrder) {
+        _ownsOrder = true;
+        notifyListeners();
+      }
       // Switching empties the queue, even when it ends on the title it left.
       _queued = null;
       _syncQueue();
       return null;
     } catch (error) {
+      if (_disposed || turn != _turn || !identical(session, _session)) return null;
       _unavailable.add(target.itemId);
-      if (_disposed || turn != _turn) return null;
       _pendingId = null;
       _locate();
       _syncQueue();
@@ -166,6 +172,7 @@ final class PlayerTitlesLogic extends ChangeNotifier {
   MediaCard? _cardAt(int? index) => index == null ? null : _wall?.cardAt(index);
 
   int? _neighbour(int step) {
+    if (followsSessionQueue) return null;
     final wall = _wall, place = _place;
     if (wall == null || place == null) return null;
     final total = wall.state.info?.total ?? 0;
@@ -208,8 +215,7 @@ final class PlayerTitlesLogic extends ChangeNotifier {
     }
     // Looking the zone up may read the whole catalogue, so the picture goes
     // first.
-    if (!_fixedQueue &&
-        _place == null &&
+    if (_place == null &&
         _wall?.state.loading != true &&
         snapshot.firstFrameLatency != null) {
       unawaited(_openZoneWall(item));

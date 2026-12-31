@@ -6,13 +6,17 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:moonfin/embyview/data/diagnostics_exporter.dart';
 import 'package:moonfin/embyview/playback/playback_failure.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/widgets.dart' hide Page;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:moonfin/playback/aether_backend.dart';
 import 'package:moonfin/ui/widgets/aether_video_view.dart';
 import 'package:moonfin/embyview/contracts/media.dart';
+import 'package:moonfin/embyview/contracts/accounts.dart';
+import 'package:moonfin/embyview/contracts/services.dart';
+import 'package:moonfin/embyview/logic/player/player_titles_logic.dart';
+import 'package:moonfin/embyview/logic/wall/wall_logic.dart';
 import 'package:moonfin/embyview/contracts/common.dart';
 import 'package:moonfin/embyview/contracts/playback.dart';
 import 'package:moonfin/embyview/contracts/preferences.dart';
@@ -487,8 +491,104 @@ class _AdjacentData extends Fake implements EmbyViewData, AdjacentEpisodeSource 
   }
 }
 
+class _Zone extends Fake implements EmbyViewData, TitleWallSource, OrderedWallListing {
+  static const WallQuery query = (
+    scope: WallScope.zone('movies'), sort: WallSort.title, sortOrder: null,
+    watched: WatchFilter.all, genreId: null, years: null, technology: null,
+  );
+  final cards = [
+    for (final id in ['movie-a', 'movie-b', 'movie-c'])
+      MediaCard(id: id, title: id, kind: MediaKind.movie),
+  ];
+  @override
+  Future<WallQuery?> titleWallFor(String itemId) async => query;
+  @override
+  Future<WallListing> openWall(WallQuery query) async => this;
+  @override
+  Future<WallFacets> wallFacets(WallQuery query) async => const WallFacets();
+  @override
+  WallInfo get info => WallInfo(total: cards.length, letterOffsets: const {});
+  @override
+  int? indexOf(String itemId) {
+    final index = cards.indexWhere((card) => card.id == itemId);
+    return index < 0 ? null : index;
+  }
+  @override
+  Future<Page<MediaCard>> page({required int offset, required int limit}) async =>
+      Page(items: cards.skip(offset).take(limit).toList(), total: cards.length);
+}
+
+class _Accounts extends Fake implements EmbyViewAccounts {}
+class _Prefs extends Fake implements EmbyViewPreferences {}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final route in ['collection', 'zone', 'explicit pick']) {
+    test('natural end with three zone films and a two-film collection: $route', () async {
+      final backend = _Backend();
+      final client = _Client();
+      var now = DateTime.utc(2026);
+      final manager = PlaybackManager()..setBackend(backend);
+      manager.clock = () => now;
+      final native = _Native(backend);
+      final adapter = MoonfinPlaybackAdapter(
+        manager: manager, client: client, native: native, audioInput: _Audio(),
+        redirectCache: PlaybackRedirectCache(
+          request: (_, _) async => RedirectReply(302, Uri.parse('https://cdn.test/video')),
+        ),
+      );
+      final services = EmbyViewServices(preferences: _Prefs(), accounts: _Accounts(), data: _Zone());
+      final wall = WallLogic(services: services, initialQuery: _Zone.query);
+      await wall.reload();
+      await pumpEventQueue();
+      final titles = PlayerTitlesLogic(services: services, wall: route == 'zone' ? wall : null);
+      addTearDown(() async {
+        titles.dispose();
+        wall.dispose();
+        await adapter.dispose();
+        await native.events.close();
+        manager.dispose();
+      });
+      final session = adapter.open(route == 'zone'
+          ? wall.playTargetAt(0)!
+          : const PlayTarget(itemId: 'movie-a', queueItemIds: ['movie-a', 'movie-b']));
+      titles.attach(session);
+      Future<void> firstFrame() async {
+        await pumpEventQueue(times: 30);
+        native.events.add(NativePlaybackSnapshot(sourceGeneration: native.generation, firstFrame: true));
+        await pumpEventQueue(times: 30);
+        expect(session.snapshot.firstFrameLatency, isNotNull);
+      }
+      Future<void> finish() async {
+        backend.durations.add(const Duration(minutes: 30));
+        backend.at = const Duration(minutes: 30);
+        backend.positions.add(backend.at);
+        await pumpEventQueue(times: 10);
+        now = now.add(const Duration(minutes: 30));
+        backend.completed.add(true);
+        await pumpEventQueue(times: 50);
+      }
+      await firstFrame();
+      expect(titles.wall!.cardAt(2)!.id, 'movie-c');
+      expect(titles.ownsOrder, route == 'zone');
+      expect(session.snapshot.nextEpisode?.id, 'movie-b');
+      if (route == 'explicit pick') {
+        expect(await titles.play(titles.wall!.playTargetAt(1)!, 1), isNull);
+      } else {
+        await finish();
+      }
+      await firstFrame();
+      expect(session.snapshot.item?.id, 'movie-b');
+      expect(titles.ownsOrder, route != 'collection');
+      expect(session.snapshot.nextEpisode?.id, route == 'collection' ? null : 'movie-c');
+      await finish();
+      expect(client.playbackApi.starts.map((s) => s['ItemId']),
+          ['movie-a', 'movie-b', if (route != 'collection') 'movie-c']);
+      expect(client.playbackApi.stops.map((s) => s['ItemId']), ['movie-a', 'movie-b']);
+      if (route == 'collection') expect(session.snapshot.phase, PlaybackPhase.ended);
+    });
+  }
+
   test('real movie collection session advances A to B through player flow and ends without a next item', () async {
     final backend = _Backend();
     final client = _Client();

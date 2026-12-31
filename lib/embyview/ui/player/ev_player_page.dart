@@ -589,8 +589,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
   /// item before or after.
   bool _stepsThroughTitles(int delta) {
     final titles = _titles;
-    if (titles?.wall == null) return false;
-    return titles!.ownsOrder ||
+    if (titles == null || titles.wall == null || titles.followsSessionQueue) return false;
+    return titles.ownsOrder ||
         (delta < 0 ? _snap.previousEpisode : _snap.nextEpisode) == null;
   }
 
@@ -658,7 +658,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     _reclaimPlayerFocus();
     if (card.kind != MediaKind.movie) {
       EvPlayer.replaceActiveTarget(context, widget.session, target);
-    } else if (card.id != _snap.item?.id || _titles!.switching) {
+    } else if (card.id != _snap.item?.id || _titles!.switching || _titles!.followsSessionQueue) {
       _reportTitleError(_titles!.play(target, index));
     }
   }
