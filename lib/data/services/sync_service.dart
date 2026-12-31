@@ -766,8 +766,33 @@ class SyncService extends ChangeNotifier {
     }
   }
 
-  // Only a 404 from the item's own GET retires progress. A missing write
-  // route or a gateway error page says nothing about the item.
+  // A proxy can return its own 404 on the exact same URL. Require a
+  // positive item-specific error, even for JSON and plain-text responses.
+  static bool _confirmsMissingItem(Object? body, String itemId) {
+    if (body is Map) {
+      final status = body['ResponseStatus'] ?? body['responseStatus'] ?? body;
+      if (status is! Map) return false;
+      for (final fields in [body, status]) {
+        final id = fields['ItemId'] ?? fields['itemId'];
+        if (id != null && id.toString() != itemId) return false;
+      }
+      final code = status['ErrorCode'] ?? status['errorCode'] ?? status['code'];
+      if (code == 'ItemNotFound' || code == 'ItemNotFoundException') {
+        return true;
+      }
+      body = status['Message'] ?? status['message'];
+    }
+    if (body is! String) return false;
+    final message = body.trim();
+    final text = message.toLowerCase();
+    return text == 'item not found' ||
+        text == 'item not found.' ||
+        text == 'item does not exist' ||
+        text == 'item does not exist.' ||
+        (text.startsWith('item not found: ') &&
+            message.substring('item not found: '.length) == itemId);
+  }
+
   static Future<Map<String, dynamic>?> _readProgressItem(
     MediaServerClient client,
     DownloadedItem row,
@@ -786,7 +811,8 @@ class SyncService extends ChangeNotifier {
       final type = response.headers.value('content-type')?.toLowerCase();
       if (user == null ||
           !response.realUri.path.endsWith('/Users/$user/Items/${row.itemId}') ||
-          type?.contains('text/html') == true) {
+          type?.contains('text/html') == true ||
+          !_confirmsMissingItem(response.data, row.itemId)) {
         rethrow;
       }
       return null;

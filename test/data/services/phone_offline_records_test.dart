@@ -418,7 +418,9 @@ void main() {
         request.response.headers.contentType = html
             ? ContentType.html
             : ContentType.json;
-        request.response.write(html ? '<html>Gateway</html>' : '{}');
+        request.response.write(
+          html ? '<html>Gateway</html>' : '{"Message":"Item not found."}',
+        );
         await request.response.close();
       });
       for (final status in [401, 403, 408, 429, 500, 503, 404]) {
@@ -465,6 +467,109 @@ void main() {
       );
     },
   );
+
+  for (final (name, type, body) in [
+    (
+      'gateway JSON',
+      ContentType.json,
+      '{"message":"no Route matched with those values"}',
+    ),
+    ('gateway text', ContentType.text, '404 page not found'),
+    ('empty JSON', ContentType.json, '{}'),
+    ('empty body', ContentType.text, ''),
+    (
+      'generic error',
+      ContentType.json,
+      '{"ErrorCode":"ResourceNotFoundException","Message":"Not Found"}',
+    ),
+    ('another item', ContentType.text, 'Item not found: other'),
+  ]) {
+    test(
+      'unconfirmed 404 ($name) survives restart and syncs on recovery',
+      () async {
+        final overrides = HttpOverrides.current;
+        HttpOverrides.global = null;
+        addTearDown(() => HttpOverrides.global = overrides);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final dir = await Directory.systemTemp.createTemp('progress-recovery-');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/offline.sqlite');
+        const path = '/emby/Users/first/Items/same';
+        final requests = <String>[];
+        var recovered = false;
+        Map<String, dynamic> data = {
+          'Played': false,
+          'PlaybackPositionTicks': 0,
+        };
+        server.listen((request) async {
+          requests.add('${request.method} ${request.uri.path}');
+          final response = request.response;
+          if (!recovered) {
+            response.statusCode = 404;
+            response.headers.contentType = type;
+            response.write(body);
+          } else if (request.method == 'POST') {
+            data = jsonDecode(
+              await utf8.decoder.bind(request).join(),
+            ) as Map<String, dynamic>;
+            response.statusCode = 204;
+          } else {
+            response.headers.contentType = ContentType.json;
+            response.write(jsonEncode({'UserData': data}));
+          }
+          await response.close();
+        });
+
+        Future<PhoneOfflineRepository> restart() async {
+          await db.close();
+          db = OfflineDatabase(NativeDatabase(file));
+          return PhoneOfflineRepository(db, 'a', userId: 'first');
+        }
+
+        Future<SyncResult> syncOnce(PhoneOfflineRepository repo) async {
+          final client = EmbyMediaServerClient(
+            baseUrl: 'http://127.0.0.1:${server.port}/emby',
+            deviceInfo: const DeviceInfo(
+              appName: 'fixture',
+              name: 'fixture',
+              id: 'fixture',
+              appVersion: '1',
+            ),
+          )..userId = 'first';
+          SyncService.openPhoneWrites(client, repository: repo);
+          final sync = SyncService(repo, _Ratings());
+          try {
+            return await sync.syncPhoneProgress(client, serverId: 'a');
+          } finally {
+            await SyncService.closePhoneWrites(client);
+            sync.dispose();
+            client.dispose();
+          }
+        }
+
+        final initial = await restart();
+        await initial.upsertItem(row('a'));
+        await initial.updatePlaybackPosition('same', 234567);
+        final failed = await syncOnce(initial);
+        expect(requests, ['GET $path']);
+        expect((failed.synced, failed.failed), (0, 1));
+        final reopened = await restart();
+        expect(
+          (await reopened.getUnsyncedProgress()).single.playbackPositionTicks,
+          234567,
+        );
+
+        requests.clear();
+        recovered = true;
+        final result = await syncOnce(reopened);
+        expect(requests, ['GET $path', 'POST $path/UserData', 'GET $path']);
+        expect(data['PlaybackPositionTicks'], 234567);
+        expect((result.synced, result.failed), (1, 0));
+        expect(await (await restart()).getUnsyncedProgress(), isEmpty);
+      },
+    );
+  }
 
   test(
     'real Dio fetch cancels at account deadline and leaves record pending',
