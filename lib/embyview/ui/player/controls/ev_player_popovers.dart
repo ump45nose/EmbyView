@@ -22,6 +22,7 @@ class EvPlayerQuickPopover extends StatefulWidget {
     this.hasSubtitlePanel = false,
     this.vocabCount = 0,
     this.statsOpen = false,
+    this.reservesSubtitleSpace = false,
     this.highlightedIndex = -1,
     this.anchorRect,
     this.returnFocusNode,
@@ -51,6 +52,7 @@ class EvPlayerQuickPopover extends StatefulWidget {
   final bool hasSubtitlePanel;
   final int vocabCount;
   final bool statsOpen;
+  final bool reservesSubtitleSpace;
   final int highlightedIndex;
   final Rect? anchorRect;
   final FocusNode? returnFocusNode;
@@ -155,7 +157,9 @@ class _EvPlayerQuickPopoverState extends State<EvPlayerQuickPopover>
         }
       }
     } else if (old.kind != null) {
-      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      // TV returns the native subtitle area on this frame. Keeping the old
+      // card during the fade would cover text, especially on entry to stats.
+      if (old.reservesSubtitleSpace || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
         _ctrl.value = 0.0;
         _renderedKind = null;
       } else {

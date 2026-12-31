@@ -2358,6 +2358,8 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
     final showPauseInfo = _showPauseInfo && !(scale.isBig && (statsPopoverOpen || _panelOpen));
     final popover = popoverActive && showControls ? _activePopover : null;
     final anchor = _anchorRectForPopover(popover);
+    final reservesSubtitleSpace = scale.isBig && widget.transparentVideoSurface &&
+        (popover == EvPlayerPopoverKind.subs || popover == EvPlayerPopoverKind.speed);
     final drawerSubtitleBottom = sheetActive
         ? EvPlayerBottomSheet.subtitleBottomOffset(
             scale,
@@ -2380,7 +2382,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
           overlayInsets = EdgeInsets.only(
             right: EvPlaybackStatsPopover.cardWidth(scale) + scale.gutter + gap,
           );
-        } else if (popover == EvPlayerPopoverKind.subs) {
+        } else if (reservesSubtitleSpace) {
           final (left, width) = EvPlayerQuickPopover.horizontalBounds(scale, popover!, anchor);
           final right = scale.size.width - left - width;
           overlayInsets = left >= right
@@ -2602,6 +2604,7 @@ class _EvPlayerPageState extends State<EvPlayerPage> with SingleTickerProviderSt
               hasSubtitlePanel: _tracksLogic?.state.hasSubtitlePanel ?? false,
               vocabCount: _learnState?.vocab.length ?? 0,
               statsOpen: _statsOpen,
+              reservesSubtitleSpace: reservesSubtitleSpace,
               anchorRect: anchor,
               returnFocusNode: _returnFocusForPopover(_activePopover),
               onSelectSubtitle: (id) {

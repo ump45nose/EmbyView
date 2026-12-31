@@ -456,10 +456,22 @@ void main() {
       expectClear('ev_player_popover_subs');
       expect(insets().bottom, barOnly.bottom);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const Key('ev_player_popover_subs')), findsNothing);
       await settle();
       expect(insets(), barOnly);
       await tap('ev_player_speed');
-      await tap('ev_pop_speed_stats');
+      expectClear('ev_player_popover_speed');
+      await tester.tap(find.byKey(const Key('ev_pop_speed_stats')));
+      await tester.pump();
+      // The outgoing speed card used to linger above the statistics for
+      // 140 ms, after the subtitle area had already widened.
+      for (final ms in [0, 70, 90]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(find.byKey(const Key('ev_player_popover_speed')), findsNothing);
+        expectClear('ev_stats_popover');
+      }
+      await settle();
       expectClear('ev_stats_popover');
       await tap('ev_stats_popover_close');
       expect(insets(), barOnly);
